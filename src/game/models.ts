@@ -1,6 +1,17 @@
 import * as THREE from 'three';
-import { JourneyShrineSpec } from './journey';
-import { EnemyKind, JourneyZoneDef, RegionDef, WeaponId, ZoneBossKey, ZoneDoorDef } from './types';
+import { FORTRESS_ZONE_DEF, JourneyShrineSpec, sampleTerrainBaseY, sampleZoneElevationY } from './journey';
+import {
+  EnemyKind,
+  JourneyZoneDef,
+  RegionDef,
+  RetainerId,
+  WeaponId,
+  ZoneBossKey,
+  ZoneBuildingSpec,
+  ZoneChestSpec,
+  ZoneDoorDef,
+  ZoneTrapSpec,
+} from './types';
 import {
   createBannerTapestryTexture,
   createBarkTexture,
@@ -62,6 +73,7 @@ export interface CharacterRig {
   trimMat: THREE.MeshStandardMaterial;
   bladeGlowMat: THREE.MeshStandardMaterial;
   setWeapon: (weaponId: WeaponId) => void;
+  setFirstPersonVisible: (isFirstPerson: boolean) => void;
 }
 
 export interface EnemyRig {
@@ -2919,6 +2931,33 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
   };
   setWeapon(initialWeapon);
 
+  let fpHiddenNodes: THREE.Object3D[] | null = null;
+  const setFirstPersonVisible = (isFirstPerson: boolean) => {
+    if (!fpHiddenNodes) {
+      fpHiddenNodes = [
+        headGroup,
+        torso,
+        gorget,
+        heartGem,
+        collar,
+        collarRim,
+        backClasp,
+        backGem,
+        chainOuter,
+        chainInner,
+        leftArm,
+        leftLeg,
+        rightLeg,
+        ...cloakPanels,
+      ];
+    }
+    for (const node of fpHiddenNodes) {
+      if (node) node.visible = !isFirstPerson;
+    }
+    // Keep rightArm & weapon visible cleanly at lower-right sightline
+    rightArm.visible = true;
+  };
+
   return {
     root,
     bodyPivot,
@@ -2944,6 +2983,7 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
     trimMat: silverTrimMat,
     bladeGlowMat,
     setWeapon,
+    setFirstPersonVisible,
   };
 }
 
@@ -6188,11 +6228,28 @@ export function buildSingleZoneEnvironment(
     urnInst.computeBoundingSphere();
     group.add(urnInst);
   } else {
-    // Rectangular self-contained deck
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(zone.halfWidth * 2 + 4, 1.4, len + 4), floorMat);
-    deck.position.set(0, -0.7, midZ);
-    deck.receiveShadow = true;
-    group.add(deck);
+    // Displaced high-resolution sloped terrain mesh + deep foundation skirt
+    const widthSpan = zone.halfWidth * 2 + 4;
+    const terrainGeo = new THREE.PlaneGeometry(widthSpan, len + 4, 56, 72);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const pos = terrainGeo.attributes.position;
+    for (let vi = 0; vi < pos.count; vi++) {
+      const vx = pos.getX(vi);
+      const vz = pos.getZ(vi) + midZ;
+      pos.setY(vi, sampleTerrainBaseY(zone, vx, vz));
+    }
+    terrainGeo.computeVertexNormals();
+    const terrainMesh = new THREE.Mesh(terrainGeo, floorMat);
+    terrainMesh.position.set(0, 0, midZ);
+    terrainMesh.receiveShadow = true;
+    group.add(terrainMesh);
+
+    const skirt = new THREE.Mesh(
+      new THREE.BoxGeometry(widthSpan, 3.2, len + 4),
+      new THREE.MeshStandardMaterial({ color: 0x0b090e, roughness: 0.98 }),
+    );
+    skirt.position.set(0, -2.55, midZ);
+    group.add(skirt);
 
     // Sculpted side parapet walls & battlement piers
     [-1, 1].forEach((side) => {
@@ -8094,28 +8151,6 @@ export function buildSingleZoneEnvironment(
       addCurbRun(seg.xMin, seg.zMax, seg.xMax, seg.zMax, 0, 1);
       addCurbRun(seg.xMin, seg.zMin, seg.xMin, seg.zMax, -1, 0);
       addCurbRun(seg.xMax, seg.zMin, seg.xMax, seg.zMax, 1, 0);
-
-      // Subtle glowing floor paving border slab highlighting each walkable turn corridor
-      const segW = seg.xMax - seg.xMin;
-      const segL = seg.zMax - seg.zMin;
-      const pave = new THREE.Mesh(
-        new THREE.PlaneGeometry(segW - 0.6, segL - 0.6),
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: floorTex.map,
-          bumpMap: floorTex.bumpMap,
-          bumpScale: 0.16,
-          roughness: 0.72,
-          metalness: 0.28,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
-        }),
-      );
-      pave.rotation.x = -Math.PI / 2;
-      pave.position.set((seg.xMin + seg.xMax) * 0.5, 0.038, (seg.zMin + seg.zMax) * 0.5);
-      pave.receiveShadow = true;
-      turnWallGroup.add(pave);
     }
 
     // Place scenic landmark statues in the blocked pocket behind the bend where sightlines stay open
@@ -8145,10 +8180,11 @@ export function buildSingleZoneEnvironment(
   if (zone.northDoor) addPassageDoor(zone.northDoor);
   if (zone.southDoor) addPassageDoor(zone.southDoor);
 
-  // Build Interactive Sanctuary Bonfires & Relic Shrines inside THIS zone only
+  // Build Interactive Sanctuary Bonfires & Relic Shrines inside THIS zone only (seated onto ground elevation!)
   for (const s of shrines) {
     const g = new THREE.Group();
-    g.position.set(s.x, 0, s.z);
+    const sy = sampleTerrainBaseY(zone, s.x, s.z);
+    g.position.set(s.x, sy, s.z);
     const isSanctuary = s.type === 'sanctuary';
 
     if (isSanctuary) {
@@ -8569,3 +8605,749 @@ export function buildSingleZoneEnvironment(
 
   return { group, brazierLights, flames, mistPlanes, shrineVisuals, doorVisuals, skyDome, animatedProps };
 }
+
+// ============================================================
+// CLIMBABLE BUILDINGS, ENVIRONMENTAL TRAPS & LOOT CHESTS
+// ============================================================
+
+export interface TrapVisual {
+  spec: ZoneTrapSpec;
+  group: THREE.Group;
+  coreMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  light: THREE.PointLight | null;
+  cooldownLeft: number;
+  destroyed: boolean;
+}
+
+export interface ChestVisual {
+  spec: ZoneChestSpec;
+  group: THREE.Group;
+  lidPivot: THREE.Group;
+  glowMesh: THREE.Mesh;
+  light: THREE.PointLight;
+  opened: boolean;
+}
+
+export interface AllyRig {
+  root: THREE.Group;
+  bodyPivot: THREE.Group;
+  rightArm: THREE.Group;
+  leftArm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  hpBarFill: THREE.Mesh;
+  hpBarGroup: THREE.Group;
+  role: 'veydran' | 'vanguard' | 'halberd' | 'arbalest';
+}
+
+export interface FortressInteractable {
+  id: string;
+  label: string;
+  subtitle: string;
+  kind: 'retainer' | 'soldier' | 'forge' | 'war_table' | 'grimoire' | 'codex' | 'sanctuary';
+  retainerId?: RetainerId;
+  x: number;
+  y: number;
+  z: number;
+  ringMesh: THREE.Mesh;
+}
+
+export function buildZoneBuildingMeshes(
+  zone: JourneyZoneDef,
+  buildings: ZoneBuildingSpec[],
+  region: RegionDef,
+  maxAnisotropy: number,
+): THREE.Group {
+  const container = new THREE.Group();
+  if (buildings.length === 0) return container;
+
+  const wallTex = createGothicStoneWallTexture(maxAnisotropy);
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3544,
+    map: wallTex.map,
+    bumpMap: wallTex.bumpMap,
+    bumpScale: 0.2,
+    roughnessMap: wallTex.roughnessMap,
+    roughness: 0.88,
+    metalness: 0.14,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x26212e,
+    roughness: 0.6,
+    metalness: 0.52,
+  });
+  const slateTex = createRoofSlateTexture(maxAnisotropy);
+  const roofDeckMat = new THREE.MeshStandardMaterial({
+    map: slateTex.map,
+    bumpMap: slateTex.bumpMap,
+    bumpScale: 0.12,
+    roughness: 0.82,
+    metalness: 0.18,
+  });
+  const oakTex = createDarkOakTexture(maxAnisotropy);
+  const rampMat = new THREE.MeshStandardMaterial({
+    map: oakTex.map,
+    bumpMap: oakTex.bumpMap,
+    bumpScale: 0.1,
+    roughness: 0.86,
+  });
+  const windowMat = new THREE.MeshBasicMaterial({
+    color: region.brazierColor,
+    transparent: true,
+    opacity: 0.55,
+  });
+
+  for (const b of buildings) {
+    const bg = new THREE.Group();
+    const baseY = sampleTerrainBaseY(zone, b.x, b.z);
+    // Sink foundation deeper so buildings sit seamlessly even on steep slopes
+    const bodyHeight = b.height + 2.4;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(b.width, bodyHeight, b.depth), stoneMat);
+    body.position.set(0, baseY + b.height - bodyHeight * 0.5, 0);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    bg.add(body);
+
+    // Rooftop walkable slate cap
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(b.width + 0.5, 0.36, b.depth + 0.5), roofDeckMat);
+    cap.position.set(0, baseY + b.height - 0.18, 0);
+    cap.receiveShadow = true;
+    bg.add(cap);
+
+    // Corner gothic buttress pilasters
+    [-1, 1].forEach((sx) => {
+      [-1, 1].forEach((sz) => {
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.95, bodyHeight + 0.8, 0.95), trimMat);
+        pil.position.set(sx * (b.width * 0.5), baseY + b.height - bodyHeight * 0.5 + 0.4, sz * (b.depth * 0.5));
+        pil.castShadow = true;
+        bg.add(pil);
+      });
+    });
+
+    // Arched gothic ember windows on facades
+    [-1, 1].forEach((dir) => {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.18), windowMat);
+      win.position.set(0, baseY + b.height * 0.55, dir * (b.depth * 0.5 + 0.05));
+      bg.add(win);
+    });
+
+    // Rooftop battlement merlons along edges (leaving opening where ramp meets roof)
+    const merlonH = 0.88;
+    const merlonY = baseY + b.height + merlonH * 0.5;
+    const sides: Array<{ side: ZoneBuildingSpec['rampSide']; px: number; pz: number; len: number; horiz: boolean }> = [
+      { side: 'north', px: 0, pz: -b.depth * 0.5 + 0.15, len: b.width, horiz: true },
+      { side: 'south', px: 0, pz: b.depth * 0.5 - 0.15, len: b.width, horiz: true },
+      { side: 'west', px: -b.width * 0.5 + 0.15, pz: 0, len: b.depth, horiz: false },
+      { side: 'east', px: b.width * 0.5 - 0.15, pz: 0, len: b.depth, horiz: false },
+    ];
+    for (const s of sides) {
+      const posts = 4;
+      for (let pi = 0; pi < posts; pi++) {
+        const off = ((pi + 0.5) / posts - 0.5) * (s.len - 1.2);
+        // Leave center clear on ramp entry side
+        if (s.side === b.rampSide && Math.abs(off) < 1.9) continue;
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(s.horiz ? 1.1 : 0.42, merlonH, s.horiz ? 0.42 : 1.1),
+          stoneMat,
+        );
+        m.position.set(s.horiz ? off : s.px, merlonY, s.horiz ? s.pz : off);
+        m.castShadow = true;
+        bg.add(m);
+      }
+    }
+
+    // Sloped walkable Ramp / Stone Staircase connecting base terrain smoothly to rooftop
+    const rampLen = b.height * 1.85;
+    const rampW = 3.8;
+    const slopeHyp = Math.hypot(rampLen, b.height);
+    const slopeAngle = Math.atan2(b.height, rampLen);
+    const rampGroup = new THREE.Group();
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(rampW, 0.32, slopeHyp + 0.4), rampMat);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    rampGroup.add(deck);
+    // Individual wooden/stone stair treads along slope
+    const stepCount = 9;
+    for (let st = 0; st < stepCount; st++) {
+      const t = (st + 0.5) / stepCount - 0.5;
+      const tread = new THREE.Mesh(new THREE.BoxGeometry(rampW - 0.25, 0.16, 0.45), stoneMat);
+      tread.position.set(0, 0.18, t * slopeHyp);
+      rampGroup.add(tread);
+    }
+
+    if (b.rampSide === 'south') {
+      rampGroup.position.set(0, baseY + b.height * 0.5 - 0.08, b.depth * 0.5 + rampLen * 0.5);
+      rampGroup.rotation.x = slopeAngle;
+    } else if (b.rampSide === 'north') {
+      rampGroup.position.set(0, baseY + b.height * 0.5 - 0.08, -(b.depth * 0.5 + rampLen * 0.5));
+      rampGroup.rotation.x = -slopeAngle;
+    } else if (b.rampSide === 'east') {
+      rampGroup.rotation.y = Math.PI / 2;
+      rampGroup.rotation.order = 'YXZ';
+      rampGroup.rotation.x = slopeAngle;
+      rampGroup.position.set(b.width * 0.5 + rampLen * 0.5, baseY + b.height * 0.5 - 0.08, 0);
+    } else if (b.rampSide === 'west') {
+      rampGroup.rotation.y = -Math.PI / 2;
+      rampGroup.rotation.order = 'YXZ';
+      rampGroup.rotation.x = slopeAngle;
+      rampGroup.position.set(-(b.width * 0.5 + rampLen * 0.5), baseY + b.height * 0.5 - 0.08, 0);
+    }
+    bg.add(rampGroup);
+
+    bg.position.set(b.x, 0, b.z);
+    container.add(bg);
+  }
+
+  return container;
+}
+
+export function buildZoneTrapVisuals(zone: JourneyZoneDef, traps: ZoneTrapSpec[]): TrapVisual[] {
+  const visuals: TrapVisual[] = [];
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x2a2530, metalness: 0.78, roughness: 0.4 });
+  const barrelWoodMat = new THREE.MeshStandardMaterial({ color: 0x3b2316, roughness: 0.9 });
+  const oilMat = new THREE.MeshStandardMaterial({ color: 0xd9481a, emissive: 0x9c280b, emissiveIntensity: 0.9 });
+  const spikeMat = new THREE.MeshStandardMaterial({ color: 0xbac2cf, metalness: 0.88, roughness: 0.25 });
+  const sporeMat = new THREE.MeshStandardMaterial({ color: 0x58cc68, emissive: 0x297834, emissiveIntensity: 0.75 });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x45404e, roughness: 0.9 });
+
+  for (const spec of traps) {
+    const g = new THREE.Group();
+    const gy = sampleTerrainBaseY(zone, spec.x, spec.z);
+    g.position.set(spec.x, gy, spec.z);
+
+    let coreMesh: THREE.Mesh;
+    let light: THREE.PointLight | null = null;
+    const ringColor =
+      spec.kind === 'oil_cask' || spec.kind === 'flame_grate'
+        ? 0xf05c28
+        : spec.kind === 'spore_vent'
+          ? 0x62d46e
+          : spec.kind === 'crumbling_pillar'
+            ? 0xd4a656
+            : 0x9ea8b8;
+
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(spec.radius * 0.42, spec.radius * 0.48, 28),
+      new THREE.MeshBasicMaterial({
+        color: ringColor,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.y = 0.06;
+    g.add(ringMesh);
+
+    if (spec.kind === 'oil_cask') {
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.56, 1.38, 12), barrelWoodMat);
+      barrel.position.y = 0.69;
+      barrel.castShadow = true;
+      const hoop1 = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.04, 6, 14), ironMat);
+      hoop1.rotation.x = Math.PI / 2;
+      hoop1.position.y = 0.34;
+      const hoop2 = hoop1.clone();
+      hoop2.position.y = 1.04;
+      coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), oilMat);
+      coreMesh.position.y = 1.54;
+      g.add(barrel, hoop1, hoop2, coreMesh);
+      light = new THREE.PointLight(0xe85a24, 1.8, 8);
+      light.position.y = 1.5;
+      g.add(light);
+    } else if (spec.kind === 'flame_grate') {
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.65, 0.22, 8), ironMat);
+      rim.position.y = 0.11;
+      coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.14, 8), oilMat);
+      coreMesh.position.y = 0.15;
+      g.add(rim, coreMesh);
+      for (let b = -1; b <= 1; b++) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.08, 0.12), ironMat);
+        bar.position.set(0, 0.24, b * 0.55);
+        g.add(bar);
+      }
+      light = new THREE.PointLight(0xd9481c, 2.0, 9);
+      light.position.y = 0.8;
+      g.add(light);
+    } else if (spec.kind === 'spike_plate') {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 2.6), stoneMat);
+      slab.position.y = 0.09;
+      coreMesh = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 2.1), ironMat);
+      coreMesh.position.y = 0.15;
+      g.add(slab, coreMesh);
+      for (let sx = -0.65; sx <= 0.66; sx += 0.65) {
+        for (let sz = -0.65; sz <= 0.66; sz += 0.65) {
+          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.82, 5), spikeMat);
+          sp.position.set(sx, 0.42, sz);
+          g.add(sp);
+        }
+      }
+    } else if (spec.kind === 'spore_vent') {
+      const mound = new THREE.Mesh(new THREE.ConeGeometry(1.35, 0.85, 9), stoneMat);
+      mound.position.y = 0.42;
+      coreMesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.55, 0), sporeMat);
+      coreMesh.position.y = 0.86;
+      g.add(mound, coreMesh);
+      light = new THREE.PointLight(0x5ed46c, 1.6, 8);
+      light.position.y = 1.2;
+      g.add(light);
+    } else {
+      // crumbling_pillar
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.45, 1.6), stoneMat);
+      plinth.position.y = 0.22;
+      coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.72, 4.4, 7), stoneMat);
+      coreMesh.position.y = 2.6;
+      coreMesh.castShadow = true;
+      const crack = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.06, 5, 12), oilMat);
+      crack.rotation.x = Math.PI / 2;
+      crack.position.y = 1.5;
+      g.add(plinth, coreMesh, crack);
+    }
+
+    visuals.push({
+      spec,
+      group: g,
+      coreMesh,
+      ringMesh,
+      light,
+      cooldownLeft: 0,
+      destroyed: false,
+    });
+  }
+
+  return visuals;
+}
+
+export function buildZoneChestVisuals(
+  zone: JourneyZoneDef,
+  buildings: ZoneBuildingSpec[],
+  chests: ZoneChestSpec[],
+  openedIds: string[],
+): ChestVisual[] {
+  const out: ChestVisual[] = [];
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.86 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x262933, metalness: 0.8, roughness: 0.35 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4aa52, metalness: 0.86, roughness: 0.26 });
+
+  for (const spec of chests) {
+    const opened = openedIds.includes(spec.id);
+    const g = new THREE.Group();
+    const gy = sampleZoneElevationY(zone, buildings, spec.x, spec.z, 12);
+    g.position.set(spec.x, gy, spec.z);
+
+    const trimMat = spec.tier === 'iron' ? ironMat : goldMat;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.62, 0.88), woodMat);
+    base.position.y = 0.31;
+    base.castShadow = true;
+    const bandL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.66, 0.94), trimMat);
+    bandL.position.set(-0.46, 0.32, 0);
+    const bandR = bandL.clone();
+    bandR.position.x = 0.46;
+    const lock = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.12), trimMat);
+    lock.position.set(0, 0.56, 0.45);
+    g.add(base, bandL, bandR, lock);
+
+    const lidPivot = new THREE.Group();
+    lidPivot.position.set(0, 0.62, -0.44);
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 1.4, 10, 1, false, 0, Math.PI), woodMat);
+    lid.rotation.z = Math.PI / 2;
+    lid.rotation.y = Math.PI / 2;
+    lid.position.set(0, 0, 0.44);
+    const lidTrim = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 0.92), trimMat);
+    lidTrim.position.set(0, 0.06, 0.44);
+    lidPivot.add(lid, lidTrim);
+    lidPivot.rotation.x = opened ? -1.15 : 0;
+    g.add(lidPivot);
+
+    const col = spec.tier === 'reliquary' ? 0xe06458 : spec.tier === 'gilded' ? 0xf2c66d : 0x7ac7d6;
+    const glowMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.22, 0),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: opened ? 0 : 0.85 }),
+    );
+    glowMesh.position.y = 1.25;
+    glowMesh.visible = !opened;
+    const light = new THREE.PointLight(col, opened ? 0 : 2.6, 8);
+    light.position.y = 1.4;
+    g.add(glowMesh, light);
+
+    out.push({ spec, group: g, lidPivot, glowMesh, light, opened });
+  }
+  return out;
+}
+
+export function buildAllyRig(role: 'veydran' | 'vanguard' | 'halberd' | 'arbalest'): AllyRig {
+  const root = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+
+  const isVeydran = role === 'veydran';
+  const armorColor = isVeydran ? 0x3b2c32 : 0x262932;
+  const trimColor = isVeydran ? 0xd9a84e : 0x8e96a6;
+  const cloakColor = isVeydran ? 0x8f1a24 : 0x2a141b;
+
+  const plateMat = new THREE.MeshStandardMaterial({ color: armorColor, metalness: 0.78, roughness: 0.34 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: trimColor, metalness: 0.88, roughness: 0.25 });
+  const cloakMat = new THREE.MeshStandardMaterial({ color: cloakColor, roughness: 0.88, side: THREE.DoubleSide });
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0xc2c8d4, metalness: 0.92, roughness: 0.2 });
+
+  const torso = createSculptedTorso(plateMat, isVeydran ? 1.08 : 0.95, 0.72);
+  torso.position.y = 0.98;
+  bodyPivot.add(torso);
+
+  // Helm & Crest
+  const helm = createSculptedHelm(plateMat, 0.19, 0.4, isVeydran);
+  helm.position.y = 1.88;
+  bodyPivot.add(helm);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.06), new THREE.MeshBasicMaterial({ color: isVeydran ? 0xffbf5e : 0x62c2d6 }));
+  visor.position.set(0, 2.02, 0.18);
+  bodyPivot.add(visor);
+  if (isVeydran) {
+    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.42, 6), cloakMat);
+    crest.rotation.x = -0.35;
+    crest.position.set(0, 2.34, -0.08);
+    bodyPivot.add(crest);
+  }
+
+  // Cape
+  const cape = new THREE.Mesh(new THREE.PlaneGeometry(isVeydran ? 0.78 : 0.56, 1.48), cloakMat);
+  cape.position.set(0, 1.15, -0.26);
+  cape.rotation.x = 0.14;
+  bodyPivot.add(cape);
+
+  const buildLimb = (x: number, y: number, r: number, len: number) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, 0);
+    const m = createSculptedLimb(r, r * 0.88, r * 0.74, len, plateMat);
+    g.add(m);
+    return g;
+  };
+  const leftLeg = buildLimb(-0.18, 0.95, 0.11, 0.92);
+  const rightLeg = buildLimb(0.18, 0.95, 0.11, 0.92);
+  const leftArm = buildLimb(-0.42, 1.66, 0.095, 0.74);
+  const rightArm = buildLimb(0.42, 1.66, 0.095, 0.74);
+  bodyPivot.add(leftLeg, rightLeg, leftArm, rightArm);
+
+  // Pauldrons
+  [-1, 1].forEach((side) => {
+    const p = new THREE.Mesh(new THREE.SphereGeometry(isVeydran ? 0.24 : 0.19, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), trimMat);
+    p.position.set(side * 0.42, 1.68, 0);
+    p.rotation.z = side * -0.45;
+    bodyPivot.add(p);
+  });
+
+  // Weapons & Shields per role
+  if (role === 'veydran') {
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.48, 6), trimMat);
+    hilt.position.set(0, -0.74, 0.22);
+    hilt.rotation.x = Math.PI * 0.45;
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 0.08), trimMat);
+    guard.position.set(0, -0.72, 0.4);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 1.55), bladeMat);
+    blade.position.set(0, -0.7, 1.18);
+    rightArm.add(hilt, guard, blade);
+    const shield = createHeaterShield(plateMat, trimMat, 0.95);
+    shield.position.set(-0.12, -0.46, 0.14);
+    shield.rotation.y = -Math.PI * 0.35;
+    leftArm.add(shield);
+  } else if (role === 'halberd') {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 2.25, 6), trimMat);
+    pole.rotation.x = Math.PI * 0.45;
+    pole.position.set(0, -0.68, 0.65);
+    const axe = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.34, 0.42), bladeMat);
+    axe.position.set(0, -0.42, 1.55);
+    rightArm.add(pole, axe);
+  } else if (role === 'arbalest') {
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.88), trimMat);
+    stock.position.set(0, -0.66, 0.44);
+    const prod = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.05, 0.07), bladeMat);
+    prod.position.set(0, -0.65, 0.82);
+    rightArm.add(stock, prod);
+  } else {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 1.05), bladeMat);
+    blade.position.set(0, -0.68, 0.64);
+    rightArm.add(blade);
+    const shield = createHeaterShield(plateMat, trimMat, 0.85);
+    shield.position.set(-0.12, -0.46, 0.14);
+    shield.rotation.y = -Math.PI * 0.35;
+    leftArm.add(shield);
+  }
+
+  // Allied Floating Health Strip (cool emerald-gold)
+  const hpBarGroup = new THREE.Group();
+  hpBarGroup.position.set(0, isVeydran ? 2.75 : 2.45, 0);
+  const bg = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.18, 0.11),
+    new THREE.MeshBasicMaterial({ color: 0x0b1410, transparent: true, opacity: 0.78, side: THREE.DoubleSide }),
+  );
+  const hpBarFill = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.14, 0.075),
+    new THREE.MeshBasicMaterial({ color: isVeydran ? 0xe0b458 : 0x5cc48a, side: THREE.DoubleSide }),
+  );
+  hpBarFill.position.z = 0.005;
+  hpBarGroup.add(bg, hpBarFill);
+  root.add(hpBarGroup);
+
+  root.scale.setScalar(isVeydran ? 1.16 : 0.96);
+  root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+  return { root, bodyPivot, rightArm, leftArm, leftLeg, rightLeg, hpBarFill, hpBarGroup, role };
+}
+
+export function buildTrainingDummyRig(): { root: THREE.Group; pivot: THREE.Group } {
+  const root = new THREE.Group();
+  const pivot = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x4b3622, roughness: 0.9 });
+  const strawMat = new THREE.MeshStandardMaterial({ color: 0x9b8352, roughness: 0.95 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x2c303a, metalness: 0.8, roughness: 0.35 });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 0.24, 10), woodMat);
+  base.position.y = 0.12;
+  const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 2.0, 8), woodMat);
+  stake.position.y = 1.05;
+  root.add(base, stake);
+
+  const sack = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 1.05, 10), strawMat);
+  sack.position.y = 1.38;
+  const cuirass = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.28, 0.72, 10), ironMat);
+  cuirass.position.y = 1.42;
+  const armBar = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.11, 0.11), woodMat);
+  armBar.position.y = 1.62;
+  const helm = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), ironMat);
+  helm.position.y = 2.08;
+  pivot.add(sack, cuirass, armBar, helm);
+  pivot.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+  root.add(pivot);
+  return { root, pivot };
+}
+
+export function buildFortressEnvironment(maxAnisotropy: number): {
+  group: THREE.Group;
+  skyDome: THREE.Mesh;
+  flames: THREE.Mesh[];
+  animatedProps: AnimatedProp[];
+  interactables: FortressInteractable[];
+  retainerRigs: Array<{ id: RetainerId | 'soldier'; rig: AllyRig; baseYaw: number }>;
+  trainingDummy: { root: THREE.Group; pivot: THREE.Group; x: number; y: number; z: number };
+} {
+  const group = new THREE.Group();
+  const flames: THREE.Mesh[] = [];
+  const animatedProps: AnimatedProp[] = [];
+  const interactables: FortressInteractable[] = [];
+  const retainerRigs: Array<{ id: RetainerId | 'soldier'; rig: AllyRig; baseYaw: number }> = [];
+
+  const skyDome = createSkyDome(0x161220, 0x1a1524, 0xd48e48);
+  skyDome.scale.setScalar(1.2);
+  group.add(skyDome);
+
+  const floorTex = createStoneFloorTexture('#221f28', '#332d3a', maxAnisotropy);
+  floorTex.map.repeat.set(14, 16);
+  floorTex.bumpMap.repeat.set(14, 16);
+  floorTex.roughnessMap.repeat.set(14, 16);
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: floorTex.map,
+    bumpMap: floorTex.bumpMap,
+    bumpScale: 0.18,
+    roughnessMap: floorTex.roughnessMap,
+    roughness: 0.78,
+    metalness: 0.18,
+  });
+
+  const wallTex = createGothicStoneWallTexture(maxAnisotropy);
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3542,
+    map: wallTex.map,
+    bumpMap: wallTex.bumpMap,
+    bumpScale: 0.2,
+    roughnessMap: wallTex.roughnessMap,
+    roughness: 0.86,
+  });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x252832, metalness: 0.82, roughness: 0.36 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc2984e, metalness: 0.86, roughness: 0.28 });
+  const oakMat = new THREE.MeshStandardMaterial({
+    map: createDarkOakTexture(maxAnisotropy).map,
+    roughness: 0.85,
+  });
+  const bannerTex = createBannerTapestryTexture('#d49048', maxAnisotropy);
+  const bannerMat = new THREE.MeshStandardMaterial({ map: bannerTex.map, roughness: 0.9, side: THREE.DoubleSide });
+  const emberMat = new THREE.MeshBasicMaterial({ color: 0xe87b35, transparent: true, opacity: 0.88 });
+
+  // Main Courtyard Terrain + Raised Royal Keep Terrace
+  const terrainGeo = new THREE.PlaneGeometry(76, 86, 36, 42);
+  terrainGeo.rotateX(-Math.PI / 2);
+  const tPos = terrainGeo.attributes.position;
+  for (let i = 0; i < tPos.count; i++) {
+    tPos.setY(i, sampleTerrainBaseY(FORTRESS_ZONE_DEF, tPos.getX(i), tPos.getZ(i)));
+  }
+  terrainGeo.computeVertexNormals();
+  const floorMesh = new THREE.Mesh(terrainGeo, floorMat);
+  floorMesh.receiveShadow = true;
+  group.add(floorMesh);
+
+  // Curtain Fortress Perimeter Walls & 4 Corner Watchtowers
+  const wallDefs: Array<[number, number, number, number]> = [
+    [0, -41.5, 76, 3],
+    [0, 41.5, 76, 3],
+    [-37.5, 0, 3, 84],
+    [37.5, 0, 3, 84],
+  ];
+  for (const [wx, wz, ww, wd] of wallDefs) {
+    const w = new THREE.Mesh(new THREE.BoxGeometry(ww, 12, wd), stoneMat);
+    w.position.set(wx, 6, wz);
+    w.castShadow = true;
+    w.receiveShadow = true;
+    group.add(w);
+  }
+  [
+    [-36, -40],
+    [36, -40],
+    [-36, 40],
+    [36, 40],
+  ].forEach(([tx, tz]) => {
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.8, 22, 8), stoneMat);
+    tower.position.set(tx, 11, tz);
+    tower.castShadow = true;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.8, 6.5, 8), brassMat);
+    roof.position.set(tx, 25.2, tz);
+    group.add(tower, roof);
+  });
+
+  // Helper to spawn interactable station rings
+  const makeStationRing = (id: string, label: string, subtitle: string, kind: FortressInteractable['kind'], x: number, z: number, col: number, retainerId?: RetainerId) => {
+    const y = sampleTerrainBaseY(FORTRESS_ZONE_DEF, x, z);
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(1.45, 1.72, 28),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.set(x, y + 0.06, z);
+    group.add(ringMesh);
+    interactables.push({ id, label, subtitle, kind, retainerId, x, y, z, ringMesh });
+    return y;
+  };
+
+  // 1. Center Sanctuary Bonfire
+  const sfY = makeStationRing('station_sanctuary', 'Bastion Flame', 'Return to Campaign / Rest', 'sanctuary', 0, 8, 0xe87a34);
+  const sMound = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.7, 10), stoneMat);
+  sMound.position.set(0, sfY + 0.35, 8);
+  const sFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), emberMat);
+  sFlame.position.set(0, sfY + 1.15, 8);
+  const sLight = new THREE.PointLight(0xe87a34, 4.4, 24);
+  sLight.position.set(0, sfY + 2.1, 8);
+  group.add(sMound, sFlame, sLight);
+  flames.push(sFlame);
+
+  // 2. East Wing: Forge Anvil Pavilion (Armory & Crafting)
+  const forgeY = makeStationRing('station_forge', 'Runeforge Anvil', 'Forge & Upgrade Weapons', 'forge', 16, 4, 0xf08538);
+  const anvilBase = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.75, 0.7, 8), oakMat);
+  anvilBase.position.set(16, forgeY + 0.35, 4);
+  const anvilBody = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.42, 0.56), ironMat);
+  anvilBody.position.set(16, forgeY + 0.9, 4);
+  const furnace = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, 1.8), stoneMat);
+  furnace.position.set(19.5, forgeY + 1.6, 4);
+  const fCoal = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 8), emberMat);
+  fCoal.position.set(18.5, forgeY + 1.0, 4);
+  const fLight = new THREE.PointLight(0xf06528, 3.5, 16);
+  fLight.position.set(17.5, forgeY + 2.2, 4);
+  group.add(anvilBase, anvilBody, furnace, fCoal, fLight);
+  flames.push(fCoal);
+
+  // 3. North Terrace: Stone War Table (Campaign & Army Tactics)
+  const warY = makeStationRing('station_war_table', 'Imperial War Table', 'Deploy Kingdom & Customize Tactics', 'war_table', 0, -24, 0xd4aa54);
+  const tableLeg = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.85, 2.4), stoneMat);
+  tableLeg.position.set(0, warY + 0.42, -24);
+  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.22, 3.1), oakMat);
+  tableTop.position.set(0, warY + 0.96, -24);
+  for (let tk = -2; tk <= 2; tk++) {
+    const token = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.34, 6), brassMat);
+    token.position.set(tk * 0.85, warY + 1.24, -24 + ((tk % 2) - 0.5) * 0.6);
+    group.add(token);
+  }
+  group.add(tableLeg, tableTop);
+
+  // 4. West Wing: Arcane Grimoire Pedestal (Skills) & Codex Lectern
+  const grimY = makeStationRing('station_grimoire', 'Sovereign Grimoire', 'Unlock Sovereign & Retainer Skill Trees', 'grimoire', -16, 4, 0x9b6ae8);
+  const grimPed = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 1.15, 8), stoneMat);
+  grimPed.position.set(-16, grimY + 0.57, 4);
+  const grimOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: 0xa878f0 }));
+  grimOrb.position.set(-16, grimY + 1.55, 4);
+  group.add(grimPed, grimOrb);
+  animatedProps.push({ obj: grimOrb, kind: 'bob', phase: 0.4, baseY: grimY + 1.55, amp: 0.14 });
+
+  const codexY = makeStationRing('station_codex', 'Archive of Seven Crowns', 'Inspect Bestiary & Material Ore Locations', 'codex', -16, -8, 0x68c4d8);
+  const codexLect = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.2, 0.8), oakMat);
+  codexLect.position.set(-16, codexY + 0.6, -8);
+  const codexBook = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.12, 0.55), brassMat);
+  codexBook.position.set(-16, codexY + 1.26, -8);
+  codexBook.rotation.x = 0.25;
+  group.add(codexLect, codexBook);
+
+  // 5. Place All 6 Royal Court Members standing physically in the 3D Fortress!
+  const npcPlacements: Array<{ id: RetainerId; name: string; roleTitle: string; x: number; z: number; yaw: number; unitRole: AllyRig['role']; color: number }> = [
+    { id: 'first_knight', name: 'Lord Veydran', roleTitle: 'First Knight & War Commander', x: -3.8, z: -21.5, yaw: 0.35, unitRole: 'veydran', color: 0xf0d28d },
+    { id: 'grand_vizier', name: 'Grand Vizier Malveris', roleTitle: 'Keeper of Seals & Tactics', x: 3.8, z: -21.5, yaw: -0.35, unitRole: 'arbalest', color: 0xc8a86b },
+    { id: 'royal_magister', name: 'Magister Serepha', roleTitle: 'Weaver of Sorrow & Ruin', x: -13.2, z: 6.5, yaw: 1.2, unitRole: 'halberd', color: 0xb47bff },
+    { id: 'blood_steward', name: 'Steward Orvath', roleTitle: 'Master of Reliquary & Alchemy', x: 12.6, z: 12.5, yaw: -1.1, unitRole: 'vanguard', color: 0xe66c55 },
+    { id: 'royal_huntress', name: 'Huntress Kaelith', roleTitle: 'Master Forge-Scout', x: 14.5, z: 1.2, yaw: -1.4, unitRole: 'arbalest', color: 0x7ad8e8 },
+    { id: 'high_priest', name: 'High Priest Thalor', roleTitle: 'Voice of the Old Altar', x: -13.2, z: -5.5, yaw: 1.1, unitRole: 'halberd', color: 0xe8cfa0 },
+  ];
+
+  for (const n of npcPlacements) {
+    const ny = makeStationRing(`npc_${n.id}`, n.name, n.roleTitle, 'retainer', n.x, n.z, n.color, n.id);
+    const rig = buildAllyRig(n.unitRole);
+    rig.hpBarGroup.visible = false;
+    rig.root.position.set(n.x, ny, n.z);
+    rig.root.rotation.y = n.yaw;
+    group.add(rig.root);
+    retainerRigs.push({ id: n.id, rig, baseYaw: n.yaw });
+  }
+
+  // 6. Four Friendly Ash Guard Soldiers standing watch in courtyard
+  const guardCoords: Array<[number, number, number, AllyRig['role']]> = [
+    [-7.5, 22, 0.25, 'vanguard'],
+    [7.5, 22, -0.25, 'halberd'],
+    [-22, -16, 0.7, 'vanguard'],
+    [22, -16, -0.7, 'arbalest'],
+  ];
+  guardCoords.forEach(([gx, gz, gyaw, gRole], idx) => {
+    const gy = makeStationRing(`npc_guard_${idx}`, 'Ash Guard Sentinel', 'Loyal Garrison Soldier', 'soldier', gx, gz, 0x82b89a);
+    const gRig = buildAllyRig(gRole);
+    gRig.hpBarGroup.visible = false;
+    gRig.root.position.set(gx, gy, gz);
+    gRig.root.rotation.y = gyaw;
+    group.add(gRig.root);
+    retainerRigs.push({ id: 'soldier', rig: gRig, baseYaw: gyaw });
+  });
+
+  // 7. Practice Yard Training Dummy (Attackable!)
+  const dummyX = 21;
+  const dummyZ = 16;
+  const dummyY = sampleTerrainBaseY(FORTRESS_ZONE_DEF, dummyX, dummyZ);
+  const dummyRig = buildTrainingDummyRig();
+  dummyRig.root.position.set(dummyX, dummyY, dummyZ);
+  group.add(dummyRig.root);
+
+  // Decorative banners & braziers lining the main courtyard axis
+  for (let bz = -20; bz <= 28; bz += 12) {
+    [-11.5, 11.5].forEach((bx) => {
+      const y = sampleTerrainBaseY(FORTRESS_ZONE_DEF, bx, bz);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 6.2, 8), stoneMat);
+      col.position.set(bx, y + 3.1, bz);
+      const ban = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 3.8), bannerMat);
+      ban.position.set(bx + (bx < 0 ? 0.65 : -0.65), y + 4.0, bz);
+      ban.rotation.y = bx < 0 ? Math.PI / 2 : -Math.PI / 2;
+      group.add(col, ban);
+      animatedProps.push({ obj: ban, kind: 'banner', phase: bz * 0.2 });
+    });
+  }
+
+  return {
+    group,
+    skyDome,
+    flames,
+    animatedProps,
+    interactables,
+    retainerRigs,
+    trainingDummy: { ...dummyRig, x: dummyX, y: dummyY, z: dummyZ },
+  };
+}
+

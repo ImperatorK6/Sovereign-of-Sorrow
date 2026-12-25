@@ -138,12 +138,69 @@ export const PROLOGUE_SEQUENCE: StorySequence = {
     },
     {
       speaker: 'The Forsaken Sovereign',
+      speakerKey: 'sovereign',
       title: 'The King Unbound',
-      text: 'They mistook my silence for submission and my grief for cowardice. Let them wear their borrowed crowns for one final evening. By dawn, they will remember this hour as the silence before extinction.',
+      text: 'They mistook my silence for submission and my grief for cowardice. Yet before the Ash Guard marches beyond our shattered gate, what oath binds our warhost?',
       tone: 'sovereign',
       accent: '#e6294b',
       sceneImage: ASSETS.storyAct1AshenMarch,
-      sceneEpitaph: 'Silence Before Extinction',
+      sceneEpitaph: 'Declare the First Decree',
+      choices: [
+        {
+          id: 'oath_ruin',
+          label: '“Burn every throne to cinder. Let none rule again.”',
+          hint: 'Ruin · Favors Oblivion',
+          alignment: 'ruin',
+          storyFlag: 'unseal_griefbringer',
+          rewardMaterial: 'blood_slag',
+          responseLines: [
+            {
+              speaker: 'Royal Magister Serepha',
+              speakerKey: 'royal_magister',
+              title: 'Weaver of Dual Authority',
+              text: 'Then let Destruction consume every borrowed crown, Sire. The primordial seals beneath Griefbringer already crack with terrifying heat.',
+              tone: 'retainer',
+              accent: '#c8382b',
+            },
+          ],
+        },
+        {
+          id: 'oath_covenant',
+          label: '“Share this warhost’s glory. Six banners shall stand equal.”',
+          hint: 'Mercy · Favors the Cinder Covenant',
+          alignment: 'mercy',
+          storyFlag: 'shared_covenant',
+          rewardEssence: 80,
+          responseLines: [
+            {
+              speaker: 'First Knight Veydran',
+              speakerKey: 'first_knight',
+              title: 'Commander of the Ash Guard',
+              text: 'A vow worthy of legends, Majesty. Every spear in the Ash Guard fights harder knowing our blood builds a realm no tyrant can chain again.',
+              tone: 'retainer',
+              accent: '#68b88a',
+            },
+          ],
+        },
+        {
+          id: 'oath_iron',
+          label: '“Bend every traitor kingdom beneath one iron crown.”',
+          hint: 'Tyranny · Favors Absolute Sovereignty',
+          alignment: 'tyranny',
+          storyFlag: 'march_beyond_stars',
+          rewardMaterial: 'cinder_iron',
+          responseLines: [
+            {
+              speaker: 'Grand Vizier Malveris',
+              speakerKey: 'grand_vizier',
+              title: 'Keeper of Seals',
+              text: 'Wise resolve, Sire. Only an Emperor who shows no hesitation commands all seven hells in trembling peace.',
+              tone: 'retainer',
+              accent: '#c8a86b',
+            },
+          ],
+        },
+      ],
     },
   ],
 };
@@ -1038,12 +1095,50 @@ export const VICTORY_DIALOGUES: Record<RegionId, StorySequence> = {
       },
       {
         speaker: 'The Forsaken Sovereign',
-        title: 'Kingdom of Sorrow Reclaimed',
-        text: 'Nail our black eclipse banner above the central spire once more. Next we cross into the Weeping Forest—where Korrath’s silver lamps and Vyra’s cisterns await reckoning.',
+        speakerKey: 'sovereign',
+        title: 'Judgment Over the Fallen Garrison',
+        text: 'Nail our black eclipse banner above the central spire once more. What shall be done with Vaelor’s surviving garrison kneeling along the courtyard walls?',
         tone: 'sovereign',
         accent: '#b47bff',
         sceneImage: ASSETS.defeatAshenThrone,
         sceneEpitaph: 'The Ashen Throne Reclaimed',
+        choices: [
+          {
+            id: 'at_pardon',
+            label: '“Pardon the conscripts. Swear them back into Veydran’s Ash Guard.”',
+            hint: 'Mercy · Strengthens Covenant',
+            alignment: 'mercy',
+            storyFlag: 'spared_garrison',
+            rewardEssence: 110,
+            responseLines: [
+              {
+                speaker: 'First Knight Veydran',
+                speakerKey: 'first_knight',
+                title: 'Commander of the Ash Guard',
+                text: 'They weeping-kneel with gratitude, Sire! Twenty survivors have become sixty hardened shields overnight.',
+                tone: 'retainer',
+                accent: '#68b88a',
+              },
+            ],
+          },
+          {
+            id: 'at_purge',
+            label: '“Melt their traitors’ plate into war steel. Treason earns ash.”',
+            hint: 'Tyranny · Grants Cinder Iron',
+            alignment: 'tyranny',
+            rewardMaterial: 'cinder_iron',
+            responseLines: [
+              {
+                speaker: 'Grand Vizier Malveris',
+                speakerKey: 'grand_vizier',
+                title: 'Keeper of Seals',
+                text: 'No whispered sedition will ever sprout again inside these walls, Majesty. The smithies already glow with reclaimed steel.',
+                tone: 'retainer',
+                accent: '#c8382b',
+              },
+            ],
+          },
+        ],
       },
     ],
   },
@@ -1260,6 +1355,42 @@ export const VICTORY_DIALOGUES: Record<RegionId, StorySequence> = {
         accent: '#f5be58',
         sceneImage: ASSETS.endingSovereign,
         sceneEpitaph: 'Eternity Awaits Your Decree',
+        choices: [
+          {
+            id: 'cit_mercy_eclipse',
+            label: '“Bind the seven thrones beneath gentle Sorrow. Let no kingdom bleed further.”',
+            hint: 'Sorrow & Mercy · Unlocks Eclipse Path',
+            alignment: 'mercy',
+            storyFlag: 'spared_penitent',
+            responseLines: [
+              {
+                speaker: 'High Priest Thalor',
+                speakerKey: 'high_priest',
+                title: 'Voice of the Old Altar',
+                text: 'A pale lunar hush descends through the shattered dome... Eternity remembers mercy deeper than steel.',
+                tone: 'retainer',
+                accent: '#9aa8e8',
+              },
+            ],
+          },
+          {
+            id: 'cit_covenant_share',
+            label: '“Divide this false scepter among my six loyal retainers.”',
+            hint: 'Covenant · Unlocks Ash Republic',
+            alignment: 'sorrow',
+            storyFlag: 'shared_covenant',
+            responseLines: [
+              {
+                speaker: 'Royal Magister Serepha',
+                speakerKey: 'royal_magister',
+                title: 'Weaver of Dual Authority',
+                text: 'No one tyrant shall ever again wield all seven seals alone, Sire.',
+                tone: 'retainer',
+                accent: '#68b88a',
+              },
+            ],
+          },
+        ],
       },
     ],
   },
@@ -1677,21 +1808,316 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
   },
 };
 
+export const FORTRESS_DIALOGUES: Record<string, StorySequence> = {
+  first_knight: {
+    id: 'fortress_veydran',
+    heading: 'Cinder Keep · First Knight Veydran',
+    lines: [
+      {
+        speaker: 'First Knight Veydran',
+        speakerKey: 'first_knight',
+        title: 'Commander of the Ash Guard',
+        text: 'Every spearman in the courtyard is drilled to march directly at your heel, Majesty. When the warhorns blow inside enemy kingdoms, say the word and our shieldwall or vanguard breaks their lines alongside you.',
+        tone: 'retainer',
+        accent: '#f0d28d',
+      },
+      {
+        speaker: 'First Knight Veydran',
+        speakerKey: 'first_knight',
+        title: 'Commander of the Ash Guard',
+        text: 'How shall I drill the Ash Guard squads before our next campaign march, Sire?',
+        tone: 'retainer',
+        accent: '#f0d28d',
+        choices: [
+          {
+            id: 'ft_vey_charge',
+            label: '“Sharpen halberds for relentless shock charges.”',
+            hint: 'Tyranny · Grants Cinder Iron',
+            alignment: 'tyranny',
+            storyFlag: 'march_beyond_stars',
+            rewardMaterial: 'cinder_iron',
+            responseLines: [
+              {
+                speaker: 'First Knight Veydran',
+                speakerKey: 'first_knight',
+                title: 'Commander of the Ash Guard',
+                text: 'Steel answers steel! I will issue whetstones and vanguard shields to every front banner.',
+                tone: 'retainer',
+                accent: '#d96c3b',
+              },
+            ],
+          },
+          {
+            id: 'ft_vey_protect',
+            label: '“Guard each other first. None die forgotten under my banner.”',
+            hint: 'Mercy · Grants Essence',
+            alignment: 'mercy',
+            storyFlag: 'shared_covenant',
+            rewardEssence: 65,
+            responseLines: [
+              {
+                speaker: 'First Knight Veydran',
+                speakerKey: 'first_knight',
+                title: 'Commander of the Ash Guard',
+                text: 'Every soldier in this bastion hears that oath, Sire. You have earned loyalty no Imperial gold could ever buy.',
+                tone: 'retainer',
+                accent: '#68b88a',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  grand_vizier: {
+    id: 'fortress_malveris',
+    heading: 'Cinder Keep · Grand Vizier Malveris',
+    lines: [
+      {
+        speaker: 'Grand Vizier Malveris',
+        speakerKey: 'grand_vizier',
+        title: 'Keeper of Seals & Spoils',
+        text: 'Our couriers intercepted fresh supply manifests from the enemy borderlands. Between enemy chest reliquaries and the spoils dropped by armored war-captains, our forge stores grow richer with every zone cleared.',
+        tone: 'retainer',
+        accent: '#c8a86b',
+        choices: [
+          {
+            id: 'ft_mal_tax',
+            label: '“Seize captured bullion to fund Royal Court armaments.”',
+            hint: 'Tyranny · +90 Essence',
+            alignment: 'tyranny',
+            rewardEssence: 90,
+            responseLines: [
+              {
+                speaker: 'Grand Vizier Malveris',
+                speakerKey: 'grand_vizier',
+                title: 'Keeper of Seals',
+                text: 'Coin and cinder alike transferred to your war ledger, Sire.',
+                tone: 'retainer',
+                accent: '#c8a86b',
+              },
+            ],
+          },
+          {
+            id: 'ft_mal_intel',
+            label: '“Bribe defectors along the Watchtowers and Rooftops.”',
+            hint: 'Sorrow · Grants Imperial Bullion',
+            alignment: 'sorrow',
+            rewardMaterial: 'gilded_bullion',
+            responseLines: [
+              {
+                speaker: 'Grand Vizier Malveris',
+                speakerKey: 'grand_vizier',
+                title: 'Keeper of Seals',
+                text: 'Wise, Sire. Watch where rooftop archers perch above the ramps—many already guard secret reliquary chests.',
+                tone: 'retainer',
+                accent: '#b47bff',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  royal_magister: {
+    id: 'fortress_serepha',
+    heading: 'Cinder Keep · Royal Magister Serepha',
+    lines: [
+      {
+        speaker: 'Royal Magister Serepha',
+        speakerKey: 'royal_magister',
+        title: 'Weaver of Dual Authority',
+        text: 'Sorrow and Destruction were never meant to devour your mind, Sire. Sorrow binds wounds, drains life from surrounded hordes, and shields your Ash Guard; Ruin unleashes raw elemental cataclysm.',
+        tone: 'retainer',
+        accent: '#b47bff',
+        choices: [
+          {
+            id: 'ft_ser_sorrow',
+            label: '“Deepen the glacial currents of Sorrow & mercy.”',
+            hint: 'Sorrow · +75 Essence',
+            alignment: 'sorrow',
+            storyFlag: 'spared_penitent',
+            rewardEssence: 75,
+            responseLines: [
+              {
+                speaker: 'Royal Magister Serepha',
+                speakerKey: 'royal_magister',
+                title: 'Weaver of Dual Authority',
+                text: 'Then even the darkest eclipse above Hell will carry solace beneath its shadow.',
+                tone: 'retainer',
+                accent: '#9aa8e8',
+              },
+            ],
+          },
+          {
+            id: 'ft_ser_ruin',
+            label: '“Unbind Ruin’s molten seals—spare no Demon King.”',
+            hint: 'Ruin · Grants Void Shard',
+            alignment: 'ruin',
+            storyFlag: 'unseal_griefbringer',
+            rewardMaterial: 'void_shard',
+            responseLines: [
+              {
+                speaker: 'Royal Magister Serepha',
+                speakerKey: 'royal_magister',
+                title: 'Weaver of Dual Authority',
+                text: 'Feel the void prism resonate within Griefbringer. Every heavy blow shall ring like breaking mountains.',
+                tone: 'retainer',
+                accent: '#e6294b',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  blood_steward: {
+    id: 'fortress_orvath',
+    heading: 'Cinder Keep · Blood Steward Orvath',
+    lines: [
+      {
+        speaker: 'Blood Steward Orvath',
+        speakerKey: 'blood_steward',
+        title: 'Master of the Reliquary & Forge',
+        text: 'Look around the yard, Sire—our practice dummy takes full weapon combos so you can test new forged blades before riding out! Bring me Iron, Slag, Alabaster, and Void Shards from fallen monsters to forge greater armaments.',
+        tone: 'retainer',
+        accent: '#e66c55',
+        choices: [
+          {
+            id: 'ft_orv_brew',
+            label: '“Distill weeping sap into marrow elixirs for the soldiers.”',
+            hint: 'Mercy · Grants Weeping Sap',
+            alignment: 'mercy',
+            rewardMaterial: 'weeping_sap',
+            responseLines: [
+              {
+                speaker: 'Blood Steward Orvath',
+                speakerKey: 'blood_steward',
+                title: 'Master of the Reliquary',
+                text: 'Fresh flasks sealed and handed out to Veydran’s banner-men! Take this spare crystal of mire-sap for the anvil.',
+                tone: 'retainer',
+                accent: '#78c488',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  royal_huntress: {
+    id: 'fortress_kaelith',
+    heading: 'Cinder Keep · Royal Huntress Kaelith',
+    lines: [
+      {
+        speaker: 'Royal Huntress Kaelith',
+        speakerKey: 'royal_huntress',
+        title: 'Master Forge-Scout & Marksman',
+        text: 'Every kingdom has high watchtowers, steep ridgelines, oil barrels, and hidden chests guarded along the battlements. Enemies perched on rooftops won’t hesitate to shoot down—climb the ramps or turn their own flame traps against them!',
+        tone: 'retainer',
+        accent: '#7ad8e8',
+        choices: [
+          {
+            id: 'ft_kae_traps',
+            label: '“Mark every oil cask and ambush point across our war maps.”',
+            hint: 'Sorrow · Grants Cinder Iron',
+            alignment: 'sorrow',
+            rewardMaterial: 'cinder_iron',
+            responseLines: [
+              {
+                speaker: 'Royal Huntress Kaelith',
+                speakerKey: 'royal_huntress',
+                title: 'Master Forge-Scout',
+                text: 'Even the Demon Kings stomp near flame grates and explosive oil barrels when enraged. Lure them onto hazard rings and detonate!',
+                tone: 'retainer',
+                accent: '#7ad8e8',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  high_priest: {
+    id: 'fortress_thalor',
+    heading: 'Cinder Keep · High Priest Thalor',
+    lines: [
+      {
+        speaker: 'High Priest Thalor',
+        speakerKey: 'high_priest',
+        title: 'Voice of the Old Altar',
+        text: 'Between campaigns, this consecrated bastion remembers who we are beyond mere vengeance. Step to the War Table to marshal Lord Veydran’s doctrines, or seek the Codex Lectern to trace where every rare ore slumbers.',
+        tone: 'retainer',
+        accent: '#e8cfa0',
+        choices: [
+          {
+            id: 'ft_tha_blessing',
+            label: '“Pray for the fallen kingdoms—that ash may bloom again.”',
+            hint: 'Mercy · +80 Essence',
+            alignment: 'mercy',
+            storyFlag: 'spared_penitent',
+            rewardEssence: 80,
+            responseLines: [
+              {
+                speaker: 'High Priest Thalor',
+                speakerKey: 'high_priest',
+                title: 'Voice of the Old Altar',
+                text: 'Then Sorrow shall be the seed of peace, Majesty, not merely a blade.',
+                tone: 'retainer',
+                accent: '#e8cfa0',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  ash_soldier: {
+    id: 'fortress_soldier',
+    heading: 'Ash Guard Sentinel',
+    lines: [
+      {
+        speaker: 'Ash Guard Sentinel',
+        speakerKey: 'first_knight',
+        title: 'Vanguard Halberdier',
+        text: 'My halberd is honed and my shield strapped tight, Majesty! Press [B] on the field anytime to shift our battle doctrine—charge ahead in Vanguard, lock shields beside you, or hunt enemy archers atop the ramparts!',
+        tone: 'retainer',
+        accent: '#c8a86b',
+      },
+    ],
+  },
+};
+
 export const CHRONICLE_CHAPTERS: ChronicleChapter[] = [
   {
     id: 'ch_prologue',
     act: 'Prologue',
     title: 'The Night of Seven Knives',
     summary:
-      'Long perceived as the weakest of the seven Demon Kings, the Sovereign of Sorrow survived a coordinated conspiracy backed by the Demon Emperor himself. Aurex penned the isolation edicts, Malthor funded the siege steel, Vyra poisoned the roots, and Vaelor unlocked the northern gate. With only six loyal retainers left inside a ruined vault, the Sovereign swore to reclaim every lost stone.',
+      'Long perceived as the weakest of the seven Demon Kings, the Sovereign of Sorrow survived a coordinated conspiracy backed by the Demon Emperor himself. Aurex penned the isolation edicts, Malthor funded the siege steel, Vyra poisoned the roots, and Vaelor unlocked the northern gate. With only six loyal retainers and twenty Ash Guard spears left inside a ruined vault, the Sovereign swore to reclaim every lost stone.',
     quote: '“They mistook my silence for weakness.”',
+  },
+  {
+    id: 'ch_cinder_keep',
+    act: 'Bastion',
+    title: 'The Keep of Cinder Bastion',
+    summary:
+      'High above the fractured borderlands stands Cinder Bastion—the last unstained fortress loyal to the House of Sorrow. Within its vaulted courtyard, Kaelith’s forge embers burn day and night, Veydran drills battered survivors into the Ash Guard legions, and Malveris decodes intercepted Imperial decrees upon the stone War Table.',
+    quote: '“Twenty spears forged anew within an unyielding gate.”',
+  },
+  {
+    id: 'ch_dual_authority',
+    act: 'Doctrine',
+    title: 'The Twin Seals of Griefbringer',
+    summary:
+      'Before the First Sovereign imposed his hierarchy upon Hell, Griefbringer was tempered from two opposed primordial truths: Sorrow, which absorbs pain, calms tempests, and binds allies in freezing resolve; and Destruction, which unravels treaties, iron, and bone alike. Mastery demands shifting seamlessly between quiet preservation and cataclysmic ruin.',
+    quote: '“Sorrow remembers the wound; Ruin settles the ledger.”',
   },
   {
     id: 'ch_ashen',
     act: 'Act I',
-    title: 'The Ashen Capital',
+    title: 'The Ashen Capital & Cinder Causeway',
     summary:
-      'Under an eclipsed sky, the Sovereign crossed burned bridges and shattered quarters to retake his own capital from Vaelor, the captain who sold the throne room keys for Imperial gold.',
+      'Under an eclipsed sky, the Sovereign marched across winding stone causeways, climbed shattered watchtowers teeming with mutinous crossbowmen, and stormed the Gallery of Traitors to strike down Vaelor—the captain who sold his own throne room keys for Imperial gold.',
     quote: '“A traitor’s crown makes a fitting headstone.”',
     regionId: 'ashen_throne',
   },
@@ -1700,7 +2126,7 @@ export const CHRONICLE_CHAPTERS: ChronicleChapter[] = [
     act: 'Act I',
     title: 'Lanterns & Cisterns of the Weeping Forest',
     summary:
-      'Across twin sanctums in the mist-choked ironwoods, the Sovereign first snuffed out Warden Korrath’s silver plague lamps inside the Lantern Chapel before descending into the Sunken Plague Cistern to drown Vyra the Blighted in her own emerald venom.',
+      'Across steep moss switchbacks and raised blight-timber watchtowers, the Ash Guard battled hordes of Spore Stalkers and Briar Maws. First Warden Korrath’s silver plague lamps were extinguished inside the Lantern Chapel before descending into the Sunken Plague Cistern to drown Vyra the Blighted in her own emerald venom.',
     quote: '“Borrowed light only sharpens the shadow behind it.”',
     regionId: 'weeping_forest',
   },
@@ -1709,7 +2135,7 @@ export const CHRONICLE_CHAPTERS: ChronicleChapter[] = [
     act: 'Act II',
     title: 'The Furnace of Wrath',
     summary:
-      'Malakor laughed when the quiet king stormed his volcanic bastions—and fell when Destruction shattered the iron heart of his berserkers and molten slag ogres.',
+      'Across obsidian bridges choked with flame grates and volatile oil casks, Malakor boasted that quiet kings had no place inside blood arenas. When Destruction shattered his crimson hammer amidst burning arena traps, the molten legions knelt in smoke.',
     quote: '“Restraint is not mercy.”',
     regionId: 'crimson_marches',
   },
@@ -1718,7 +2144,7 @@ export const CHRONICLE_CHAPTERS: ChronicleChapter[] = [
     act: 'Act III',
     title: 'Architects of Isolation',
     summary:
-      'Aurex drafted the gilded decrees that starved the Kingdom of Sorrow for a century. His suspended chain-city yielded the first sealed writs bearing the Demon Emperor’s own hand.',
+      'Aurex drafted the gilded decrees that starved the Kingdom of Sorrow for a century. Across chain-suspended bastions and sky-bridges guarded by Gilded Colossi, his shattered scepter revealed sealed imperial writs bearing the First Sovereign’s own wax stamp.',
     quote: '“Paper chains shatter beneath iron silence.”',
     regionId: 'hollow_dominion',
   },
@@ -1727,7 +2153,7 @@ export const CHRONICLE_CHAPTERS: ChronicleChapter[] = [
     act: 'Act III',
     title: 'Cathedral of Ash & Entropy',
     summary:
-      'Arch-Inquisitor Seraphine turned the white marble basilicas into an execution ground inside the Sanctum of Ash before falling, unsealing the bridge into the Cathedral of Entropy where Morvath of Ruin dissolved into pale gray salt.',
+      'Arch-Inquisitor Seraphine turned the white marble basilicas into an execution ground inside the Sanctum of Ash before her halo broke against Griefbringer. Beyond her shattered doors waited Morvath of Ruin inside the Cathedral of Entropy—dissolving finally into pale salt beneath eclipsed stained glass.',
     quote: '“No scripture survives the eclipse.”',
     regionId: 'pale_kingdom',
   },
@@ -1736,28 +2162,44 @@ export const CHRONICLE_CHAPTERS: ChronicleChapter[] = [
     act: 'Act IV',
     title: 'The Primordial Mirror',
     summary:
-      'Above flooded obsidian glass, Nyxara revealed why the Emperor feared the quiet seventh throne: Sorrow and Destruction predate the Infernal Empire itself.',
+      'Above flooded obsidian glass where Mirror Stalkers slip through dark reflections, Nyxara revealed why the Emperor feared the quiet seventh throne: Sorrow and Destruction are older than all Imperial banners combined.',
     quote: '“He did not scorn you. He feared you.”',
     regionId: 'obsidian_depths',
+  },
+  {
+    id: 'ch_forge_lore',
+    act: 'Relics',
+    title: 'The Ores of Seven Kingdoms',
+    summary:
+      'Imperial smithies once locked away rare alloys across every borderland—Weeping Mire-Sap beneath the ironwoods, Molten Blood-Slag in volcanic craters, Consecrated Alabaster beneath pale cathedrals, and Primordial Void Shards sunken in mirrored abysses. Reclaimed in battle or cracked from iron-bound chests, these ores awaken legendary armaments at Kaelith’s Anvil.',
+    quote: '“Every realm yields the steel of its own reckoning.”',
   },
   {
     id: 'ch_citadel',
     act: 'Act V',
     title: 'The Last Sovereign',
     summary:
-      'Along the Bridge of Sovereigns and the grand imperial court waits the First Sovereign, willing to burn all seven kingdoms to ash before yielding the crown he stole from silence.',
+      'Along the Bridge of Sovereigns, atop stepped ramparts swarmed by Sovereign Guards and Imperial Manticores, awaits the First Sovereign himself—willing to burn every realm to ash before surrendering a crown forged from fear.',
     quote: '“The silence before extinction.”',
     regionId: 'imperial_citadel',
+  },
+  {
+    id: 'ch_six_fates',
+    act: 'Epilogue',
+    title: 'Six Threads of Eternity',
+    summary:
+      'Whether the reclaimed Sovereign rules as Absolute Emperor, breaks the scepter into a shared Cinder Covenant with the loyal six, drapes every kingdom in the tranquil Eclipse Eternal, unleashes total Ruin, or marches onward toward distant horizons—history bends to every oath spoken along the campaign.',
+    quote: '“Empires are written twice: once in blood, once in choice.”',
   },
 ];
 
 export const ZONE_LORE_WHISPERS: Record<string, string> = {
-  forest: 'Cold mist curls between the deadwood. Listen for steel.',
-  bridge: 'The ravine swallows sound. Advance carefully across the span.',
+  forest: 'Cold mist curls between sloped roots and wooden lookouts. Watch the rooftops.',
+  bridge: 'The ravine swallows sound. Detonate oil casks to break vanguard charges.',
   city: 'Shattered roofs and empty streetlamps remember the night of betrayal.',
-  graveyard: 'Pale lanterns sway between ancient mausoleums. Wraiths walk here.',
-  courtyard: 'Relic alcoves gleam west and east beneath the stone arches.',
+  graveyard: 'Pale lanterns sway between ancient mausoleums and sunken stone stairs.',
+  courtyard: 'Relic alcoves and supply chests gleam along the upper bastion walls.',
   nave: 'Fallen banners line the final procession toward the throne.',
-  sanctum: 'A primordial presence stirs ahead. Prepare your blade.',
+  sanctum: 'A primordial presence stirs ahead—and arena traps hiss beneath the flagstones.',
   approach: 'The grand imperial avenue stretches straight toward destiny.',
 };

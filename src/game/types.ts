@@ -1,4 +1,12 @@
-export type GameMode = 'title' | 'playing' | 'court' | 'victory' | 'defeat' | 'ending_choice' | 'ending';
+export type GameMode =
+  | 'title'
+  | 'playing'
+  | 'fortress'
+  | 'court'
+  | 'victory'
+  | 'defeat'
+  | 'ending_choice'
+  | 'ending';
 
 export type WeaponForm = 'sorrow' | 'destruction';
 
@@ -108,7 +116,51 @@ export type SkillBranch = 'sorrow' | 'destruction' | 'sovereignty';
 
 export type AttributeKey = 'strength' | 'vitality' | 'endurance' | 'sorcery';
 
-export type EndingId = 'absolute_sovereign' | 'end_of_all_things' | 'restored_kingdom';
+export type EndingId =
+  | 'absolute_sovereign'
+  | 'end_of_all_things'
+  | 'restored_kingdom'
+  | 'ash_republic'
+  | 'eclipse_eternal'
+  | 'crimson_hegemone';
+
+export type MaterialId =
+  | 'cinder_iron'
+  | 'weeping_sap'
+  | 'blood_slag'
+  | 'gilded_bullion'
+  | 'pale_alabaster'
+  | 'void_shard'
+  | 'imperial_crownite'
+  | 'ashen_ember_core';
+
+export interface MaterialDef {
+  id: MaterialId;
+  name: string;
+  rarity: 'Common' | 'Uncommon' | 'Rare' | 'Mythic';
+  accent: string;
+  description: string;
+  whereToFind: string;
+  regions: RegionId[];
+  droppedBy: string[];
+  chestSources: string;
+}
+
+export type ArmyTacticDoctrine =
+  | 'aggressive_vanguard'
+  | 'shieldwall_phalanx'
+  | 'flank_suppress'
+  | 'boss_hunter'
+  | 'sovereign_bastion';
+
+export interface ArmyTacticConfig {
+  doctrine: ArmyTacticDoctrine;
+  formation: 'wedge' | 'line' | 'scatter';
+  prioritizeRanged: boolean;
+  veydranGuardSovereign: boolean;
+}
+
+export type ChoiceAlignment = 'ruin' | 'sorrow' | 'mercy' | 'tyranny';
 
 export type EnemyKind =
   | 'thrall'
@@ -202,6 +254,8 @@ export interface WeaponDef {
   longDescription?: string;
   rmbName?: string;
   rmbDescription?: string;
+  craftMaterials?: Partial<Record<MaterialId, number>>;
+  upgradeMaterial?: MaterialId;
 }
 
 export interface RetainerDef {
@@ -224,6 +278,8 @@ export interface SkillNodeDef {
   cost: number;
   tier: number;
   description: string;
+  requires?: string[];
+  lane?: 'left' | 'center' | 'right';
 }
 
 export interface RetainerSkillBonus {
@@ -247,13 +303,14 @@ export interface RetainerSkillBonus {
 export interface RetainerSkillNodeDef {
   id: string;
   retainerId: RetainerId;
-  tier: 1 | 2 | 3;
+  tier: 1 | 2 | 3 | 4;
   branch: 'core' | 'a' | 'b';
   name: string;
   shortStat: string;
   description: string;
   maxRank: number;
   baseCost: number;
+  requires?: string[];
   bonusPerRank: RetainerSkillBonus;
 }
 
@@ -307,6 +364,7 @@ export interface EndingDef {
   subtitle: string;
   epilogue: string;
   accent: string;
+  unlockHint?: string;
 }
 
 export interface PlayerSave {
@@ -337,6 +395,11 @@ export interface PlayerSave {
     name: string;
   } | null;
   litSanctuaryIds?: string[];
+  materials?: Partial<Record<MaterialId, number>>;
+  openedChests?: string[];
+  tactics?: ArmyTacticConfig;
+  storyFlags?: string[];
+  choiceAlignments?: Record<ChoiceAlignment, number>;
   totalKills: number;
   totalExecutions: number;
   newGamePlus: number;
@@ -391,6 +454,45 @@ export interface ZoneWalkSegment {
   zMax: number; // larger Z (south)
 }
 
+export type ZoneTrapKind =
+  | 'oil_cask'
+  | 'flame_grate'
+  | 'spike_plate'
+  | 'spore_vent'
+  | 'crumbling_pillar';
+
+export interface ZoneTrapSpec {
+  id: string;
+  kind: ZoneTrapKind;
+  x: number;
+  z: number;
+  radius: number;
+  damage: number;
+  cooldown: number;
+}
+
+export interface ZoneBuildingSpec {
+  id: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  height: number;
+  kind: 'watchtower' | 'keep_house' | 'ruined_bastion' | 'mausoleum' | 'ramp_platform';
+  rampSide: 'north' | 'south' | 'east' | 'west' | 'none';
+  hasRooftop?: boolean;
+}
+
+export interface ZoneChestSpec {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  tier: 'iron' | 'gilded' | 'reliquary';
+  essence: number;
+  materials: Partial<Record<MaterialId, number>>;
+}
+
 export interface JourneyZoneDef {
   id: string;
   index: number;
@@ -401,6 +503,7 @@ export interface JourneyZoneDef {
   halfWidth: number;
   kind: ZoneBiome;
   isCircular?: boolean;
+  slopePattern?: 'flat' | 'ridge' | 'terrace' | 'hill' | 'crater';
   northDoor?: ZoneDoorDef;
   southDoor?: ZoneDoorDef;
   /** Optional multi-segment walkable footprint for turning / S-curve / L-bend / forked zones */
@@ -408,14 +511,27 @@ export interface JourneyZoneDef {
   boss?: ZoneBossConfig;
 }
 
+export interface DialogueChoice {
+  id: string;
+  label: string;
+  hint?: string;
+  storyFlag?: string;
+  alignment?: ChoiceAlignment;
+  rewardEssence?: number;
+  rewardMaterial?: MaterialId;
+  responseLines: DialogueLine[];
+}
+
 export interface DialogueLine {
   speaker: string;
+  speakerKey?: string;
   title: string;
   text: string;
   tone: 'sovereign' | 'retainer' | 'boss' | 'narrator';
   accent: string;
   sceneImage?: string;
   sceneEpitaph?: string;
+  choices?: DialogueChoice[];
 }
 
 export interface StorySequence {
@@ -457,6 +573,15 @@ export interface MinimapDoorDot {
   z: number;
   side: 'north' | 'south';
   isBossGate?: boolean;
+}
+
+export interface HudNotification {
+  id: number;
+  title: string;
+  detail: string;
+  tone: 'execute' | 'loot' | 'tactic' | 'trap' | 'chest' | 'gold';
+  age: number;
+  maxAge: number;
 }
 
 export interface HudSnapshot {
@@ -543,6 +668,7 @@ export interface HudSnapshot {
   lowHpVignette: number;
   cinematicBars: number; // 0..1
   damageNumbers: FloatingDamageNumber[];
+  notifications: HudNotification[];
   // Per-Zone Map Data (each zone has its own isolated map accessed via passages/doors)
   currentZoneId: string;
   currentZoneDef: JourneyZoneDef | null;
@@ -564,6 +690,16 @@ export interface HudSnapshot {
   sanctuaryScreenAlpha?: number;
   sanctuaryScreenTitle?: string;
   sanctuaryScreenSubtitle?: string;
+  isFortress?: boolean;
+  cameraDist?: number;
+  isFirstPerson?: boolean;
+  tacticDoctrine?: ArmyTacticDoctrine;
+  tacticLabel?: string;
+  alliesAlive?: number;
+  allyVeydranHpPct?: number;
+  chestsOpenedInZone?: number;
+  chestsTotalInZone?: number;
+  trapsActiveInZone?: number;
 }
 
 export interface BattleResult {

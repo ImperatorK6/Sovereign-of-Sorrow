@@ -1,6 +1,12 @@
 import {
+  ArmyTacticConfig,
+  ArmyTacticDoctrine,
   DerivedStats,
   EndingDef,
+  EndingId,
+  EnemyKind,
+  MaterialDef,
+  MaterialId,
   PlayerSave,
   RegionDef,
   RegionId,
@@ -103,6 +109,12 @@ export const ASSETS = {
   storyAct3CrimsonSiege: assetPath('story_act3_crimson_siege_1798126802097.jpg'),
   storyAct4DominionChains: assetPath('story_act4_dominion_chains_1798126802853.jpg'),
   storyAct5ObsidianMirror: assetPath('story_act5_obsidian_mirror_1798126803198.jpg'),
+  dialogueSovereign: assetPath('dialogue_sovereign_1798214907403.jpg'),
+  dialogueVeydran: assetPath('dialogue_veydran_1798214907279.jpg'),
+  dialogueMalveris: assetPath('dialogue_malveris_1798214906480.jpg'),
+  dialogueSerepha: assetPath('dialogue_serepha_1798214908223.jpg'),
+  dialogueKaelith: assetPath('dialogue_kaelith_1798214908669.jpg'),
+  dialogueThalor: assetPath('dialogue_thalor_1798214908344.jpg'),
 };
 
 export const WEAPONS: WeaponDef[] = [
@@ -1310,14 +1322,15 @@ export const RETAINERS: RetainerDef[] = [
 ];
 
 export const SKILL_NODES: SkillNodeDef[] = [
-  // Sorrow branch
+  // Sorrow branch (Healing, Drain, Support, Lifesteal)
   {
     id: 'sorrow_1',
     branch: 'sorrow',
     name: 'Weeping Edge',
     cost: 1,
     tier: 1,
-    description: '+20% Sorrow accumulated from weapon strikes and drains.',
+    lane: 'center',
+    description: '+20% Sorrow accumulated from weapon strikes, drains, and parries.',
   },
   {
     id: 'sorrow_2',
@@ -1325,7 +1338,19 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Soul Leech',
     cost: 1,
     tier: 2,
-    description: 'Sorrow Drain restores 40% more Vitality per enemy struck.',
+    lane: 'left',
+    requires: ['sorrow_1'],
+    description: 'Sorrow Drain restores 45% more Vitality per enemy struck and cleanses bleed.',
+  },
+  {
+    id: 'sorrow_2b',
+    branch: 'sorrow',
+    name: 'Choir of Mist',
+    cost: 1,
+    tier: 2,
+    lane: 'right',
+    requires: ['sorrow_1'],
+    description: 'Sorrow abilities emit an icy restorative pulse that heals nearby Ash Guard allies.',
   },
   {
     id: 'sorrow_3',
@@ -1333,7 +1358,19 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Deep Reservoir',
     cost: 2,
     tier: 3,
-    description: '+40 maximum Sorrow and faster natural Sorrow flow during combos.',
+    lane: 'left',
+    requires: ['sorrow_2'],
+    description: '+45 maximum Sorrow and passive Sorrow trickle during combat chains.',
+  },
+  {
+    id: 'sorrow_3b',
+    branch: 'sorrow',
+    name: 'Warden’s Requiem',
+    cost: 2,
+    tier: 3,
+    lane: 'right',
+    requires: ['sorrow_2b'],
+    description: 'Cryo Sorrow waves chill enemies 35% longer and reduce incoming boss magic damage by 12%.',
   },
   {
     id: 'sorrow_4',
@@ -1341,17 +1378,30 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Avatar of Grief',
     cost: 2,
     tier: 4,
-    description: 'Mourning Apocalypse lasts +5 seconds and siphons health on every hit.',
+    lane: 'center',
+    requires: ['sorrow_3', 'sorrow_3b'],
+    description: 'Mourning Apocalypse lasts +5s, siphons health on every hit, and crowns nearby allies.',
+  },
+  {
+    id: 'sorrow_5',
+    branch: 'sorrow',
+    name: 'Undying Lament',
+    cost: 3,
+    tier: 5,
+    lane: 'center',
+    requires: ['sorrow_4'],
+    description: '+85 max Vitality, +25 max Sorrow, and Sorrow Drain cooldown reduced by 20%.',
   },
 
-  // Destruction branch
+  // Destruction branch (AoE Devastation, Armor Break, Horde Cleave)
   {
     id: 'dest_1',
     branch: 'destruction',
     name: 'Shattering Blows',
     cost: 1,
     tier: 1,
-    description: '+15% damage on all Heavy and Destruction strikes.',
+    lane: 'center',
+    description: '+15% damage on all Heavy, Destruction, and Weapon Skill strikes.',
   },
   {
     id: 'dest_2',
@@ -1359,7 +1409,19 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Ruinous Cleave',
     cost: 1,
     tier: 2,
-    description: 'Heavy strikes deal +35% stagger to break enemy armor faster.',
+    lane: 'left',
+    requires: ['dest_1'],
+    description: 'Heavy & Ruin strikes deal +35% stagger and ignite surrounding oil traps on impact.',
+  },
+  {
+    id: 'dest_2b',
+    branch: 'destruction',
+    name: 'Cinder Swarm',
+    cost: 1,
+    tier: 2,
+    lane: 'right',
+    requires: ['dest_1'],
+    description: 'Mass-horde strikes arc embers to 3 nearby enemies and boost crit chance by +5%.',
   },
   {
     id: 'dest_3',
@@ -1367,7 +1429,19 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Cataclysmic Pulse',
     cost: 2,
     tier: 3,
-    description: 'Heavy shockwave radius increased by 30% with lower Sorrow cost.',
+    lane: 'left',
+    requires: ['dest_2'],
+    description: 'Destruction shockwave radius +32% with 15% lower Sorrow cost.',
+  },
+  {
+    id: 'dest_3b',
+    branch: 'destruction',
+    name: 'Ashen Bombardment',
+    cost: 2,
+    tier: 3,
+    lane: 'right',
+    requires: ['dest_2b'],
+    description: '+18% Ruin Form burst damage and +12% weapon attack & projectile force.',
   },
   {
     id: 'dest_4',
@@ -1375,17 +1449,30 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Crownbreaker',
     cost: 2,
     tier: 4,
-    description: '+25% damage against staggered foes, commanders, and Demon Kings.',
+    lane: 'center',
+    requires: ['dest_3', 'dest_3b'],
+    description: '+25% damage against staggered foes, Demon Kings, and armored colossi.',
+  },
+  {
+    id: 'dest_5',
+    branch: 'destruction',
+    name: 'Extinction Verdict',
+    cost: 3,
+    tier: 5,
+    lane: 'center',
+    requires: ['dest_4'],
+    description: 'Weapon abilities & Execution shockwaves gain +30% lethal explosion damage.',
   },
 
-  // Sovereignty branch
+  // Sovereignty branch (Defense, Army Command, Economy, Tempo)
   {
     id: 'sov_1',
     branch: 'sovereignty',
     name: 'Iron Constitution',
     cost: 1,
     tier: 1,
-    description: '+45 max Vitality and 8% damage reduction.',
+    lane: 'center',
+    description: '+45 max Vitality and 8% all-source damage mitigation.',
   },
   {
     id: 'sov_2',
@@ -1393,7 +1480,19 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Swift Shadow',
     cost: 1,
     tier: 2,
+    lane: 'left',
+    requires: ['sov_1'],
     description: '+25 max Stamina and +25% stamina recovery rate.',
+  },
+  {
+    id: 'sov_2b',
+    branch: 'sovereignty',
+    name: 'Standard of Veydran',
+    cost: 1,
+    tier: 2,
+    lane: 'right',
+    requires: ['sov_1'],
+    description: 'Lord Veydran & Ash Guard gain +25% attack ferocity and guard posture.',
   },
   {
     id: 'sov_3',
@@ -1401,7 +1500,19 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Imperial Harvest',
     cost: 2,
     tier: 3,
-    description: '+30% Essence gained from enemies, executions, and remnants.',
+    lane: 'left',
+    requires: ['sov_2'],
+    description: '+30% Essence gained from enemies, chests, and material salvages.',
+  },
+  {
+    id: 'sov_3b',
+    branch: 'sovereignty',
+    name: 'March of the Seven',
+    cost: 2,
+    tier: 3,
+    lane: 'right',
+    requires: ['sov_2b'],
+    description: 'Grants +1 extra Blood Flask, +10% armor, and +10% Ash Guard horde damage.',
   },
   {
     id: 'sov_4',
@@ -1409,7 +1520,19 @@ export const SKILL_NODES: SkillNodeDef[] = [
     name: 'Unyielding Will',
     cost: 2,
     tier: 4,
-    description: '+15% movement speed, +12% armor mitigation, and +20% execution heal.',
+    lane: 'center',
+    requires: ['sov_3', 'sov_3b'],
+    description: '+15% movement speed, +12% armor mitigation, and +25% execution heal.',
+  },
+  {
+    id: 'sov_5',
+    branch: 'sovereignty',
+    name: 'Rightful Sovereign',
+    cost: 3,
+    tier: 5,
+    lane: 'center',
+    requires: ['sov_4'],
+    description: '+10% Base Damage, +60 max Vitality, and +18% Army Command effectiveness.',
   },
 ];
 
@@ -1783,7 +1906,165 @@ export const RETAINER_SKILL_TREES: RetainerSkillNodeDef[] = [
     description: 'Extends divine defiance during the final ascension.',
     maxRank: 2,
     baseCost: 145,
+    requires: ['hp_b2'],
     bonusPerRank: { armorReduction: 0.05, apocalypseDuration: 2 },
+  },
+  // Tier 4 Apex Retainer Techniques across each Knight & Advisor
+  {
+    id: 'fk_a4',
+    retainerId: 'first_knight',
+    tier: 4,
+    branch: 'a',
+    name: 'Legion of Cinders',
+    shortStat: '+12% Dmg & +4% Crit',
+    description: 'Veydran drills the royal warhost in devastating crimson shock-charges.',
+    maxRank: 2,
+    baseCost: 190,
+    requires: ['fk_a3'],
+    bonusPerRank: { baseDamagePct: 0.12, critChance: 0.04 },
+  },
+  {
+    id: 'fk_b4',
+    retainerId: 'first_knight',
+    tier: 4,
+    branch: 'b',
+    name: 'Rampart Oath',
+    shortStat: '+60 HP & +5% Armor',
+    description: 'Shieldbearers lock shields beside the Sovereign through demonic sieges.',
+    maxRank: 2,
+    baseCost: 190,
+    requires: ['fk_b3'],
+    bonusPerRank: { maxHp: 60, armorReduction: 0.05 },
+  },
+  {
+    id: 'gv_a4',
+    retainerId: 'grand_vizier',
+    tier: 4,
+    branch: 'a',
+    name: 'Vault of Ash & Gold',
+    shortStat: '+18% Essence / rank',
+    description: 'Every chest, crate, and fallen war-captain swells the royal war chest.',
+    maxRank: 2,
+    baseCost: 190,
+    requires: ['gv_a3'],
+    bonusPerRank: { harvestBonusPct: 0.18 },
+  },
+  {
+    id: 'gv_b4',
+    retainerId: 'grand_vizier',
+    tier: 4,
+    branch: 'b',
+    name: 'Judgment of Knives',
+    shortStat: '+8% Crit & +10% Dmg',
+    description: 'Malveris marks royal priority targets for lethal critical finishers.',
+    maxRank: 2,
+    baseCost: 190,
+    requires: ['gv_b3'],
+    bonusPerRank: { critChance: 0.08, baseDamagePct: 0.1 },
+  },
+  {
+    id: 'rm_a4',
+    retainerId: 'royal_magister',
+    tier: 4,
+    branch: 'a',
+    name: 'Sovereign Cataclysm',
+    shortStat: '-8% Destr. Cost & +3s Apoc',
+    description: 'Channels primordial Ruin endlessly with minimal Sorrow strain.',
+    maxRank: 2,
+    baseCost: 195,
+    requires: ['rm_a3'],
+    bonusPerRank: { destructionCostPct: 0.08, apocalypseDuration: 3 },
+  },
+  {
+    id: 'rm_b4',
+    retainerId: 'royal_magister',
+    tier: 4,
+    branch: 'b',
+    name: 'Ocean of Tears',
+    shortStat: '+35 Sorrow & +15% Gain',
+    description: 'Transforms grief itself into a bottomless glacial storm.',
+    maxRank: 2,
+    baseCost: 195,
+    requires: ['rm_b3'],
+    bonusPerRank: { maxSorrow: 35, sorrowBonusPct: 0.15 },
+  },
+  {
+    id: 'bs_a4',
+    retainerId: 'blood_steward',
+    tier: 4,
+    branch: 'a',
+    name: 'Elixir of Rebirth',
+    shortStat: '+1 Flask & +8% Heal',
+    description: 'Concentrates sovereign marrow to knit even mortal wounds mid-duel.',
+    maxRank: 2,
+    baseCost: 190,
+    requires: ['bs_a3'],
+    bonusPerRank: { flaskMax: 1, flaskHeal: 0.08 },
+  },
+  {
+    id: 'bs_b4',
+    retainerId: 'blood_steward',
+    tier: 4,
+    branch: 'b',
+    name: 'Ironblood Vigour',
+    shortStat: '+20 Stam & +45 HP',
+    description: 'Hardens the Sovereign’s body for marathon battles against vast hordes.',
+    maxRank: 2,
+    baseCost: 190,
+    requires: ['bs_b3'],
+    bonusPerRank: { maxStamina: 20, maxHp: 45 },
+  },
+  {
+    id: 'rh_a4',
+    retainerId: 'royal_huntress',
+    tier: 4,
+    branch: 'a',
+    name: 'Apex Heartseeker',
+    shortStat: '+7% Crit & +7% Dmg',
+    description: 'Turns every dash and volley into surgical execution.',
+    maxRank: 2,
+    baseCost: 190,
+    requires: ['rh_a3'],
+    bonusPerRank: { critChance: 0.07, baseDamagePct: 0.07 },
+  },
+  {
+    id: 'rh_b4',
+    retainerId: 'royal_huntress',
+    tier: 4,
+    branch: 'b',
+    name: 'Phantom Stride',
+    shortStat: '+10% Speed & +15% Stam',
+    description: 'Flow across sloped bastions and towering rooftops unhindered.',
+    maxRank: 2,
+    baseCost: 190,
+    requires: ['rh_b3'],
+    bonusPerRank: { moveSpeedPct: 0.1, staminaRegenPct: 0.15 },
+  },
+  {
+    id: 'hp_a4',
+    retainerId: 'high_priest',
+    tier: 4,
+    branch: 'a',
+    name: 'Litany of Ashes',
+    shortStat: '+2.0 HP/s & +55 HP',
+    description: 'Continuous altar benediction mending flesh beneath the eclipse.',
+    maxRank: 2,
+    baseCost: 195,
+    requires: ['hp_a3'],
+    bonusPerRank: { hpRegen: 2.0, maxHp: 55 },
+  },
+  {
+    id: 'hp_b4',
+    retainerId: 'high_priest',
+    tier: 4,
+    branch: 'b',
+    name: 'Crown of Sanctuary',
+    shortStat: '+6% Armor & +45 HP',
+    description: 'Turns royal vestments into near-impenetrable relic plate.',
+    maxRank: 2,
+    baseCost: 195,
+    requires: ['hp_b3'],
+    bonusPerRank: { armorReduction: 0.06, maxHp: 45 },
   },
 ];
 
@@ -2237,6 +2518,7 @@ export const ENDINGS: EndingDef[] = [
     epilogue:
       'You seated yourself upon the blackened dais while the surviving Demon Kings knelt in cold silence. The conspirators who mocked your quietness now obey your shadow, and the Infernal Empire enters an iron age shaped by Sorrow and Destruction alike.',
     accent: '#c8a86b',
+    unlockHint: 'Claim the Imperial Seat through Sovereign authority or tyrannical resolve.',
   },
   {
     id: 'end_of_all_things',
@@ -2246,6 +2528,7 @@ export const ENDINGS: EndingDef[] = [
     epilogue:
       'You rejected the crown and unsealed Griefbringer to its primordial core. Pillars of cold fire swallowed the Citadel, shattering the seven thrones into dust. No emperor, no rival court, and no chain survived the silence after extinction.',
     accent: '#c8382b',
+    unlockHint: 'Unleash total Destruction or swear to burn the seven thrones in Ruin choices.',
   },
   {
     id: 'restored_kingdom',
@@ -2255,8 +2538,215 @@ export const ENDINGS: EndingDef[] = [
     epilogue:
       'Turning your back on the ruined Imperial seat, you marched home to The Ashen Throne with your loyal court intact. Neither servant nor tyrant to the six remaining realms, the Kingdom of Sorrow stands untouchable beyond the ash mist.',
     accent: '#5ec2d4',
+    unlockHint: 'Preserve your Ashen Court and refuse imperial chains.',
+  },
+  {
+    id: 'ash_republic',
+    numeral: 'Ending IV',
+    title: 'The Cinder Covenant',
+    subtitle: 'Six Thrones Held by Shared Oath',
+    epilogue:
+      'Beneath the shattered canopy of the Hall of Seven Crowns, you broke the Imperial Scepter into six fragments—entrusting Veydran, Malveris, Serepha, Orvath, Kaelith, and Thalor as equal Wardens of the Ash Guard. No single tyrant will rule the seven kingdoms again.',
+    accent: '#68b88a',
+    unlockHint: 'Champion your Retainers, share spoils in Fortress choices, and liberate the court.',
+  },
+  {
+    id: 'eclipse_eternal',
+    numeral: 'Ending V',
+    title: 'The Eclipse Eternal',
+    subtitle: 'Sorrowful Mercy Above All Realms',
+    epilogue:
+      'Rather than spill the last drop of primordial ember, you absorbed the First Sovereign’s grief into Griefbringer and hung a pale lunar eclipse over every realm. Warhorns fell silent; even the blighted forests ceased their weeping under gentle eternal twilight.',
+    accent: '#9aa8e8',
+    unlockHint: 'Walk the path of Sorrow and Mercy during key confrontations and court dialogues.',
+  },
+  {
+    id: 'crimson_hegemone',
+    numeral: 'Ending VI',
+    title: 'The Crimson Hegemony',
+    subtitle: 'Conquest Without Border or End',
+    epilogue:
+      'With Lord Veydran’s Ash Guard forged into an unstoppable iron legion and every rival citadel humbled, you turned the armies beyond the seven hells toward the outer firmament itself—the Sovereign of Sorrow reborn as Eternal Conqueror.',
+    accent: '#d96c3b',
+    unlockHint: 'Command the Ash Guard to relentless victory and claim the Emperor’s war machine.',
   },
 ];
+
+export const CRAFTING_MATERIALS: MaterialDef[] = [
+  {
+    id: 'cinder_iron',
+    name: 'Cinder Iron',
+    rarity: 'Common',
+    accent: '#9da5b0',
+    description: 'Pitted black steel quenched in siege smoke. Essential core metal for forging melee armaments.',
+    whereToFind: 'Dropped by Ash Thralls, Wardens, Berserkers, and Knight patrols; abundant in Iron Supply Chests.',
+    regions: ['ashen_throne', 'crimson_marches', 'imperial_citadel'],
+    droppedBy: ['Ash Thrall', 'Ash Infantry', 'Bastion Warden', 'Imperial Knight'],
+    chestSources: 'Iron Supply Chests across Causeways, Watchtowers & Trenches',
+  },
+  {
+    id: 'weeping_sap',
+    name: 'Weeping Mire-Sap',
+    rarity: 'Common',
+    accent: '#78c488',
+    description: 'Crystallized pale resin harvested from ancient sorrow-trees steeped in pestilent fog.',
+    whereToFind: 'Looted from Plague Hounds, Spore Stalkers, Briar Maws, and Lantern Chapel Reliquaries.',
+    regions: ['weeping_forest', 'pale_kingdom'],
+    droppedBy: ['Blight Hound', 'Gloom Archer', 'Spore Stalker', 'Briar Maw', 'Rot Monk'],
+    chestSources: 'Forest Canopy & Graveyard Chests',
+  },
+  {
+    id: 'blood_slag',
+    name: 'Molten Blood-Slag',
+    rarity: 'Uncommon',
+    accent: '#d9603b',
+    description: 'Heavy volcanic ore veined with demon marrow. Forges brutal cleavers, axes, and cannons.',
+    whereToFind: 'Shattered off Slag Brutes, Pyromancers, Executioners, and Cinder Scarabs in the Crimson Marches.',
+    regions: ['crimson_marches', 'ashen_throne'],
+    droppedBy: ['Wrath Berserker', 'Cinder Pyromancer', 'Slag Brute', 'Cinder Scarab'],
+    chestSources: 'Amphitheater & Caldera War Chests',
+  },
+  {
+    id: 'gilded_bullion',
+    name: 'Imperial Bullion',
+    rarity: 'Uncommon',
+    accent: '#d4b26a',
+    description: 'Counterfeit-proof electrum stamped with the seven crowns, conductive to Sorrow resonance.',
+    whereToFind: 'Carried by Chain Knights, Iron Arbiters, Subjugators, and Gilded Vaults of the Hollow Dominion.',
+    regions: ['hollow_dominion', 'imperial_citadel'],
+    droppedBy: ['Chain Knight', 'Subjugator', 'Iron Arbiter', 'Gilded Colossus'],
+    chestSources: 'Gilded Vaults & Treasury Chests',
+  },
+  {
+    id: 'pale_alabaster',
+    name: 'Consecrated Alabaster',
+    rarity: 'Rare',
+    accent: '#cfdbe6',
+    description: 'Chalk-white cathedral stone infused with broken inquisitor vows and salt light.',
+    whereToFind: 'Claimed from Penitent Templars, Exorcists, Valkyries, and Pale Kingdom Sanctum Chests.',
+    regions: ['pale_kingdom', 'weeping_forest'],
+    droppedBy: ['Exorcist', 'Ash Valkyrie', 'Penitent Templar', 'Seraph Moth'],
+    chestSources: 'Marble Basilica & Catacomb Chests',
+  },
+  {
+    id: 'void_shard',
+    name: 'Primordial Void Shard',
+    rarity: 'Rare',
+    accent: '#9a7ee0',
+    description: 'Razor-sharp obsidian glass older than the Infernal Empire, humming with silent gravity.',
+    whereToFind: 'Dropped by Mirror Stalkers, Wraiths, Necromancers, and Void Arachnids in the Obsidian Depths.',
+    regions: ['obsidian_depths', 'pale_kingdom'],
+    droppedBy: ['Abyss Wraith', 'Mirror Stalker', 'Void Necromancer', 'Void Arachnid'],
+    chestSources: 'Flooded Vault & Mirror Cloister Reliquaries',
+  },
+  {
+    id: 'imperial_crownite',
+    name: 'Crownite Ingot',
+    rarity: 'Mythic',
+    accent: '#e8c47a',
+    description: 'Sun-forged sovereign alloy reserved exclusively for the Imperial Throne Guard and Arsenal.',
+    whereToFind: 'Harvested from Sovereign Guards, Imperial Cantors, and Manticores along the Citadel approach.',
+    regions: ['imperial_citadel', 'hollow_dominion'],
+    droppedBy: ['Sovereign Guard', 'Imperial Cantor', 'Imperial Manticore'],
+    chestSources: 'Imperial Bastion & Solar Nave Reliquaries',
+  },
+  {
+    id: 'ashen_ember_core',
+    name: 'Sovereign Ember Core',
+    rarity: 'Mythic',
+    accent: '#e05044',
+    description: 'Still-beating crucible heart torn from fallen Demon Kings and Realm Wardens.',
+    whereToFind: 'Guaranteed drop from Realm Bosses and rare Mythic Reliquary Chests across all Sanctums.',
+    regions: [
+      'ashen_throne',
+      'weeping_forest',
+      'crimson_marches',
+      'hollow_dominion',
+      'pale_kingdom',
+      'obsidian_depths',
+      'imperial_citadel',
+    ],
+    droppedBy: ['All Realm Bosses & Sanctum Wardens'],
+    chestSources: 'Boss Sanctum Reliquary Chests',
+  },
+];
+
+export interface ArmyTacticDef {
+  doctrine: ArmyTacticDoctrine;
+  name: string;
+  tagline: string;
+  description: string;
+  accent: string;
+  speedMult: number;
+  damageMult: number;
+  armorBonus: number;
+  guardRadius: number;
+}
+
+export const ARMY_TACTICS: ArmyTacticDef[] = [
+  {
+    doctrine: 'aggressive_vanguard',
+    name: 'Crimson Vanguard',
+    tagline: 'All-out shock charge into enemy hordes',
+    description: 'Lord Veydran and the Ash Guard surge forward ahead of you, cleaving deep into clustered swarms (+22% Ally Damage, +20% Charge Speed).',
+    accent: '#c8483b',
+    speedMult: 1.2,
+    damageMult: 1.22,
+    armorBonus: 0,
+    guardRadius: 22,
+  },
+  {
+    doctrine: 'shieldwall_phalanx',
+    name: 'Iron Shieldwall',
+    tagline: 'Tight defensive formation anchoring your flanks',
+    description: 'Soldiers lock overlapping shields around the Sovereign, soaking incoming blows and intercepting chargers (+30% Ally Armor, Sovereign +10% Armor nearby).',
+    accent: '#689cc4',
+    speedMult: 0.94,
+    damageMult: 0.96,
+    armorBonus: 0.3,
+    guardRadius: 9,
+  },
+  {
+    doctrine: 'flank_suppress',
+    name: 'Ranged & Flank Hunt',
+    tagline: 'Split maneuvers targeting rooftop archers & casters',
+    description: 'Arbalests and swift skirmishers fan out across slopes and staircases to silence enemy pyromancers and necromancers.',
+    accent: '#68b88a',
+    speedMult: 1.15,
+    damageMult: 1.12,
+    armorBonus: 0.08,
+    guardRadius: 26,
+  },
+  {
+    doctrine: 'boss_hunter',
+    name: 'Regicide Focus',
+    tagline: 'Concentrated stagger assault on Realm Bosses & Elites',
+    description: 'Veydran and heavy halberdiers rally exclusively on high-threat Wardens and Demon Kings, shredding boss poise.',
+    accent: '#d4b26a',
+    speedMult: 1.1,
+    damageMult: 1.28,
+    armorBonus: 0.1,
+    guardRadius: 20,
+  },
+  {
+    doctrine: 'sovereign_bastion',
+    name: 'Sovereign Escort',
+    tagline: 'Close personal guard that mirrors your tempo',
+    description: 'Lord Veydran fights shoulder-to-shoulder within arm’s reach, staggering attackers who slip past your parry.',
+    accent: '#9a7ee0',
+    speedMult: 1.05,
+    damageMult: 1.1,
+    armorBonus: 0.18,
+    guardRadius: 6.5,
+  },
+];
+
+export const DEFAULT_TACTICS: ArmyTacticConfig = {
+  doctrine: 'aggressive_vanguard',
+  formation: 'wedge',
+  prioritizeRanged: true,
+  veydranGuardSovereign: false,
+};
 
 export const KINGDOM_LORE = [
   { name: 'Kingdom of Sorrow', domain: 'Sorrow & Destruction', note: 'Your betrayed realm, rebuilt from ash.' },
@@ -2916,6 +3406,18 @@ export const DEFAULT_SAVE: PlayerSave = {
   selectedRegion: 'ashen_throne',
   lastSanctuary: null,
   litSanctuaryIds: [],
+  materials: {
+    cinder_iron: 2,
+  },
+  openedChests: [],
+  tactics: { ...DEFAULT_TACTICS },
+  storyFlags: [],
+  choiceAlignments: {
+    ruin: 0,
+    sorrow: 0,
+    mercy: 0,
+    tyranny: 0,
+  },
   totalKills: 0,
   totalExecutions: 0,
   newGamePlus: 0,
@@ -2950,6 +3452,20 @@ export function loadSave(): PlayerSave {
       weaponUpgrades: {
         ...DEFAULT_SAVE.weaponUpgrades,
         ...(parsed.weaponUpgrades || {}),
+      },
+      materials: {
+        ...DEFAULT_SAVE.materials,
+        ...(parsed.materials || {}),
+      },
+      openedChests: Array.isArray(parsed.openedChests) ? parsed.openedChests : [],
+      tactics: {
+        ...DEFAULT_TACTICS,
+        ...(parsed.tactics || {}),
+      },
+      storyFlags: Array.isArray(parsed.storyFlags) ? parsed.storyFlags : [],
+      choiceAlignments: {
+        ...DEFAULT_SAVE.choiceAlignments!,
+        ...(parsed.choiceAlignments || {}),
       },
       lastSanctuary: parsed.lastSanctuary ?? null,
       litSanctuaryIds: Array.isArray(parsed.litSanctuaryIds) ? parsed.litSanctuaryIds : [],
@@ -3706,7 +4222,7 @@ export function computeDerivedStats(save: PlayerSave): DerivedStats {
   const r = save.retainerRanks;
   const { strength, vitality, endurance, sorcery } = save.attributes;
 
-  // Sum active Retainer Skill Tree bonuses (Core always applies; Tier 2/3 follow chosen active branch!)
+  // Sum active Retainer Skill Tree bonuses (Core always applies; Tier 2+ follow active branch)
   let tsHp = 0;
   let tsSorrow = 0;
   let tsStam = 0;
@@ -3756,14 +4272,17 @@ export function computeDerivedStats(save: PlayerSave): DerivedStats {
     save.level * 12 +
     r.high_priest * 25 +
     tsHp +
-    (has('sov_1') ? 45 : 0);
+    (has('sov_1') ? 45 : 0) +
+    (has('sorrow_5') ? 85 : 0) +
+    (has('sov_5') ? 60 : 0);
 
   const maxSorrow =
     100 +
     sorcery * 8 +
     r.royal_magister * 12 +
     tsSorrow +
-    (has('sorrow_3') ? 40 : 0);
+    (has('sorrow_3') ? 45 : 0) +
+    (has('sorrow_5') ? 25 : 0);
 
   const maxStamina = 100 + endurance * 8 + tsStam + (has('sov_2') ? 25 : 0);
 
@@ -3771,7 +4290,7 @@ export function computeDerivedStats(save: PlayerSave): DerivedStats {
     (28 + strength * 4.5 + save.level * 2.2) *
     wpn.damageMult *
     (1 + wpnRank * 0.14) *
-    (1 + r.first_knight * 0.08 + tsDmgPct);
+    (1 + r.first_knight * 0.08 + tsDmgPct + (has('dest_3b') ? 0.12 : 0) + (has('sov_5') ? 0.1 : 0));
 
   const sorrowBonus =
     1 + sorcery * 0.045 + (has('sorrow_1') ? 0.2 : 0) + (wpn.sorrowGainMult - 1) + tsSorrowGainPct;
@@ -3780,24 +4299,28 @@ export function computeDerivedStats(save: PlayerSave): DerivedStats {
     12,
     Math.round(
       28 *
-        Math.max(0.45, 1 - r.royal_magister * 0.06 - tsDestCostPct) *
+        Math.max(0.42, 1 - r.royal_magister * 0.06 - tsDestCostPct) *
         (has('dest_3') ? 0.85 : 1),
     ),
   );
 
-  const critChance = Math.min(0.65, 0.08 + r.royal_huntress * 0.05 + sorcery * 0.008 + tsCrit);
+  const critChance = Math.min(
+    0.7,
+    0.08 + r.royal_huntress * 0.05 + sorcery * 0.008 + tsCrit + (has('dest_2b') ? 0.05 : 0),
+  );
   const hpRegen = r.high_priest * 0.9 + tsRegen;
   const harvestBonus = 1 + r.grand_vizier * 0.12 + tsHarvestPct + (has('sov_3') ? 0.3 : 0);
   const armorReduction = Math.min(
-    0.6,
+    0.66,
     save.conqueredRegions.length * 0.02 +
       (has('sov_1') ? 0.08 : 0) +
+      (has('sov_3b') ? 0.1 : 0) +
       (has('sov_4') ? 0.12 : 0) +
       tsArmor,
   );
   const moveSpeed = 7.4 * (1 + r.royal_huntress * 0.05 + (has('sov_4') ? 0.15 : 0) + tsSpeedPct);
   const apocalypseDuration = 10 + (has('sorrow_4') ? 5 : 0) + tsApocDur;
-  const flaskMax = 2 + Math.ceil(r.blood_steward / 2) + tsFlaskMax;
+  const flaskMax = 2 + Math.ceil(r.blood_steward / 2) + tsFlaskMax + (has('sov_3b') ? 1 : 0);
   const flaskHeal = Math.min(0.95, 0.42 + r.blood_steward * 0.05 + tsFlaskHeal);
   const staminaRegen = 34 * (has('sov_2') ? 1.25 : 1) * (1 + tsStamRegenPct);
 
@@ -3834,4 +4357,92 @@ export function isRegionUnlocked(save: PlayerSave, regionId: RegionId): boolean 
   if (idx <= 0) return true;
   if (save.conqueredRegions.includes(regionId)) return true;
   return save.conqueredRegions.includes(REGIONS[idx - 1].id);
+}
+
+export function getMaterialDef(id: MaterialId): MaterialDef {
+  return CRAFTING_MATERIALS.find((m) => m.id === id) || CRAFTING_MATERIALS[0];
+}
+
+export function getWeaponCraftMaterials(w: WeaponDef): Partial<Record<MaterialId, number>> {
+  if (w.craftMaterials) return w.craftMaterials;
+  if (w.cost <= 0) return {};
+  const tier = w.cost >= 620 ? 3 : w.cost >= 360 ? 2 : 1;
+  if (w.isRanged) {
+    if (w.rangedStyle === 'cards' || w.rangedStyle === 'prism' || w.rangedStyle === 'staff' || w.rangedStyle === 'orb') {
+      return tier >= 3
+        ? { void_shard: 3, imperial_crownite: 2, ashen_ember_core: 1 }
+        : tier === 2
+          ? { void_shard: 2, pale_alabaster: 2 }
+          : { weeping_sap: 2, gilded_bullion: 1 };
+    }
+    return tier >= 3
+      ? { gilded_bullion: 3, imperial_crownite: 2, void_shard: 1 }
+      : tier === 2
+        ? { cinder_iron: 3, blood_slag: 2 }
+        : { cinder_iron: 2, weeping_sap: 2 };
+  }
+  if (w.damageMult >= 1.25 || w.category.includes('Axe') || w.category.includes('Maul') || w.category.includes('Hammer')) {
+    return tier >= 3
+      ? { blood_slag: 3, imperial_crownite: 2, ashen_ember_core: 1 }
+      : tier === 2
+        ? { cinder_iron: 3, blood_slag: 2 }
+        : { cinder_iron: 3, blood_slag: 1 };
+  }
+  return tier >= 3
+    ? { pale_alabaster: 3, void_shard: 2, ashen_ember_core: 1 }
+    : tier === 2
+      ? { cinder_iron: 2, gilded_bullion: 2, weeping_sap: 2 }
+      : { cinder_iron: 2, weeping_sap: 1 };
+}
+
+export function getWeaponUpgradeMaterials(w: WeaponDef, nextRank: number): Partial<Record<MaterialId, number>> {
+  const baseMats = Object.keys(getWeaponCraftMaterials(w)) as MaterialId[];
+  const matA = baseMats[0] || 'cinder_iron';
+  const matB = baseMats[1] || 'blood_slag';
+  if (nextRank <= 2) return { [matA]: nextRank + 1 };
+  if (nextRank <= 4) return { [matA]: nextRank, [matB]: nextRank - 1 };
+  return { [matA]: 4, [matB]: 3, ashen_ember_core: 1 };
+}
+
+export function rollMaterialDropForEnemy(
+  regionId: RegionId,
+  enemyKind: EnemyKind,
+): { materialId: MaterialId; amount: number } | null {
+  if (enemyKind === 'boss') {
+    return { materialId: 'ashen_ember_core', amount: 2 };
+  }
+  const regionTable: Record<RegionId, MaterialId[]> = {
+    ashen_throne: ['cinder_iron', 'blood_slag', 'gilded_bullion'],
+    weeping_forest: ['weeping_sap', 'pale_alabaster', 'cinder_iron'],
+    crimson_marches: ['blood_slag', 'cinder_iron', 'ashen_ember_core'],
+    hollow_dominion: ['gilded_bullion', 'imperial_crownite', 'void_shard'],
+    pale_kingdom: ['pale_alabaster', 'weeping_sap', 'void_shard'],
+    obsidian_depths: ['void_shard', 'pale_alabaster', 'ashen_ember_core'],
+    imperial_citadel: ['imperial_crownite', 'gilded_bullion', 'ashen_ember_core'],
+  };
+  const eliteKinds: EnemyKind[] = [
+    'knight', 'warden', 'juggernaut', 'executioner', 'behemoth',
+    'slag_brute', 'iron_arbiter', 'penitent_templar', 'sovereign_guard',
+    'gilded_colossus', 'imperial_manticore', 'void_arachnid', 'briar_maw',
+  ];
+  const isElite = eliteKinds.includes(enemyKind);
+  if (!isElite && Math.random() > 0.36) return null;
+  const pool = regionTable[regionId] || ['cinder_iron'];
+  const pick = isElite
+    ? pool[Math.min(pool.length - 1, Math.floor(Math.random() * pool.length))]
+    : pool[0];
+  return { materialId: pick, amount: isElite ? 2 : 1 };
+}
+
+export function evaluateRecommendedEnding(save: PlayerSave): EndingId {
+  const al = save.choiceAlignments || { ruin: 0, sorrow: 0, mercy: 0, tyranny: 0 };
+  const flags = save.storyFlags || [];
+  if (al.mercy >= 3 || flags.includes('spared_penitent')) return 'eclipse_eternal';
+  if (flags.includes('shared_covenant') || (al.mercy >= 2 && al.sorrow >= 2)) return 'ash_republic';
+  if (al.ruin >= 3 || flags.includes('unseal_griefbringer')) return 'end_of_all_things';
+  if (flags.includes('march_beyond_stars') || save.tactics?.doctrine === 'aggressive_vanguard') {
+    if (al.tyranny >= 2) return 'crimson_hegemone';
+  }
+  if (al.tyranny >= 2) return 'absolute_sovereign';
+  return 'restored_kingdom';
 }

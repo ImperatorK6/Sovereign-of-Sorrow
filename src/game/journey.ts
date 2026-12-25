@@ -1,10 +1,25 @@
-import { EnemyKind, JourneyZoneDef, RegionDef, RegionId, ZoneBossConfig, ZoneDoorDef, ZoneWalkSegment } from './types';
+import {
+  EnemyKind,
+  JourneyZoneDef,
+  MaterialId,
+  RegionDef,
+  RegionId,
+  ZoneBossConfig,
+  ZoneBuildingSpec,
+  ZoneChestSpec,
+  ZoneDoorDef,
+  ZoneTrapKind,
+  ZoneTrapSpec,
+  ZoneWalkSegment,
+} from './types';
 
 export interface JourneySpawn {
   kind: Exclude<EnemyKind, 'boss'>;
   x: number;
   z: number;
+  y?: number;
   patrolRadius?: number;
+  onRooftop?: boolean;
 }
 
 export interface JourneyShrineSpec {
@@ -20,6 +35,9 @@ export interface JourneyLayout {
   zones: JourneyZoneDef[];
   shrinesByZone: Record<string, JourneyShrineSpec[]>;
   spawnsByZone: Record<string, JourneySpawn[]>;
+  buildingsByZone: Record<string, ZoneBuildingSpec[]>;
+  trapsByZone: Record<string, ZoneTrapSpec[]>;
+  chestsByZone: Record<string, ZoneChestSpec[]>;
   bossesByZone: Record<string, ZoneBossConfig>;
   shrines: JourneyShrineSpec[];
   bossZoneId: string;
@@ -863,6 +881,7 @@ function scatterSpawnsInZone(
   zone: JourneyZoneDef,
   count: number,
   roster: NonBossEnemy[],
+  buildings: ZoneBuildingSpec[],
   seed: number,
 ): JourneySpawn[] {
   if (count <= 0 || !zone.segments || zone.segments.length === 0) return [];
@@ -873,15 +892,36 @@ function scatterSpawnsInZone(
     return s / 4294967296;
   };
 
+  // Place perched ranged/caster enemies atop climbable rooftops first!
+  const rangedChoices = roster.filter((k) =>
+    ['archer', 'exorcist', 'pyromancer', 'necromancer', 'imperial_cantor', 'subjugator', 'assassin', 'mirror_stalker'].includes(k),
+  );
+  const rooftopPick: NonBossEnemy = rangedChoices[0] || roster[1] || roster[0];
+  buildings.forEach((b, idx) => {
+    if (!b.hasRooftop) return;
+    const guards = idx === 0 ? 2 : 1;
+    for (let g = 0; g < guards && spawns.length < count; g++) {
+      const ox = (g === 0 ? -0.9 : 0.9) * Math.min(1.6, b.width * 0.22);
+      spawns.push({
+        kind: rangedChoices[(idx + g) % Math.max(1, rangedChoices.length)] || rooftopPick,
+        x: b.x + ox,
+        z: b.z + (idx % 2 === 0 ? -0.4 : 0.4),
+        y: b.height,
+        onRooftop: true,
+        patrolRadius: Math.max(1.5, Math.min(b.width, b.depth) * 0.34),
+      });
+    }
+  });
+
   const segs = zone.segments;
   const areas = segs.map((seg) => Math.max(1, (seg.xMax - seg.xMin) * (seg.zMax - seg.zMin)));
   const totalArea = areas.reduce((a, b) => a + b, 0);
 
-  const southEntryZ = zone.zStart - 13;
-  const northExitZ = zone.zEnd + 10;
+  const playerEntryZ = zone.zStart - 10;
+  const northExitZ = zone.zEnd + 11;
 
   let attempts = 0;
-  while (spawns.length < count && attempts < count * 45) {
+  while (spawns.length < count && attempts < count * 55) {
     attempts++;
     let pick = rand() * totalArea;
     let seg = segs[0];
@@ -892,7 +932,7 @@ function scatterSpawnsInZone(
         break;
       }
     }
-    const pad = 4.2;
+    const pad = 4.4;
     const xMin = Math.min((seg.xMin + seg.xMax) * 0.5, seg.xMin + pad);
     const xMax = Math.max((seg.xMin + seg.xMax) * 0.5, seg.xMax - pad);
     const zMin = Math.min((seg.zMin + seg.zMax) * 0.5, seg.zMin + pad);
@@ -900,10 +940,19 @@ function scatterSpawnsInZone(
     const x = xMin + rand() * (xMax - xMin);
     const z = zMin + rand() * (zMax - zMin);
 
-    if (z > southEntryZ && Math.abs(x) < 12) continue;
-    if (z < northExitZ && Math.abs(x) < 9) continue;
+    // Keep spawn zones generous and clear (at least 26m from the south entrance spawn!)
+    if (Math.hypot(x, z - playerEntryZ) < 26) continue;
+    if (z > zone.zStart - 18) continue;
+    if (z < northExitZ && Math.abs(x) < 11) continue;
 
-    const tooClose = spawns.some((other) => Math.hypot(other.x - x, other.z - z) < 5.2);
+    // Avoid embedding inside solid building core unless on top
+    const insideBuilding = buildings.some(
+      (b) => Math.abs(x - b.x) < b.width * 0.55 + 1.2 && Math.abs(z - b.z) < b.depth * 0.55 + 1.2,
+    );
+    if (insideBuilding) continue;
+
+    const minSpacing = count >= 28 ? 3.3 : 4.2;
+    const tooClose = spawns.some((other) => !other.onRooftop && Math.hypot(other.x - x, other.z - z) < minSpacing);
     if (tooClose) continue;
 
     spawns.push({
@@ -915,6 +964,319 @@ function scatterSpawnsInZone(
 
   return spawns;
 }
+
+function createZoneSeededRng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function pointInsideAnySegment(x: number, z: number, segs: ZoneWalkSegment[] | undefined, pad = 2.5): boolean {
+  if (!segs || segs.length === 0) return false;
+  return segs.some(
+    (s) => x >= s.xMin + pad && x <= s.xMax - pad && z >= s.zMin + pad && z <= s.zMax - pad,
+  );
+}
+
+function generateZoneBuildings(zone: JourneyZoneDef, regionId: RegionId, seed: number): ZoneBuildingSpec[] {
+  if (zone.kind === 'sanctum' || zone.kind === 'bridge') return [];
+  const rand = createZoneSeededRng(seed + 4111);
+  const segs = zone.segments || [];
+  const out: ZoneBuildingSpec[] = [];
+  const desired = zone.kind === 'city' || zone.kind === 'courtyard' || zone.kind === 'approach' ? 3 : 2;
+  const bKind: ZoneBuildingSpec['kind'] =
+    zone.kind === 'graveyard'
+      ? 'mausoleum'
+      : zone.kind === 'forest'
+        ? 'watchtower'
+        : zone.kind === 'city'
+          ? 'keep_house'
+          : 'ruined_bastion';
+
+  let tries = 0;
+  while (out.length < desired && tries < 60) {
+    tries++;
+    const seg = segs[tries % Math.max(1, segs.length)];
+    if (!seg) break;
+    const spanX = seg.xMax - seg.xMin;
+    const spanZ = seg.zMax - seg.zMin;
+    if (spanX < 18 || spanZ < 20) continue;
+
+    const w = 7.4 + rand() * 2.6;
+    const d = 7.4 + rand() * 2.6;
+    const sideSign = out.length % 2 === 0 ? -1 : 1;
+    const cx = Math.max(seg.xMin + w * 0.72 + 4, Math.min(seg.xMax - w * 0.72 - 4, sideSign * (spanX * 0.24 + 4)));
+    const cz = Math.max(seg.zMin + d + 10, Math.min(seg.zMax - d - 16, (seg.zMin + seg.zMax) * 0.5 + (rand() - 0.5) * spanZ * 0.4));
+
+    if (Math.abs(cx) < 7 && (cz > zone.zStart - 22 || cz < zone.zEnd + 16)) continue;
+    if (out.some((o) => Math.hypot(o.x - cx, o.z - cz) < 18)) continue;
+    if (!pointInsideAnySegment(cx, cz, segs, w * 0.65)) continue;
+
+    const rampChoices: ZoneBuildingSpec['rampSide'][] = cx < 0 ? ['east', 'south'] : ['west', 'south'];
+    const height = regionId === 'imperial_citadel' || zone.kind === 'city' ? 5.6 : 4.6;
+    out.push({
+      id: `bld_${zone.id}_${out.length}`,
+      x: cx,
+      z: cz,
+      width: w,
+      depth: d,
+      height,
+      kind: bKind,
+      rampSide: rampChoices[out.length % rampChoices.length],
+      hasRooftop: true,
+    });
+  }
+  return out;
+}
+
+function generateZoneTraps(
+  zone: JourneyZoneDef,
+  regionId: RegionId,
+  buildings: ZoneBuildingSpec[],
+  seed: number,
+): ZoneTrapSpec[] {
+  const rand = createZoneSeededRng(seed + 7919);
+  const traps: ZoneTrapSpec[] = [];
+  const regionTrapPool: Record<RegionId, ZoneTrapKind[]> = {
+    ashen_throne: ['oil_cask', 'flame_grate', 'spike_plate'],
+    weeping_forest: ['spore_vent', 'spike_plate', 'oil_cask'],
+    crimson_marches: ['flame_grate', 'oil_cask', 'crumbling_pillar'],
+    hollow_dominion: ['spike_plate', 'crumbling_pillar', 'oil_cask'],
+    pale_kingdom: ['crumbling_pillar', 'flame_grate', 'spike_plate'],
+    obsidian_depths: ['crumbling_pillar', 'spore_vent', 'oil_cask'],
+    imperial_citadel: ['flame_grate', 'spike_plate', 'crumbling_pillar'],
+  };
+  const pool = regionTrapPool[regionId] || ['oil_cask', 'spike_plate', 'flame_grate'];
+
+  if (zone.kind === 'sanctum' || zone.isCircular) {
+    // Symmetrical boss-arena environmental hazards & pillars bosses stomp/detonate
+    const ringR = Math.min(zone.halfWidth * 0.52, 26);
+    const count = 6;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.PI / 6;
+      const kind = pool[i % pool.length];
+      traps.push({
+        id: `trap_${zone.id}_${i}`,
+        kind,
+        x: Math.cos(ang) * ringR,
+        z: Math.sin(ang) * ringR,
+        radius: kind === 'oil_cask' || kind === 'flame_grate' ? 6.8 : 5.4,
+        damage: kind === 'crumbling_pillar' ? 140 : 105,
+        cooldown: kind === 'oil_cask' || kind === 'crumbling_pillar' ? 999 : 9.0,
+      });
+    }
+    return traps;
+  }
+
+  const desired = zone.kind === 'bridge' ? 4 : 6;
+  const segs = zone.segments || [];
+  let tries = 0;
+  while (traps.length < desired && tries < 70) {
+    tries++;
+    const seg = segs[tries % Math.max(1, segs.length)];
+    if (!seg) break;
+    const x = seg.xMin + 5 + rand() * Math.max(2, seg.xMax - seg.xMin - 10);
+    const z = seg.zMin + 12 + rand() * Math.max(4, seg.zMax - seg.zMin - 26);
+    if (z > zone.zStart - 19) continue;
+    if (buildings.some((b) => Math.abs(x - b.x) < b.width * 0.7 && Math.abs(z - b.z) < b.depth * 0.7)) continue;
+    if (traps.some((t) => Math.hypot(t.x - x, t.z - z) < 12)) continue;
+    const kind = pool[traps.length % pool.length];
+    traps.push({
+      id: `trap_${zone.id}_${traps.length}`,
+      kind,
+      x,
+      z,
+      radius: kind === 'oil_cask' || kind === 'flame_grate' ? 6.6 : 5.2,
+      damage: kind === 'crumbling_pillar' ? 125 : 95,
+      cooldown: kind === 'oil_cask' || kind === 'crumbling_pillar' ? 999 : 8.5,
+    });
+  }
+  return traps;
+}
+
+function generateZoneChests(
+  zone: JourneyZoneDef,
+  regionId: RegionId,
+  buildings: ZoneBuildingSpec[],
+  seed: number,
+): ZoneChestSpec[] {
+  const rand = createZoneSeededRng(seed + 3137);
+  const regionMats: Record<RegionId, MaterialId[]> = {
+    ashen_throne: ['cinder_iron', 'blood_slag', 'gilded_bullion'],
+    weeping_forest: ['weeping_sap', 'pale_alabaster', 'cinder_iron'],
+    crimson_marches: ['blood_slag', 'cinder_iron', 'ashen_ember_core'],
+    hollow_dominion: ['gilded_bullion', 'imperial_crownite', 'void_shard'],
+    pale_kingdom: ['pale_alabaster', 'weeping_sap', 'void_shard'],
+    obsidian_depths: ['void_shard', 'pale_alabaster', 'ashen_ember_core'],
+    imperial_citadel: ['imperial_crownite', 'gilded_bullion', 'ashen_ember_core'],
+  };
+  const mats = regionMats[regionId] || ['cinder_iron', 'blood_slag'];
+  const chests: ZoneChestSpec[] = [];
+
+  if (zone.kind === 'sanctum') {
+    chests.push({
+      id: `chest_${zone.id}_reliquary`,
+      name: 'Sanctum War Reliquary',
+      x: zone.halfWidth * 0.42,
+      z: -zone.halfWidth * 0.36,
+      tier: 'reliquary',
+      essence: 185,
+      materials: { [mats[0]]: 3, ashen_ember_core: 1 },
+    });
+    return chests;
+  }
+
+  // Chest #1: placed atop or beside the first climbable building rooftop if present
+  if (buildings.length > 0) {
+    const b = buildings[0];
+    chests.push({
+      id: `chest_${zone.id}_roof`,
+      name: 'Battlement Lockbox',
+      x: b.x,
+      z: b.z + b.depth * 0.12,
+      tier: 'gilded',
+      essence: 120,
+      materials: { [mats[0]]: 2, [mats[1]]: 2 },
+    });
+  }
+
+  const segs = zone.segments || [];
+  let tries = 0;
+  while (chests.length < 2 && tries < 40 && segs.length > 0) {
+    tries++;
+    const seg = segs[Math.floor(segs.length * 0.5) % segs.length];
+    const side = chests.length % 2 === 0 ? 1 : -1;
+    const x = Math.max(seg.xMin + 4, Math.min(seg.xMax - 4, side * ((seg.xMax - seg.xMin) * 0.32)));
+    const z = Math.max(seg.zMin + 10, Math.min(seg.zMax - 20, (seg.zMin + seg.zMax) * 0.5 + (rand() - 0.5) * 14));
+    if (buildings.some((b) => Math.abs(x - b.x) < b.width * 0.7 && Math.abs(z - b.z) < b.depth * 0.7)) continue;
+    chests.push({
+      id: `chest_${zone.id}_${chests.length}`,
+      name: chests.length === 0 ? 'Iron Supply Chest' : 'Quartermaster Strongbox',
+      x,
+      z,
+      tier: chests.length === 0 ? 'iron' : 'gilded',
+      essence: 95 + chests.length * 35,
+      materials: { [mats[chests.length % mats.length]]: 3, [mats[(chests.length + 1) % mats.length]]: 1 },
+    });
+  }
+  return chests;
+}
+
+/** Smooth deterministic terrain ground Y for steep ridges, terraced climbs, or crater bowls */
+export function sampleTerrainBaseY(zone: JourneyZoneDef, x: number, z: number): number {
+  if (!zone || zone.id === 'fortress') {
+    if (zone && zone.id === 'fortress') {
+      // Raised royal keep terrace at north end (z < -18)
+      if (z < -14) {
+        const t = Math.max(0, Math.min(1, (-14 - z) / 14));
+        return t * 1.45;
+      }
+      return 0;
+    }
+    return 0;
+  }
+
+  // Smoothly taper slopes back to 0 near north & south doors so portals sit flush
+  const distSouth = Math.max(0, zone.zStart - z);
+  const distNorth = Math.max(0, z - zone.zEnd);
+  const doorFade = Math.min(1, Math.min(distSouth, distNorth) / 16);
+
+  if (zone.kind === 'sanctum' || zone.isCircular) {
+    // Keep boss center mostly level, gently terraced perimeter bowl
+    const r = Math.hypot(x, z);
+    const rim = Math.max(0, (r - zone.halfWidth * 0.56) / Math.max(8, zone.halfWidth * 0.4));
+    return Math.min(2.2, rim * rim * 1.8) * doorFade;
+  }
+
+  const pat = zone.slopePattern || (
+    zone.kind === 'forest' ? 'hill'
+    : zone.kind === 'bridge' ? 'ridge'
+    : zone.kind === 'graveyard' ? 'crater'
+    : 'terrace'
+  );
+
+  let h = 0;
+  if (pat === 'hill') {
+    h = (Math.sin(x * 0.085) * Math.cos(z * 0.055) + 0.55) * 2.1 + Math.sin((x + z) * 0.04) * 1.1;
+  } else if (pat === 'ridge') {
+    const mid = Math.max(0, 1 - Math.abs(z) / Math.max(20, zone.zStart * 0.8));
+    h = mid * 2.4 + Math.cos(x * 0.12) * 0.45;
+  } else if (pat === 'crater') {
+    const radial = Math.min(1.3, Math.hypot(x * 0.7, z * 0.45) / 28);
+    h = radial * 2.6 - 0.6;
+  } else {
+    // Stepped bastion terrace along North-South axis with smooth ramps
+    const progress = (zone.zStart - z) / Math.max(20, zone.zStart - zone.zEnd);
+    const terrace = Math.sin(progress * Math.PI * 2.5) * 1.5 + (progress > 0.3 && progress < 0.7 ? 1.4 : 0);
+    h = terrace + Math.abs(x) * 0.032;
+  }
+  return Math.max(-0.9, h * doorFade);
+}
+
+/** Combined terrain + walkable climbable building ramp/rooftop Y */
+export function sampleZoneElevationY(
+  zone: JourneyZoneDef,
+  buildings: ZoneBuildingSpec[],
+  x: number,
+  z: number,
+  currentY = 0,
+): number {
+  let y = sampleTerrainBaseY(zone, x, z);
+
+  for (const b of buildings) {
+    const baseY = sampleTerrainBaseY(zone, b.x, b.z);
+    const roofY = baseY + b.height;
+    const hw = b.width * 0.5;
+    const hd = b.depth * 0.5;
+
+    // On building rooftop footprint (accessible once near roof height or via ramp)
+    if (
+      b.hasRooftop &&
+      Math.abs(x - b.x) <= hw + 0.35 &&
+      Math.abs(z - b.z) <= hd + 0.35 &&
+      currentY >= roofY - 2.35
+    ) {
+      if (roofY > y) y = roofY;
+    }
+
+    // Sloped ramp attached to one side leading up cleanly from baseY -> roofY
+    const rampLen = b.height * 1.85;
+    const rampHalfW = 2.05;
+    if (b.rampSide === 'south' && Math.abs(x - b.x) <= rampHalfW && z >= b.z + hd - 0.4 && z <= b.z + hd + rampLen) {
+      const t = 1 - (z - (b.z + hd)) / rampLen;
+      const ry = baseY + Math.max(0, Math.min(1, t)) * b.height;
+      if (ry > y) y = ry;
+    } else if (b.rampSide === 'north' && Math.abs(x - b.x) <= rampHalfW && z <= b.z - hd + 0.4 && z >= b.z - hd - rampLen) {
+      const t = 1 - ((b.z - hd) - z) / rampLen;
+      const ry = baseY + Math.max(0, Math.min(1, t)) * b.height;
+      if (ry > y) y = ry;
+    } else if (b.rampSide === 'east' && Math.abs(z - b.z) <= rampHalfW && x >= b.x + hw - 0.4 && x <= b.x + hw + rampLen) {
+      const t = 1 - (x - (b.x + hw)) / rampLen;
+      const ry = baseY + Math.max(0, Math.min(1, t)) * b.height;
+      if (ry > y) y = ry;
+    } else if (b.rampSide === 'west' && Math.abs(z - b.z) <= rampHalfW && x <= b.x - hw + 0.4 && x >= b.x - hw - rampLen) {
+      const t = 1 - ((b.x - hw) - x) / rampLen;
+      const ry = baseY + Math.max(0, Math.min(1, t)) * b.height;
+      if (ry > y) y = ry;
+    }
+  }
+  return y;
+}
+
+export const FORTRESS_ZONE_DEF: JourneyZoneDef = {
+  id: 'fortress',
+  index: 0,
+  name: 'Cinder Bastion',
+  subtitle: 'Base of Operations · Courtyard of Six Oaths',
+  zStart: 42,
+  zEnd: -42,
+  halfWidth: 38,
+  kind: 'courtyard',
+  slopePattern: 'flat',
+  segments: [{ xMin: -36, xMax: 36, zMin: -40, zMax: 40 }],
+};
 
 function getDefaultBossForRegion(region: RegionDef): ZoneBossConfig {
   switch (region.id) {
@@ -1014,18 +1376,27 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
   const fallbackBoss = getDefaultBossForRegion(region);
 
   const zones: JourneyZoneDef[] = blueprints.map((bp, index) => {
-    const resolvedBoss = bp.boss ?? (bp.kind === 'sanctum' ? fallbackBoss : undefined);
+    const isSanct = bp.kind === 'sanctum';
+    const scale = isSanct ? 1.24 : 1.44; // Expand all maps & sanctums significantly!
+    const resolvedBoss = bp.boss ?? (isSanct ? fallbackBoss : undefined);
+    const slopeCycle: JourneyZoneDef['slopePattern'][] = ['hill', 'terrace', 'ridge', 'crater'];
     return {
       id: bp.id,
       index,
       name: bp.name,
       subtitle: bp.subtitle,
-      zStart: bp.zStart,
-      zEnd: bp.zEnd,
-      halfWidth: bp.halfWidth,
+      zStart: Math.round(bp.zStart * scale),
+      zEnd: Math.round(bp.zEnd * scale),
+      halfWidth: Math.round(bp.halfWidth * scale),
       kind: bp.kind,
       isCircular: bp.isCircular,
-      segments: bp.segments,
+      slopePattern: isSanct ? 'flat' : slopeCycle[(index + region.act) % slopeCycle.length],
+      segments: bp.segments?.map((seg) => ({
+        xMin: Math.round(seg.xMin * scale),
+        xMax: Math.round(seg.xMax * scale),
+        zMin: Math.round(seg.zMin * scale),
+        zMax: Math.round(seg.zMax * scale),
+      })),
       boss: resolvedBoss,
     };
   });
@@ -1045,10 +1416,10 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
       id: `door_${cur.id}_to_${next.id}`,
       side: 'north',
       x: 0,
-      z: cur.zEnd + 2.6,
+      z: cur.zEnd + 3.2,
       targetZoneId: next.id,
       targetZoneName: next.name,
-      targetSpawn: { x: 0, z: next.zStart - 7.5, yaw: Math.PI },
+      targetSpawn: { x: 0, z: next.zStart - 9.5, yaw: Math.PI },
       label: bp.doorLabelToNext ?? `Passage to ${next.name}`,
       isBossGate,
     };
@@ -1057,10 +1428,10 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
       id: `door_${next.id}_to_${cur.id}`,
       side: 'south',
       x: 0,
-      z: next.zStart - 2.6,
+      z: next.zStart - 3.2,
       targetZoneId: cur.id,
       targetZoneName: cur.name,
-      targetSpawn: { x: 0, z: cur.zEnd + 7.5, yaw: 0 },
+      targetSpawn: { x: 0, z: cur.zEnd + 9.5, yaw: 0 },
       label: `Return to ${cur.name}`,
     };
 
@@ -1070,15 +1441,20 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
 
   const shrinesByZone: Record<string, JourneyShrineSpec[]> = {};
   const spawnsByZone: Record<string, JourneySpawn[]> = {};
+  const buildingsByZone: Record<string, ZoneBuildingSpec[]> = {};
+  const trapsByZone: Record<string, ZoneTrapSpec[]> = {};
+  const chestsByZone: Record<string, ZoneChestSpec[]> = {};
 
   blueprints.forEach((bp, i) => {
+    const zDef = zones[i];
+    const scale = zDef.kind === 'sanctum' ? 1.24 : 1.44;
     const zShrines: JourneyShrineSpec[] = [];
     if (bp.hasSanctuary && bp.sanctuaryPos) {
       zShrines.push({
         id: `shrine_${bp.id}`,
         name: bp.sanctuaryName ?? 'Sanctuary Ember',
-        x: bp.sanctuaryPos[0],
-        z: bp.sanctuaryPos[1],
+        x: Math.round(bp.sanctuaryPos[0] * scale),
+        z: Math.round(bp.sanctuaryPos[1] * scale),
         type: 'sanctuary',
       });
     }
@@ -1086,18 +1462,31 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
       zShrines.push({
         id: `relic_${bp.id}`,
         name: bp.relicName,
-        x: bp.relicPos[0],
-        z: bp.relicPos[1],
+        x: Math.round(bp.relicPos[0] * scale),
+        z: Math.round(bp.relicPos[1] * scale),
         type: 'relic',
-        essenceBonus: 90 + lvl * 24 + i * 16,
+        essenceBonus: 110 + lvl * 28 + i * 20,
       });
     }
     shrinesByZone[bp.id] = zShrines;
+
+    const zoneSeed = region.id.length * 9157 + i * 1721 + bp.enemyCount * 53;
+    const buildings = generateZoneBuildings(zDef, region.id, zoneSeed);
+    buildingsByZone[bp.id] = buildings;
+    trapsByZone[bp.id] = generateZoneTraps(zDef, region.id, buildings, zoneSeed);
+    chestsByZone[bp.id] = generateZoneChests(zDef, region.id, buildings, zoneSeed);
+
+    // Mass Horde Battle scaling: field zones field 25–38+ foes across vanguard, slopes, and rooftops!
+    const hordeCount =
+      bp.enemyCount <= 0
+        ? 0
+        : Math.min(40, Math.max(24, Math.round(bp.enemyCount * 1.75) + region.act));
     spawnsByZone[bp.id] = scatterSpawnsInZone(
-      zones[i],
-      bp.enemyCount,
+      zDef,
+      hordeCount,
       roster,
-      region.id.length * 9157 + i * 1721 + bp.enemyCount * 53,
+      buildings,
+      zoneSeed,
     );
   });
 
@@ -1109,12 +1498,15 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
     zones,
     shrinesByZone,
     spawnsByZone,
+    buildingsByZone,
+    trapsByZone,
+    chestsByZone,
     bossesByZone,
     shrines,
     bossZoneId: sanctumZone.id,
-    bossSpawn: { x: 0, z: sanctumZone.zEnd + 14 },
+    bossSpawn: { x: 0, z: sanctumZone.zEnd + 18 },
     startZoneId: firstZone.id,
-    startPos: { x: 0, z: firstZone.zStart - 9 },
+    startPos: { x: 0, z: firstZone.zStart - 10 },
     sanctumCenterZ: 0,
     zMax: sanctumZone.zStart,
     zMin: sanctumZone.zEnd,

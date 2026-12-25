@@ -113,6 +113,7 @@ const INITIAL_HUD: HudSnapshot = {
   lowHpVignette: 0,
   cinematicBars: 0,
   damageNumbers: [],
+  notifications: [],
   currentZoneId: 'forest',
   currentZoneDef: null,
   visitedZoneIds: ['forest'],

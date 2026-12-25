@@ -149,84 +149,106 @@ export function createStoneFloorTexture(
 }
 
 export function createGothicStoneWallTexture(maxAnisotropy: number): StoneFloorTextureSet {
-  const size = 256;
+  const size = 512;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#0d0b10';
+  ctx.fillStyle = '#0c0a0f';
   ctx.fillRect(0, 0, size, size);
 
   const b = document.createElement('canvas');
   b.width = size;
   b.height = size;
   const bCtx = b.getContext('2d')!;
-  bCtx.fillStyle = '#181818';
+  bCtx.fillStyle = '#141414';
   bCtx.fillRect(0, 0, size, size);
 
   const r = document.createElement('canvas');
   r.width = size;
   r.height = size;
   const rCtx = r.getContext('2d')!;
-  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillStyle = '#d8d8d8';
   rCtx.fillRect(0, 0, size, size);
 
-  const rows = 8;
+  const rows = 10;
   const rowH = size / rows;
   for (let row = 0; row < rows; row++) {
-    const cols = 3 + (row % 2);
+    const cols = 4 + (row % 2);
     const colW = size / cols;
     const off = row % 2 === 0 ? 0 : colW * 0.5;
     for (let col = -1; col <= cols; col++) {
       const x = col * colW + off;
       const y = row * rowH;
-      const h = Math.sin(row * 13.7 + col * 27.1) * 0.5 + 0.5;
-      const shade = Math.round(30 + h * 26);
-      ctx.fillStyle = `rgb(${shade}, ${shade - 2}, ${shade + 5})`;
-      ctx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
-      ctx.fillStyle = 'rgba(255,245,225,0.05)';
-      ctx.fillRect(x + 2, y + 2, colW - 4, 3);
-      ctx.fillStyle = 'rgba(0,0,0,0.34)';
-      ctx.fillRect(x + 2, y + rowH - 5, colW - 4, 3);
+      const h = Math.sin(row * 17.3 + col * 29.7) * 0.5 + 0.5;
+      const shade = Math.round(28 + h * 30);
+      ctx.fillStyle = `rgb(${shade + 2}, ${shade}, ${shade + 6})`;
+      ctx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
+      ctx.fillStyle = 'rgba(255,244,222,0.065)';
+      ctx.fillRect(x + 3, y + 3, colW - 6, 4);
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.fillRect(x + 3, y + rowH - 7, colW - 6, 4);
 
-      const bv = Math.round(98 + h * 112);
+      const bv = Math.round(108 + h * 116);
       bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
-      bCtx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
-      bCtx.strokeStyle = '#ececec';
-      bCtx.lineWidth = 1.5;
-      bCtx.strokeRect(x + 4, y + 4, colW - 8, rowH - 8);
+      bCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
+      bCtx.strokeStyle = '#f2f2f2';
+      bCtx.lineWidth = 2.0;
+      bCtx.strokeRect(x + 5, y + 5, colW - 10, rowH - 10);
 
-      const rv = Math.round(140 + h * 85);
+      const rv = Math.round(132 + h * 92);
       rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
-      rCtx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
+      rCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
     }
   }
 
+  // Deep chiseled hairline masonry cracks
+  ctx.strokeStyle = 'rgba(0,0,0,0.62)';
+  bCtx.strokeStyle = '#090909';
+  ctx.lineWidth = 1.6;
+  bCtx.lineWidth = 2.4;
+  for (let i = 0; i < 24; i++) {
+    let cx = Math.random() * size;
+    let cy = Math.random() * size;
+    ctx.beginPath();
+    bCtx.beginPath();
+    ctx.moveTo(cx, cy);
+    bCtx.moveTo(cx, cy);
+    for (let s = 0; s < 4; s++) {
+      cx += (Math.random() - 0.5) * 44;
+      cy += (Math.random() - 0.5) * 32;
+      ctx.lineTo(cx, cy);
+      bCtx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+    bCtx.stroke();
+  }
+
   // Fine chiselled stone grain & micro-pits
-  for (let i = 0; i < 2400; i++) {
+  for (let i = 0; i < 6400; i++) {
     const gx = Math.random() * size;
     const gy = Math.random() * size;
-    const gw = 1 + Math.random() * 1.6;
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,248,232,0.045)' : 'rgba(0,0,0,0.28)';
+    const gw = 1 + Math.random() * 2.1;
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,248,232,0.048)' : 'rgba(0,0,0,0.3)';
     ctx.fillRect(gx, gy, gw, gw);
-    bCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.22)';
+    bCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.24)';
     bCtx.fillRect(gx, gy, gw, gw);
   }
 
   // Vertical soot / rain streaks for dark cathedral weathering
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < 42; i++) {
     const sx = Math.random() * size;
-    const grad = ctx.createLinearGradient(sx, 0, sx, size * 0.85);
-    grad.addColorStop(0, 'rgba(6,5,8,0.52)');
+    const grad = ctx.createLinearGradient(sx, 0, sx, size * 0.88);
+    grad.addColorStop(0, 'rgba(6,5,8,0.56)');
     grad.addColorStop(1, 'rgba(6,5,8,0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(sx, 0, 3 + Math.random() * 6, size * 0.85);
+    ctx.fillRect(sx, 0, 4 + Math.random() * 9, size * 0.88);
   }
 
   // Subtle damp moss creeping up from base courses
   const mossGrad = ctx.createLinearGradient(0, size * 0.72, 0, size);
   mossGrad.addColorStop(0, 'rgba(32,52,34,0)');
-  mossGrad.addColorStop(1, 'rgba(28,46,30,0.34)');
+  mossGrad.addColorStop(1, 'rgba(28,46,30,0.36)');
   ctx.fillStyle = mossGrad;
   ctx.fillRect(0, size * 0.72, size, size * 0.28);
 

@@ -7848,6 +7848,7 @@ export class SovereignEngine {
       lowHpVignette: this.hp / Math.max(1, this.stats.maxHp) < 0.28 ? 0.62 : 0,
       cinematicBars: this.cinematicBars,
       damageNumbers: projected,
+      notifications: [],
       playerX: this.playerPos.x,
       playerZ: this.playerPos.z,
       playerYaw: this.playerYaw,
