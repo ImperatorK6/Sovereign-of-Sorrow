@@ -2012,6 +2012,59 @@ export function buildWeaponMesh(
     g.add(shaft, buttCap, collar, spear, rune);
   }
 
+  // Universal Sculpted Masterwork Details applied to EVERY weapon (forged collar runes, glowing energy core, metallic filigree rivets)
+  const box = new THREE.Box3().setFromObject(g);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+  if (size.length() > 0.25) {
+    const isDisc = weaponId === 'phantom_chakram' || weaponId === 'seraph_fan';
+    if (isDisc) {
+      // Orbiting engraved halo & 4 razor studs around disc/fan weapons
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(Math.max(size.x, size.y) * 0.44, 0.016, 6, 28),
+        silverTrim,
+      );
+      halo.position.set(center.x, center.y, center.z + 0.03);
+      g.add(halo);
+      for (let ri = 0; ri < 4; ri++) {
+        const ra = (ri / 4) * Math.PI * 2 + Math.PI / 4;
+        const stud = new THREE.Mesh(new THREE.OctahedronGeometry(0.038, 0), glowMat);
+        stud.position.set(
+          center.x + Math.cos(ra) * Math.max(size.x, size.y) * 0.34,
+          center.y + Math.sin(ra) * Math.max(size.x, size.y) * 0.34,
+          center.z + 0.055,
+        );
+        g.add(stud);
+      }
+    } else if (size.z > size.y * 1.15) {
+      // Ranged / firearm / cannon / crossbow barrel engravings & sight jewel
+      const sightBand = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.014, 6, 16), brassTrim);
+      sightBand.position.set(center.x, center.y + 0.04, center.z + size.z * 0.22);
+      const sightGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), glowMat);
+      sightGem.position.set(center.x, center.y + Math.min(0.24, size.y * 0.42), center.z + size.z * 0.34);
+      const rearBand = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.013, 6, 16), silverTrim);
+      rearBand.position.set(center.x, center.y + 0.02, center.z - size.z * 0.16);
+      g.add(sightBand, sightGem, rearBand);
+    } else {
+      // Melee / polearm / staff: twin filigree collars, spine rune studs & pommel gem ring
+      const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.015, 6, 14), brassTrim);
+      collarRing.rotation.x = Math.PI / 2;
+      collarRing.position.set(center.x, box.min.y + size.y * 0.28, center.z);
+      const midRune = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), glowMat);
+      midRune.position.set(center.x, box.min.y + size.y * 0.56, center.z + 0.045);
+      const midRuneBack = midRune.clone();
+      midRuneBack.position.z = center.z - 0.045;
+      const tipJewel = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), glowMat);
+      tipJewel.position.set(center.x, box.max.y - size.y * 0.14, center.z);
+      const pommelRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.013, 6, 12), silverTrim);
+      pommelRing.rotation.x = Math.PI / 2;
+      pommelRing.position.set(center.x, box.min.y + 0.06, center.z);
+      g.add(collarRing, midRune, midRuneBack, tipJewel, pommelRing);
+    }
+  }
+
   g.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) o.castShadow = true;
   });
@@ -5108,10 +5161,18 @@ export function buildSingleZoneEnvironment(
 
     // Kingdom-specific Boss Room Centerpieces (Flaming trenches, Vines, Gold Vaults, Sun Terrace, Crystal Spires, Royal Nave)
     if (rid === 'ashen_throne') {
-      const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff4c1a, transparent: true, opacity: 0.92 });
+      const magmaMat = new THREE.MeshBasicMaterial({
+        color: 0xff4c1a,
+        transparent: true,
+        opacity: 0.92,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
       const magmaRing = new THREE.Mesh(new THREE.RingGeometry(r - 5.5, r - 2.2, 8), magmaMat);
       magmaRing.rotation.x = -Math.PI / 2;
-      magmaRing.position.set(0, 0.05, -4);
+      magmaRing.position.set(0, 0.068, -4);
+      magmaRing.renderOrder = 1;
       group.add(magmaRing);
       for (let fi = 0; fi < 8; fi++) {
         const fa = (fi / 8) * Math.PI * 2;
@@ -5122,10 +5183,21 @@ export function buildSingleZoneEnvironment(
       }
     } else if (rid === 'weeping_forest') {
       // Overgrown Vine Amphitheater with sunken teal mire lagoon & weeping vine curtains
-      const mireMat = new THREE.MeshStandardMaterial({ color: 0x0f4c48, emissive: 0x083b36, roughness: 0.08, metalness: 0.85, transparent: true, opacity: 0.8 });
+      const mireMat = new THREE.MeshStandardMaterial({
+        color: 0x0f4c48,
+        emissive: 0x083b36,
+        roughness: 0.08,
+        metalness: 0.85,
+        transparent: true,
+        opacity: 0.8,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
       const lagoon = new THREE.Mesh(new THREE.RingGeometry(11.5, r + 0.5, 28), mireMat);
       lagoon.rotation.x = -Math.PI / 2;
-      lagoon.position.set(0, 0.045, -8);
+      lagoon.position.set(0, 0.024, -8);
+      lagoon.renderOrder = 1;
       group.add(lagoon);
       const vineMat = new THREE.MeshStandardMaterial({ color: 0x1e4a38, emissive: 0x0e3326, roughness: 0.85 });
       for (let vi = 0; vi < 12; vi++) {
@@ -5143,11 +5215,19 @@ export function buildSingleZoneEnvironment(
       }
     } else if (rid === 'crimson_marches') {
       // Volcanic Iron Forge Colosseum with molten rivers & chained anvil monoliths
-      const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff3b14, transparent: true, opacity: 0.94 });
+      const lavaMat = new THREE.MeshBasicMaterial({
+        color: 0xff3b14,
+        transparent: true,
+        opacity: 0.94,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
       for (let ci = -1; ci <= 1; ci += 2) {
         const river = new THREE.Mesh(new THREE.PlaneGeometry(3.8, r * 2.1), lavaMat);
         river.rotation.x = -Math.PI / 2;
-        river.position.set(ci * (r - 8.5), 0.048, -4);
+        river.position.set(ci * (r - 8.5), 0.062, -4);
+        river.renderOrder = 1;
         group.add(river);
       }
       for (let ai = 0; ai < 6; ai++) {
@@ -5158,10 +5238,18 @@ export function buildSingleZoneEnvironment(
       }
     } else if (rid === 'hollow_dominion') {
       // Gilded Golden Treasury Vault with gleaming gold floor inlays & bullion pillars
-      const goldMat = new THREE.MeshStandardMaterial({ color: 0xe3b652, metalness: 0.96, roughness: 0.16 });
+      const goldMat = new THREE.MeshStandardMaterial({
+        color: 0xe3b652,
+        metalness: 0.96,
+        roughness: 0.16,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
       const goldFloor = new THREE.Mesh(new THREE.PlaneGeometry(r * 1.4, r * 1.8), goldMat);
       goldFloor.rotation.x = -Math.PI / 2;
-      goldFloor.position.set(0, 0.042, -4);
+      goldFloor.position.set(0, 0.026, -4);
+      goldFloor.renderOrder = 1;
       group.add(goldFloor);
       for (let gz = -22; gz <= 22; gz += 11) {
         [-1, 1].forEach((side) => {
@@ -5171,14 +5259,25 @@ export function buildSingleZoneEnvironment(
         });
       }
     } else if (rid === 'pale_kingdom') {
-      // Cruciform Sunlit Alabaster Sky-Terrace with gleaming white marble & radiant halos
-      const whiteMarble = new THREE.MeshStandardMaterial({ color: 0xf0ece4, roughness: 0.28, metalness: 0.22 });
-      const crossA = new THREE.Mesh(new THREE.PlaneGeometry(14, r * 2.5), whiteMarble);
+      // Cruciform Sunlit Alabaster Sky-Terrace with staggered white marble planes (zero z-fighting!)
+      const whiteMarbleA = new THREE.MeshStandardMaterial({
+        color: 0xf0ece4,
+        roughness: 0.28,
+        metalness: 0.22,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const whiteMarbleB = whiteMarbleA.clone();
+      whiteMarbleB.polygonOffsetFactor = -2;
+      const crossA = new THREE.Mesh(new THREE.PlaneGeometry(14, r * 2.5), whiteMarbleA);
       crossA.rotation.x = -Math.PI / 2;
-      crossA.position.set(0, 0.048, -4);
-      const crossB = new THREE.Mesh(new THREE.PlaneGeometry(r * 2.3, 14), whiteMarble);
+      crossA.position.set(0, 0.032, -4);
+      const crossB = new THREE.Mesh(new THREE.PlaneGeometry(r * 2.3, 14), whiteMarbleB);
       crossB.rotation.x = -Math.PI / 2;
-      crossB.position.set(0, 0.048, -4);
+      crossB.position.set(0, 0.042, -4);
+      crossA.renderOrder = 1;
+      crossB.renderOrder = 1;
       group.add(crossA, crossB);
       for (let hi = 0; hi < 8; hi++) {
         const ha = (hi / 8) * Math.PI * 2;
@@ -5222,7 +5321,8 @@ export function buildSingleZoneEnvironment(
       }),
     );
     runic.rotation.x = -Math.PI / 2;
-    runic.position.set(0, 0.072, sealZ);
+    runic.position.set(0, 0.145, sealZ);
+    runic.renderOrder = 3;
     group.add(runic);
 
     // Kingdom-specific perimeter walls/balustrades matched to each boss room's unique floor shape (no clipped circle!)
@@ -5233,6 +5333,9 @@ export function buildSingleZoneEnvironment(
       opacity: 0.74,
       side: THREE.DoubleSide,
       toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const addWallSegment = (
       x1: number,
@@ -5262,9 +5365,12 @@ export function buildSingleZoneEnvironment(
       col.castShadow = true;
       group.add(col);
       if (withLancet && !openFence && len > 10) {
+        const inward = Math.max(0.01, Math.hypot(midX, midZ));
+        const nx = -midX / inward;
+        const nz = -midZ / inward;
         const lancet = new THREE.Mesh(new THREE.PlaneGeometry(3.4, Math.min(8.5, wallH * 0.52)), lancetMat);
-        lancet.position.set(midX, wallH * 0.55, midZ);
-        lancet.rotation.y = ang + Math.PI / 2;
+        lancet.position.set(midX + nx * 0.84, wallH * 0.55, midZ + nz * 0.84);
+        lancet.rotation.y = Math.atan2(nx, nz);
         group.add(lancet);
       }
       if (Math.hypot(midX, midZ) > 10) addBrazier(midX * 0.86, midZ * 0.86, false);
@@ -5342,7 +5448,8 @@ export function buildSingleZoneEnvironment(
     // Grand crimson-and-gold velvet carpet approach from southern Great Doors to the Throne Dais
     const sanctumCarpet = new THREE.Mesh(new THREE.PlaneGeometry(6.2, r * 1.84), carpetMat);
     sanctumCarpet.rotation.x = -Math.PI / 2;
-    sanctumCarpet.position.set(0, 0.045, 1.0);
+    sanctumCarpet.position.set(0, 0.092, 1.0);
+    sanctumCarpet.renderOrder = 2;
     sanctumCarpet.receiveShadow = true;
     group.add(sanctumCarpet);
 
@@ -5520,7 +5627,8 @@ export function buildSingleZoneEnvironment(
         new THREE.MeshBasicMaterial({ color: 0xff6228, transparent: true, opacity: 0.65, side: THREE.DoubleSide, toneMapped: false }),
       );
       emberRing.rotation.x = -Math.PI / 2;
-      emberRing.position.set(0, 0.06, 0);
+      emberRing.position.set(0, 0.074, 0);
+      emberRing.renderOrder = 1;
       group.add(emberRing);
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2 + 0.35;
@@ -5550,7 +5658,8 @@ export function buildSingleZoneEnvironment(
       });
       const poolRing = new THREE.Mesh(new THREE.RingGeometry(11.5, r - 0.8, 48), poolMat);
       poolRing.rotation.x = -Math.PI / 2;
-      poolRing.position.set(0, 0.035, 0);
+      poolRing.position.set(0, 0.03, 0);
+      poolRing.renderOrder = 1;
       group.add(poolRing);
 
       const barkMat = new THREE.MeshStandardMaterial({ color: 0x1f1916, roughness: 0.96 });
@@ -5585,7 +5694,8 @@ export function buildSingleZoneEnvironment(
       const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff3b14, toneMapped: false });
       const magmaMoat = new THREE.Mesh(new THREE.RingGeometry(r - 3.6, r + 1.8, 56), lavaMat);
       magmaMoat.rotation.x = -Math.PI / 2;
-      magmaMoat.position.set(0, 0.04, 0);
+      magmaMoat.position.set(0, 0.036, 0);
+      magmaMoat.renderOrder = 1;
       group.add(magmaMoat);
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
@@ -5593,6 +5703,7 @@ export function buildSingleZoneEnvironment(
         vein.rotation.x = -Math.PI / 2;
         vein.rotation.z = -a;
         vein.position.set(Math.cos(a) * (r * 0.48), 0.052, Math.sin(a) * (r * 0.48));
+        vein.renderOrder = 1;
         group.add(vein);
       }
       const basaltMat = new THREE.MeshStandardMaterial({ color: 0x1a1314, roughness: 0.88, metalness: 0.3 });
@@ -5640,7 +5751,8 @@ export function buildSingleZoneEnvironment(
         new THREE.MeshBasicMaterial({ color: 0xffebc2, transparent: true, opacity: 0.65, side: THREE.DoubleSide, toneMapped: false }),
       );
       sanctRing.rotation.x = -Math.PI / 2;
-      sanctRing.position.set(0, 0.068, sealZ);
+      sanctRing.position.set(0, 0.15, sealZ);
+      sanctRing.renderOrder = 3;
       group.add(sanctRing);
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
