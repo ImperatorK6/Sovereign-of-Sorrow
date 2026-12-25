@@ -2660,6 +2660,8 @@ export const DEFAULT_SAVE: PlayerSave = {
   fragments: [],
   unlockedEndings: [],
   selectedRegion: 'ashen_throne',
+  lastSanctuary: null,
+  litSanctuaryIds: [],
   totalKills: 0,
   totalExecutions: 0,
   newGamePlus: 0,
@@ -2695,6 +2697,8 @@ export function loadSave(): PlayerSave {
         ...DEFAULT_SAVE.weaponUpgrades,
         ...(parsed.weaponUpgrades || {}),
       },
+      lastSanctuary: parsed.lastSanctuary ?? null,
+      litSanctuaryIds: Array.isArray(parsed.litSanctuaryIds) ? parsed.litSanctuaryIds : [],
     };
   } catch {
     return structuredClone(DEFAULT_SAVE);

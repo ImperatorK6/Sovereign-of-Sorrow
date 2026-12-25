@@ -291,6 +291,15 @@ export interface PlayerSave {
   fragments: string[];
   unlockedEndings: EndingId[];
   selectedRegion: RegionId;
+  lastSanctuary?: {
+    regionId: RegionId;
+    zoneId: string;
+    shrineId: string;
+    x: number;
+    z: number;
+    name: string;
+  } | null;
+  litSanctuaryIds?: string[];
   totalKills: number;
   totalExecutions: number;
   newGamePlus: number;
@@ -320,7 +329,7 @@ export interface FloatingDamageNumber {
   x: number; // viewport %
   y: number; // viewport %
   value: string;
-  tone: 'normal' | 'crit' | 'execute' | 'sorrow' | 'player';
+  tone: 'normal' | 'crit' | 'execute' | 'sorrow' | 'player' | 'burn' | 'ice' | 'shock' | 'poison';
   age: number; // 0..1
 }
 
@@ -514,6 +523,9 @@ export interface HudSnapshot {
   relicsClaimed: number;
   relicsTotal: number;
   journeyProgress: number; // 0..1 across zones
+  sanctuaryScreenAlpha?: number;
+  sanctuaryScreenTitle?: string;
+  sanctuaryScreenSubtitle?: string;
 }
 
 export interface BattleResult {

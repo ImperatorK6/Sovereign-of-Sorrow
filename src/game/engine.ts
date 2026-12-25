@@ -93,6 +93,19 @@ interface EnemyEntity {
   bossLeapDuration?: number;
   bossLeapStart?: THREE.Vector3;
   bossLeapTarget?: THREE.Vector3;
+  burnTimer?: number;
+  burnTick?: number;
+  burnDps?: number;
+  freezeTimer?: number;
+  rootTimer?: number;
+  shockTimer?: number;
+  shockTick?: number;
+  poisonTimer?: number;
+  poisonTick?: number;
+  poisonDps?: number;
+  bleedTimer?: number;
+  bleedTick?: number;
+  bleedDps?: number;
 }
 
 interface Projectile {
@@ -130,6 +143,16 @@ interface ShockwaveRing {
   endScale: number;
 }
 
+interface VfxObject {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  kind: 'pillar' | 'ring' | 'spire' | 'bolt' | 'sigil';
+  spinSpeed?: number;
+  riseSpeed?: number;
+  baseScale?: number;
+}
+
 interface SoulRemnant {
   mesh: THREE.Mesh;
   pos: THREE.Vector3;
@@ -163,6 +186,10 @@ interface EngineCallbacks {
   onBattleEnd: (result: BattleResult) => void;
   onBossEncounter?: (regionId: RegionDef['id']) => void;
   onZoneEnter?: (zoneId: string, regionId: RegionDef['id']) => void;
+  onCheckpointSave?: (
+    checkpoint: NonNullable<PlayerSave['lastSanctuary']>,
+    litIds: string[],
+  ) => void;
 }
 
 export class SovereignEngine {
@@ -198,6 +225,13 @@ export class SovereignEngine {
   private zoneFadeAlpha = 0;
   private transitionPhase: 'none' | 'out' | 'in' = 'none';
   private pendingTransitionDoor: ZoneDoorDef | null = null;
+  private vfxObjects: VfxObject[] = [];
+  private sanctuaryRitualTimer = 0;
+  private sanctuaryRitualDuration = 3.4;
+  private sanctuaryRitualTitle = '';
+  private sanctuaryRitualSubtitle = '';
+  private sanctuaryScreenAlpha = 0;
+  private sanctuaryPos = new THREE.Vector3();
   private ashPoints: THREE.Points | null = null;
   private emberPoints: THREE.Points | null = null;
   private bloodDecals: THREE.Mesh[] = [];
@@ -872,12 +906,16 @@ export class SovereignEngine {
     this.bossAggroed = false;
     this.bossDefeated = false;
     this.dialogueOpen = false;
-    this.litShrines.clear();
+    this.litShrines = new Set<string>(save.litSanctuaryIds ?? []);
     this.claimedRelics.clear();
     this.initializedZones.clear();
     this.savedZoneEnemies.clear();
     this.doorCooldown = 0.9;
     this.zoneFadeAlpha = 0;
+    this.sanctuaryRitualTimer = 0;
+    this.sanctuaryScreenAlpha = 0;
+    this.sanctuaryRitualTitle = '';
+    this.sanctuaryRitualSubtitle = '';
     this.transitionPhase = 'none';
     this.pendingTransitionDoor = null;
     this.audio.setMusicMode('explore');
@@ -900,11 +938,21 @@ export class SovereignEngine {
 
     this.clearEntities();
     this.layout = buildJourneyLayout(this.region);
-    this.currentZoneId = this.layout.startZoneId;
+    const cp = save.lastSanctuary;
+    const resumeAtSanctuary =
+      cp &&
+      cp.regionId === this.region.id &&
+      this.layout.zones.some((z) => z.id === cp.zoneId);
+    this.currentZoneId = resumeAtSanctuary ? cp.zoneId : this.layout.startZoneId;
     this.visitedZoneIds = new Set<string>([this.currentZoneId]);
     this.loadActiveZone(this.currentZoneId, false);
 
-    this.playerPos.set(this.layout.startPos.x, 0, this.layout.startPos.z);
+    if (resumeAtSanctuary) {
+      this.playerPos.set(cp.x, 0, cp.z + 2.4);
+      this.clampToJourney(this.playerPos, 1.5);
+    } else {
+      this.playerPos.set(this.layout.startPos.x, 0, this.layout.startPos.z);
+    }
     this.playerVel.set(0, 0, 0);
     this.playerVy = 0;
     this.isGrounded = true;
@@ -919,9 +967,26 @@ export class SovereignEngine {
     this.applyFormVisuals();
 
     const startZone = getZoneById(this.currentZoneId, this.layout);
-    this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.8, 6.2, 0.45);
-    this.showBanner(startZone.name, `${this.region.name} · ${startZone.subtitle}`, 'neutral', 3.0);
-    this.combatLogEvent = 'Cross the Northern Passage · Press M for Map';
+    this.spawnShockwave(
+      this.playerPos.x,
+      this.playerPos.z,
+      resumeAtSanctuary ? 0xffb85c : 0xb47bff,
+      0.8,
+      6.2,
+      0.45,
+    );
+    if (resumeAtSanctuary) {
+      this.showBanner(
+        'RESUMED AT SANCTUARY',
+        `${cp.name} · ${startZone.name}`,
+        'gold',
+        3.2,
+      );
+      this.combatLogEvent = `Resumed at ${cp.name} · Press M for Map`;
+    } else {
+      this.showBanner(startZone.name, `${this.region.name} · ${startZone.subtitle}`, 'neutral', 3.0);
+      this.combatLogEvent = 'Cross the Northern Passage · Press M for Map';
+    }
 
     this.mode = 'playing';
     this.emitHud();
@@ -954,6 +1019,12 @@ export class SovereignEngine {
       (h.ring.material as THREE.Material).dispose();
     }
     this.delayedHazards = [];
+    for (const fx of this.vfxObjects) {
+      this.scene.remove(fx.mesh);
+      fx.mesh.geometry.dispose();
+      (fx.mesh.material as THREE.Material).dispose();
+    }
+    this.vfxObjects = [];
     this.dmgNumbers = [];
   }
 
@@ -2069,7 +2140,7 @@ export class SovereignEngine {
         this.playerVy = 6.2;
         this.audio.playWingFlap();
         this.spawnShockwave(this.playerPos.x, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 0.5, 4.4, 0.34);
-        this.combatLogEvent = 'Winged Flight [Space Up · C Dive]';
+        this.combatLogEvent = 'Winged Flight [Space Up · Look Down Dive]';
       }
       this.lastSpaceTap = now;
       return;
@@ -2141,6 +2212,8 @@ export class SovereignEngine {
       this.audio.playAbilitySfx('sorrow', 1);
       this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.8, 11.4, 0.6);
       this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd4ff, 1.2, 7.2, 0.44);
+      this.spawnVfxObject('ring', this.playerPos.x, 1.15, this.playerPos.z, 0xb47bff, 0.65, 2.2);
+      this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0x7fd4ff, 0.85, 3.6);
       this.spawnBurst(this.playerPos.x, 1.4, this.playerPos.z, 0xb47bff, 24, 7.4);
       this.combatLogEvent = 'Soul Drain · Life Siphon';
     } else {
@@ -2179,6 +2252,15 @@ export class SovereignEngine {
         28,
         11.2,
       );
+      this.spawnVfxObject(
+        'bolt',
+        this.playerPos.x + Math.sin(aimYaw) * 2.8,
+        this.playerPos.y + 1.45,
+        this.playerPos.z + Math.cos(aimYaw) * 2.8,
+        0xff2848,
+        0.48,
+        1.5,
+      );
       this.shakeStrength = Math.max(this.shakeStrength, 0.58);
       this.hitstop = 0.055;
       this.combatLogEvent = 'Crimson Lance · Direct Strike';
@@ -2199,6 +2281,8 @@ export class SovereignEngine {
       this.audio.playWailingChains();
       this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x8f4de6, 15.5, 1.4, 0.58);
       this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.9, 13.0, 0.48);
+      this.spawnVfxObject('ring', this.playerPos.x, 1.4, this.playerPos.z, 0xc292ff, 0.62, 2.8);
+      this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0x8f4de6, 0.78, 4.4);
       this.spawnBurst(this.playerPos.x, this.playerPos.y + 1.25, this.playerPos.z, 0x8f4de6, 28, 9.2);
       this.shakeStrength = Math.max(this.shakeStrength, 0.36);
       let pulled = 0;
@@ -2258,6 +2342,8 @@ export class SovereignEngine {
       this.triggerSlashArc(0.22, 1.55);
       this.spawnShockwave(targetPt.x, targetPt.z, 0xe6294b, 0.9, 11.6, 0.62);
       this.spawnShockwave(targetPt.x, targetPt.z, 0xff7b39, 0.6, 7.8, 0.46);
+      this.spawnVfxObject('pillar', targetPt.x, 0, targetPt.z, 0xe6294b, 0.72, 1.9);
+      this.spawnVfxObject('sigil', targetPt.x, 0.08, targetPt.z, 0xff7b39, 0.85, 4.6);
       this.spawnBurst(targetPt.x, 1.0, targetPt.z, 0xe6294b, 38, 11.4);
       this.shakeStrength = Math.max(this.shakeStrength, 0.72);
       this.hitstop = 0.068;
@@ -2294,19 +2380,33 @@ export class SovereignEngine {
       this.audio.playSorrowDrain();
       this.spawnShockwave(targetPt.x, targetPt.z, 0x67d8ff, 0.8, 12.6, 0.66);
       this.spawnShockwave(targetPt.x, targetPt.z, 0xb47bff, 0.5, 8.2, 0.48);
+      this.spawnVfxObject('sigil', targetPt.x, 0.08, targetPt.z, 0x7fd8ff, 0.95, 4.8);
+      for (let si = 0; si < 5; si++) {
+        const ang = (si / 5) * Math.PI * 2;
+        this.spawnVfxObject(
+          'spire',
+          targetPt.x + Math.cos(ang) * 3.4,
+          0,
+          targetPt.z + Math.sin(ang) * 3.4,
+          0x7fd8ff,
+          0.92,
+          1.35,
+        );
+      }
       this.spawnBurst(targetPt.x, 1.4, targetPt.z, 0x7fd4ff, 36, 10.2);
       const dmg = this.stats.baseDamage * 1.4 * this.stats.sorrowBonus * (this.apocalypseActive ? 1.4 : 1.0);
       for (let i = 0; i < 8; i++) {
         const ang = (i / 8) * Math.PI * 2 + this.playerYaw;
-        this.firePlayerProjectile(ang, dmg, 0x7fd4ff, 22.0, 28, true, false, 'sorrow', 3.6);
+        this.firePlayerProjectile(ang, dmg, 0x7fd4ff, 22.0, 28, true, false, 'ice', 3.6);
       }
       for (const e of this.enemies) {
         if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 10.8 + e.radius) {
           e.slowTimer = Math.max(e.slowTimer ?? 0, 3.8);
-          this.damageEnemy(e, dmg * 0.85, 36, false, 'sorrow');
+          e.freezeTimer = Math.max(e.freezeTimer ?? 0, e.kind === 'boss' ? 1.2 : 2.1);
+          this.damageEnemy(e, dmg * 0.85, 36, false, 'ice', true);
         }
       }
-      this.combatLogEvent = 'Frost Tempest · Target Chilled';
+      this.combatLogEvent = 'Frost Tempest · Target Frozen!';
     } else {
       // RUIN [3] · GAP · SLAM: Meteor Leap (soaring forward leap slam with fiery crater shockwave)
       const cost = this.apocalypseActive ? 0 : 22;
@@ -2330,6 +2430,8 @@ export class SovereignEngine {
       this.triggerSlashArc(0.08, 1.6);
       this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.8, 10.2, 0.58);
       this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xffaa44, 0.5, 6.8, 0.44);
+      this.spawnVfxObject('pillar', this.playerPos.x, 0, this.playerPos.z, 0xff7b39, 0.62, 1.6);
+      this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0xe6294b, 0.78, 3.8);
       this.spawnBurst(this.playerPos.x, 0.8, this.playerPos.z, 0xff7b39, 36, 10.6);
       this.spawnBloodDecal(this.playerPos.x, this.playerPos.z, 1.35);
       this.shakeStrength = Math.max(this.shakeStrength, 0.64);
@@ -2369,6 +2471,7 @@ export class SovereignEngine {
       this.playerPos.z += Math.cos(this.playerYaw) * 10.2;
       this.clampToJourney(this.playerPos, 1.4);
       this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd4ff, 0.6, 9.2, 0.56);
+      this.spawnVfxObject('ring', this.playerPos.x, 1.3, this.playerPos.z, 0x7fd4ff, 0.58, 2.0);
       this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xb47bff, 30, 8.8);
       const heal = Math.round(this.stats.maxHp * 0.18);
       this.hp = Math.min(this.stats.maxHp, this.hp + heal);
@@ -2400,6 +2503,21 @@ export class SovereignEngine {
       this.spawnShockwave(targetPt.x, targetPt.z, 0xe6294b, 1.0, 15.2, 0.78);
       this.spawnShockwave(targetPt.x, targetPt.z, 0xf5be58, 0.6, 11.2, 0.62);
       this.spawnShockwave(targetPt.x, targetPt.z, 0xffffff, 0.4, 7.2, 0.38);
+      this.spawnVfxObject('pillar', targetPt.x, 0, targetPt.z, 0xf5be58, 0.92, 2.8);
+      this.spawnVfxObject('ring', targetPt.x, 2.2, targetPt.z, 0xe6294b, 0.84, 3.8);
+      this.spawnVfxObject('sigil', targetPt.x, 0.08, targetPt.z, 0xf5be58, 1.05, 6.2);
+      for (let bi = 0; bi < 4; bi++) {
+        const ang = (bi / 4) * Math.PI * 2;
+        this.spawnVfxObject(
+          'bolt',
+          targetPt.x + Math.cos(ang) * 4.2,
+          0,
+          targetPt.z + Math.sin(ang) * 4.2,
+          0xf5be58,
+          0.65,
+          1.8,
+        );
+      }
       this.spawnBurst(targetPt.x, 1.8, targetPt.z, 0xf5be58, 54, 14.2);
       this.shakeStrength = Math.max(this.shakeStrength, 0.88);
       this.hitstop = 0.088;
@@ -2494,6 +2612,18 @@ export class SovereignEngine {
     if (interactable) {
       const vis = this.shrineVisuals.find((v) => v.id === interactable.id);
       if (interactable.type === 'sanctuary') {
+        if (this.enemies.length > 0) {
+          this.showBanner(
+            'CLEAR ROOM FIRST',
+            `${this.enemies.length} foe${this.enemies.length > 1 ? 's' : ''} remain in this chamber`,
+            'destruction',
+            2.1,
+          );
+          this.spawnBurst(interactable.x, 1.1, interactable.z, 0xc8382b, 10, 4.2);
+          this.combatLogEvent = `Sanctuary sealed · Defeat ${this.enemies.length} remaining foes`;
+          this.emitHud();
+          return;
+        }
         const firstLight = !this.litShrines.has(interactable.id);
         this.litShrines.add(interactable.id);
         this.hp = this.stats.maxHp;
@@ -2507,15 +2637,42 @@ export class SovereignEngine {
           vis.light.intensity = 28;
         }
         this.audio.playVictoryBell();
-        this.spawnShockwave(interactable.x, interactable.z, 0xffaa44, 0.9, 8.2, 0.7);
-        this.spawnBurst(interactable.x, 1.4, interactable.z, 0xffb85c, 22, 6.2);
-        this.showBanner(
-          firstLight ? 'SANCTUARY LIT' : 'RESTED AT SANCTUARY',
-          `${interactable.name} · Vitality & Flasks Restored`,
-          'gold',
-          2.6,
+        this.spawnShockwave(interactable.x, interactable.z, 0xffaa44, 0.9, 9.6, 0.85);
+        this.spawnVfxObject('pillar', interactable.x, 0, interactable.z, 0xffc86b, 1.1, 1.25);
+        this.spawnVfxObject('sigil', interactable.x, 0.08, interactable.z, 0xffaa44, 1.4, 3.8);
+        this.spawnBurst(interactable.x, 1.4, interactable.z, 0xffb85c, 28, 6.8);
+
+        // Save checkpoint so the player resumes from this sanctuary instead of stage 1
+        this.callbacks.onCheckpointSave?.(
+          {
+            regionId: this.region.id,
+            zoneId: this.currentZoneId,
+            shrineId: interactable.id,
+            x: interactable.x,
+            z: interactable.z,
+            name: interactable.name,
+          },
+          Array.from(this.litShrines),
         );
-        this.combatLogEvent = `Sanctuary Restored · ${interactable.name}`;
+
+        // Sit by the sanctuary -> fade to black screen -> rise back up
+        this.sanctuaryPos.set(interactable.x, 0, interactable.z);
+        this.playerYaw = Math.atan2(interactable.x - this.playerPos.x, interactable.z - this.playerPos.z);
+        this.isFlying = false;
+        this.isGrounded = true;
+        this.playerPos.y = 0;
+        this.playerVy = 0;
+        this.playerVel.set(0, 0, 0);
+        this.attackTimer = 0;
+        this.dodgeTimer = 0;
+        this.isBlocking = false;
+        this.blockHeld = false;
+        this.sprintHeld = false;
+        this.sanctuaryRitualDuration = 3.4;
+        this.sanctuaryRitualTimer = 3.4;
+        this.sanctuaryRitualTitle = firstLight ? 'SANCTUARY LIT' : 'RESTED AT SANCTUARY';
+        this.sanctuaryRitualSubtitle = `${interactable.name} · Checkpoint Saved · Vitality & Flasks Restored`;
+        this.combatLogEvent = `Checkpoint Saved · ${interactable.name}`;
       } else if (!this.claimedRelics.has(interactable.id)) {
         this.claimedRelics.add(interactable.id);
         const bonus = interactable.essenceBonus ?? 100;
@@ -2778,12 +2935,106 @@ export class SovereignEngine {
     }
   }
 
+  private getWeaponElementEffect(w: WeaponDef): {
+    element: 'fire' | 'ice' | 'lightning' | 'poison' | 'bleed' | 'root' | 'void' | 'holy' | 'wind';
+    color: number;
+    label: string;
+  } {
+    const key = `${w.id} ${w.name} ${w.category} ${w.description}`.toLowerCase();
+    if (/frost|ice|winter|glacier|chill|cryo|rime|snow|hail|cold|mourning_bow/.test(key)) {
+      return { element: 'ice', color: 0x7fd8ff, label: 'FROST' };
+    }
+    if (/storm|thunder|lightning|volt|railgun|tempest|spark|arc|shock|clockwork/.test(key)) {
+      return { element: 'lightning', color: 0xffe96e, label: 'SHOCK' };
+    }
+    if (/plague|blight|poison|venom|rot|parasite|spore|acid|pest|moth|swarm|fung/.test(key)) {
+      return { element: 'poison', color: 0x78e86e, label: 'POISON' };
+    }
+    if (/thorn|vine|root|anchor|chain|ribcage|snare|web|grave|prison|shackle|flail|kusarigama/.test(key)) {
+      return { element: 'root', color: 0x5fd49a, label: 'ROOTED' };
+    }
+    if (/blood|crimson|bleed|scythe|fang|claw|rend|carve|katana|guillotine|sanguine|butcher/.test(key)) {
+      return { element: 'bleed', color: 0xd92638, label: 'BLEED' };
+    }
+    if (/flame|fire|hell|cinder|ember|pyro|ash|sun|solar|inferno|magma|slag|burn|ruinbreaker|cataclysm/.test(key)) {
+      return { element: 'fire', color: 0xff7a24, label: 'BURN' };
+    }
+    if (/seraph|holy|radiant|saint|halo|bell|organ|harp|gold|gilded|divine|judgment/.test(key)) {
+      return { element: 'holy', color: 0xf5d678, label: 'SMITE' };
+    }
+    if (/fan|wind|gale|zephyr|feather|wing|cyclon/.test(key)) {
+      return { element: 'wind', color: 0x9ef0e8, label: 'GALE' };
+    }
+    return { element: 'void', color: 0xb47bff, label: 'VOID' };
+  }
+
+  private applyWeaponElement(e: EnemyEntity, w: WeaponDef, scale = 1): void {
+    if (e.hp <= 0) return;
+    const fx = this.getWeaponElementEffect(w);
+    const isBoss = e.kind === 'boss';
+    switch (fx.element) {
+      case 'fire':
+        e.burnTimer = Math.max(e.burnTimer ?? 0, (isBoss ? 2.6 : 4.0) * scale);
+        e.burnDps = Math.max(e.burnDps ?? 0, Math.round(this.stats.baseDamage * 0.24));
+        this.spawnBurst(e.pos.x, 1.35, e.pos.z, fx.color, 5, 4.4);
+        break;
+      case 'ice':
+        e.slowTimer = Math.max(e.slowTimer ?? 0, (isBoss ? 2.2 : 3.8) * scale);
+        if (Math.random() < (isBoss ? 0.14 : 0.32) * scale) {
+          e.freezeTimer = Math.max(e.freezeTimer ?? 0, isBoss ? 0.95 : 1.85);
+          this.spawnVfxObject('spire', e.pos.x, 0, e.pos.z, fx.color, 0.72, 0.75);
+          this.spawnDamageNumber(e.pos, 'FROZEN', 'ice');
+        }
+        break;
+      case 'lightning':
+        e.shockTimer = Math.max(e.shockTimer ?? 0, (isBoss ? 1.8 : 2.8) * scale);
+        e.poise -= 12 * scale;
+        if (Math.random() < 0.35) {
+          this.spawnVfxObject('bolt', e.pos.x, 0.2, e.pos.z, fx.color, 0.28, 0.85);
+        }
+        break;
+      case 'poison':
+        e.poisonTimer = Math.max(e.poisonTimer ?? 0, (isBoss ? 3.2 : 4.8) * scale);
+        e.poisonDps = Math.max(e.poisonDps ?? 0, Math.round(this.stats.baseDamage * 0.2));
+        this.spawnBurst(e.pos.x, 1.2, e.pos.z, fx.color, 4, 3.6);
+        break;
+      case 'bleed':
+        e.bleedTimer = Math.max(e.bleedTimer ?? 0, (isBoss ? 2.6 : 4.0) * scale);
+        e.bleedDps = Math.max(e.bleedDps ?? 0, Math.round(this.stats.baseDamage * 0.22));
+        break;
+      case 'root':
+        if (Math.random() < (isBoss ? 0.18 : 0.38) * scale) {
+          e.rootTimer = Math.max(e.rootTimer ?? 0, isBoss ? 1.15 : 2.4);
+          this.spawnVfxObject('sigil', e.pos.x, 0.06, e.pos.z, fx.color, 0.9, 1.5);
+          this.spawnDamageNumber(e.pos, 'ROOTED', 'poison');
+        }
+        break;
+      case 'holy':
+        if (Math.random() < 0.28 * scale) {
+          const smite = Math.round(this.stats.baseDamage * 0.28);
+          e.hp -= smite;
+          this.spawnVfxObject('pillar', e.pos.x, 0, e.pos.z, fx.color, 0.42, 0.52);
+          this.spawnDamageNumber(e.pos, `${smite}`, 'crit');
+        }
+        break;
+      case 'wind':
+        e.slowTimer = Math.max(e.slowTimer ?? 0, 1.6 * scale);
+        if (!isBoss) e.vel.y = 0;
+        break;
+      case 'void':
+        e.slowTimer = Math.max(e.slowTimer ?? 0, 1.4 * scale);
+        this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + 3 * scale);
+        break;
+    }
+  }
+
   private damageEnemy(
     e: EnemyEntity,
     rawDmg: number,
     stagger: number,
     crit: boolean,
     tone: FloatingDamageNumber['tone'] = 'normal',
+    skipElement = false,
   ): void {
     let amount = Math.round(rawDmg);
     if (!e.aggro) {
@@ -2805,6 +3056,9 @@ export class SovereignEngine {
     e.hitFlash = 0.14;
     e.poise -= stagger;
     this.spawnDamageNumber(e.pos, `${amount}`, tone);
+    if (!skipElement && e.hp > 0) {
+      this.applyWeaponElement(e, this.weapon, crit ? 1.3 : 1.0);
+    }
 
     if (e.poise <= 0 && e.staggerTimer <= 0 && e.hp > 0) {
       e.staggerTimer = e.kind === 'boss' ? 3.2 : 2.8;
@@ -3335,6 +3589,27 @@ export class SovereignEngine {
       }
     }
 
+    // Sanctuary Lit / Rested sitting -> black screen -> standing ritual
+    if (this.sanctuaryRitualTimer > 0) {
+      this.sanctuaryRitualTimer = Math.max(0, this.sanctuaryRitualTimer - rawDt);
+      const p = 1 - this.sanctuaryRitualTimer / Math.max(0.01, this.sanctuaryRitualDuration);
+      if (p < 0.22) {
+        this.sanctuaryScreenAlpha = 0;
+      } else if (p < 0.4) {
+        this.sanctuaryScreenAlpha = (p - 0.22) / 0.18;
+      } else if (p < 0.68) {
+        this.sanctuaryScreenAlpha = 1;
+      } else if (p < 0.88) {
+        this.sanctuaryScreenAlpha = 1 - (p - 0.68) / 0.2;
+      } else {
+        this.sanctuaryScreenAlpha = 0;
+      }
+      if (this.sanctuaryRitualTimer === 0) {
+        this.sanctuaryScreenAlpha = 0;
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xffb85c, 0.4, 4.4, 0.48);
+      }
+    }
+
     // Consistent kingdom background music — NEVER interrupted by minor enemy aggro (only Boss or Apocalypse!)
     const musicBoss = this.enemies.find((e) => e.kind === 'boss' && e.aggro);
     this.audio.setMusicMode(
@@ -3490,7 +3765,10 @@ export class SovereignEngine {
 
     let moveMag = 0;
     this.isSprinting = false;
-    if (this.dodgeTimer > 0) {
+    if (this.sanctuaryRitualTimer > 0) {
+      this.playerVel.set(0, 0, 0);
+      moveMag = 0;
+    } else if (this.dodgeTimer > 0) {
       this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
       this.playerPos.addScaledVector(this.dodgeDir, 17.8 * dt);
       if (this.dodgeTimer === 0) this.dodgeKind = 'none';
@@ -3574,11 +3852,17 @@ export class SovereignEngine {
       this.playerPos.addScaledVector(this.playerVel, dt);
     }
 
-    // Jump gravity, Sovereign wing flight (Space ascend, C dive-slam, Shift swoop!) & landing
+    // Jump gravity, Sovereign wing flight (Space ascend, aim camera downward to dive-slam, Shift swoop!) & landing
     if (this.isFlying) {
       const ascend = this.keys.has('Space');
-      const dive = this.keys.has('KeyC');
-      const targetVy = ascend ? 8.8 : dive ? -16.5 : Math.sin(this.elapsed * 3.1) * 0.65;
+      const effPitchNow = this.camPitch + this.cursorPitchOffset;
+      const diveStrength = effPitchNow > 0.62 ? THREE.MathUtils.clamp((effPitchNow - 0.62) / 0.42, 0, 1) : 0;
+      const dive = diveStrength > 0.15;
+      const targetVy = ascend
+        ? 8.8
+        : dive
+        ? THREE.MathUtils.lerp(-5.5, -18.5, diveStrength)
+        : Math.sin(this.elapsed * 3.1) * 0.65;
       this.playerVy = THREE.MathUtils.damp(this.playerVy, targetVy, 8.5, dt);
       this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.playerVy * dt, 0, 12.5);
       // Fast airborne glide boost
@@ -3586,6 +3870,12 @@ export class SovereignEngine {
         this.playerPos.x += this.playerVel.x * 0.48 * dt;
         this.playerPos.z += this.playerVel.z * 0.48 * dt;
       }
+      this.playerRig.bodyPivot.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.bodyPivot.rotation.x,
+        dive ? 0.48 + diveStrength * 0.46 : ascend ? -0.18 : 0.12,
+        8,
+        dt,
+      );
       this.wingFlapAccum += dt;
       if (this.wingFlapAccum >= (ascend ? 0.34 : 0.62)) {
         this.wingFlapAccum = 0;
@@ -3594,7 +3884,7 @@ export class SovereignEngine {
       }
       if (this.playerPos.y <= 0) {
         this.playerPos.y = 0;
-        const wasDiveSlam = dive && this.playerVy < -8;
+        const wasDiveSlam = dive && this.playerVy < -7.5;
         this.isFlying = false;
         this.isGrounded = true;
         this.playerVy = 0;
@@ -3603,6 +3893,7 @@ export class SovereignEngine {
           this.shakeStrength = Math.max(this.shakeStrength, 0.55);
           this.audio.playShockwave();
           this.spawnShockwave(this.playerPos.x, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 0.8, 6.2, 0.48);
+          this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 0.7, 3.0);
           for (const e of this.enemies) {
             if (e.pos.distanceTo(this.playerPos) <= 6.2 + e.radius) {
               this.damageEnemy(e, this.stats.baseDamage * 1.9, 55, true, 'crit');
@@ -3684,6 +3975,7 @@ export class SovereignEngine {
     this.updateRemnants(dt);
     this.updateParticles(dt);
     this.updateShockwaves(dt);
+    this.updateVfxObjects(dt);
     this.updateCamera(rawDt);
 
     this.hudEmitAccum += rawDt;
@@ -3782,6 +4074,28 @@ export class SovereignEngine {
         cm.color.setHex(wardHex);
         cm.opacity = this.parryFlash > 0.08 ? 0.35 : 0.14;
       }
+    }
+
+    // Sanctuary Sit/Kneel -> Rest -> Rise Up Animation
+    if (this.sanctuaryRitualTimer > 0) {
+      const p = 1 - this.sanctuaryRitualTimer / Math.max(0.01, this.sanctuaryRitualDuration);
+      const sit =
+        p < 0.24
+          ? p / 0.24
+          : p < 0.72
+          ? 1.0
+          : Math.max(0, 1 - (p - 0.72) / 0.28);
+      const smooth = sit * sit * (3 - 2 * sit);
+      r.bodyPivot.position.y = -0.58 * smooth;
+      r.bodyPivot.rotation.x = 0.34 * smooth;
+      r.bodyPivot.rotation.y = 0;
+      r.bodyPivot.rotation.z = 0;
+      r.leftLeg.rotation.x = -1.18 * smooth;
+      r.rightLeg.rotation.x = 0.72 * smooth;
+      r.leftArm.rotation.set(-0.92 * smooth, 0.25 * smooth, -0.22 * smooth);
+      r.rightArm.rotation.set(-0.88 * smooth, -0.25 * smooth, 0.22 * smooth);
+      r.auraRing.rotation.z += dt * 1.4;
+      return;
     }
 
     // Combat Roll (360-degree tucked somersault)
@@ -4220,14 +4534,83 @@ export class SovereignEngine {
       if (e.slowTimer && e.slowTimer > 0) {
         e.slowTimer = Math.max(0, e.slowTimer - dt);
       }
+      if (e.freezeTimer && e.freezeTimer > 0) {
+        e.freezeTimer = Math.max(0, e.freezeTimer - dt);
+      }
+      if (e.rootTimer && e.rootTimer > 0) {
+        e.rootTimer = Math.max(0, e.rootTimer - dt);
+      }
+      // Elemental Damage-Over-Time ticks: Burn, Poison, Bleed, Lightning Shock
+      if (e.burnTimer && e.burnTimer > 0) {
+        e.burnTimer = Math.max(0, e.burnTimer - dt);
+        e.burnTick = (e.burnTick ?? 0.45) - dt;
+        if (e.burnTick <= 0 && e.hp > 0) {
+          e.burnTick = 0.55;
+          const dot = Math.max(2, e.burnDps ?? Math.round(this.stats.baseDamage * 0.22));
+          e.hp -= dot;
+          this.spawnDamageNumber(e.pos, `${dot}`, 'burn');
+          this.spawnBurst(e.pos.x, 1.35, e.pos.z, 0xff7a24, 3, 2.8);
+          if (e.hp <= 0) { this.killEnemy(e); i--; continue; }
+        }
+      }
+      if (e.poisonTimer && e.poisonTimer > 0) {
+        e.poisonTimer = Math.max(0, e.poisonTimer - dt);
+        e.poisonTick = (e.poisonTick ?? 0.5) - dt;
+        if (e.poisonTick <= 0 && e.hp > 0) {
+          e.poisonTick = 0.65;
+          const dot = Math.max(2, e.poisonDps ?? Math.round(this.stats.baseDamage * 0.2));
+          e.hp -= dot;
+          this.spawnDamageNumber(e.pos, `${dot}`, 'poison');
+          this.spawnBurst(e.pos.x, 1.15, e.pos.z, 0x78e86e, 3, 2.2);
+          if (e.hp <= 0) { this.killEnemy(e); i--; continue; }
+        }
+      }
+      if (e.bleedTimer && e.bleedTimer > 0) {
+        e.bleedTimer = Math.max(0, e.bleedTimer - dt);
+        e.bleedTick = (e.bleedTick ?? 0.55) - dt;
+        if (e.bleedTick <= 0 && e.hp > 0) {
+          e.bleedTick = 0.7;
+          const dot = Math.max(2, e.bleedDps ?? Math.round(this.stats.baseDamage * 0.22));
+          e.hp -= dot;
+          this.spawnDamageNumber(e.pos, `${dot}`, 'execute');
+          this.spawnBurst(e.pos.x, 1.25, e.pos.z, 0xd92638, 3, 2.6);
+          if (e.hp <= 0) { this.killEnemy(e); i--; continue; }
+        }
+      }
+      if (e.shockTimer && e.shockTimer > 0) {
+        e.shockTimer = Math.max(0, e.shockTimer - dt);
+        e.shockTick = (e.shockTick ?? 0.4) - dt;
+        if (e.shockTick <= 0 && e.hp > 0) {
+          e.shockTick = 0.62;
+          const dot = Math.max(2, Math.round(this.stats.baseDamage * 0.16));
+          e.hp -= dot;
+          this.spawnDamageNumber(e.pos, `${dot}`, 'shock');
+          this.spawnBurst(e.pos.x, 1.5, e.pos.z, 0xffe96e, 3, 3.8);
+          if (e.hp <= 0) { this.killEnemy(e); i--; continue; }
+        }
+      }
+      const isFrozen = !!(e.freezeTimer && e.freezeTimer > 0);
+      const isRooted = !!(e.rootTimer && e.rootTimer > 0);
       const isSlowed = !!(e.slowTimer && e.slowTimer > 0);
       if (e.hitFlash > 0) {
         e.hitFlash -= dt;
         e.rig.bodyMat.emissive.setHex(0xffffff);
         e.rig.bodyMat.emissiveIntensity = e.hitFlash * 5.0;
+      } else if (isFrozen) {
+        e.rig.bodyMat.emissive.setHex(0x6ee7ff);
+        e.rig.bodyMat.emissiveIntensity = 1.15;
+      } else if (e.burnTimer && e.burnTimer > 0) {
+        e.rig.bodyMat.emissive.setHex(0xff5a18);
+        e.rig.bodyMat.emissiveIntensity = 0.52;
+      } else if (e.poisonTimer && e.poisonTimer > 0) {
+        e.rig.bodyMat.emissive.setHex(0x52d65a);
+        e.rig.bodyMat.emissiveIntensity = 0.42;
       } else if (isSlowed) {
         e.rig.bodyMat.emissive.setHex(0x4cb8ff);
         e.rig.bodyMat.emissiveIntensity = 0.55;
+      } else if (e.shockTimer && e.shockTimer > 0) {
+        e.rig.bodyMat.emissive.setHex(0xffe96e);
+        e.rig.bodyMat.emissiveIntensity = 0.45 + Math.sin(this.elapsed * 32 + e.id) * 0.25;
       } else {
         e.rig.bodyMat.emissiveIntensity = 0;
       }
@@ -4283,6 +4666,10 @@ export class SovereignEngine {
         ? 2.45 + Math.sin(this.elapsed * 2.8 + e.id) * 0.28
         : Math.sin(this.elapsed * 1.9 + e.id) * 0.025;
 
+      if (isFrozen) {
+        e.rig.root.position.copy(e.pos);
+        continue;
+      }
       if (e.staggerTimer > 0) {
         e.staggerTimer -= dt;
         e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, 0.32, 12, dt);
@@ -4797,7 +5184,7 @@ export class SovereignEngine {
         if (isRanged) {
           const desiredMin = e.kind === 'archer' ? 8.5 : 6.8;
           const desiredMax = e.kind === 'archer' ? 14.5 : 12.2;
-          const spdMult = isSlowed ? 0.48 : 1.0;
+          const spdMult = isRooted ? 0 : isSlowed ? 0.48 : 1.0;
           if (dist > desiredMax) {
             e.pos.addScaledVector(dir, e.speed * spdMult * dt);
             e.walkPhase += dt * 7.5 * spdMult;
@@ -4816,7 +5203,7 @@ export class SovereignEngine {
             e.stateTimer = e.kind === 'archer' ? 0.52 : e.kind === 'wraith' ? 0.62 : 0.78;
           }
         } else {
-          const spdMult = isSlowed ? 0.48 : 1.0;
+          const spdMult = isRooted ? 0 : isSlowed ? 0.48 : 1.0;
           if (dist > e.attackRange * 0.85) {
             // Subtle flanking weave for agile hunters/assassins
             const weave =
@@ -5695,6 +6082,105 @@ export class SovereignEngine {
     }
   }
 
+  private spawnVfxObject(
+    kind: VfxObject['kind'],
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    duration = 0.65,
+    scale = 1.0,
+  ): void {
+    let geo: THREE.BufferGeometry;
+    if (kind === 'pillar') {
+      geo = new THREE.CylinderGeometry(0.65, 1.35, 14, 10, 1, true);
+    } else if (kind === 'spire') {
+      geo = new THREE.OctahedronGeometry(0.75, 0);
+    } else if (kind === 'ring') {
+      geo = new THREE.TorusGeometry(1.4, 0.08, 6, 24);
+    } else if (kind === 'bolt') {
+      geo = new THREE.CylinderGeometry(0.06, 0.14, 9.5, 6);
+    } else {
+      geo = new THREE.RingGeometry(0.68, 1.0, 24);
+    }
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: kind === 'pillar' ? 0.72 : 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    if (kind === 'pillar') {
+      mesh.position.set(x, y + 6.5 * scale, z);
+    } else if (kind === 'spire') {
+      mesh.position.set(x, y + 0.9 * scale, z);
+      mesh.scale.set(0.7 * scale, 2.2 * scale, 0.7 * scale);
+    } else if (kind === 'ring') {
+      mesh.position.set(x, y, z);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.scale.setScalar(scale);
+    } else if (kind === 'bolt') {
+      mesh.position.set(x, y + 4.4 * scale, z);
+      mesh.rotation.z = (Math.random() - 0.5) * 0.25;
+      mesh.rotation.x = (Math.random() - 0.5) * 0.25;
+      mesh.scale.setScalar(scale);
+    } else {
+      mesh.position.set(x, y, z);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.scale.setScalar(scale);
+    }
+    this.scene.add(mesh);
+    this.vfxObjects.push({
+      mesh,
+      life: duration,
+      maxLife: duration,
+      kind,
+      spinSpeed: kind === 'ring' || kind === 'sigil' ? 3.2 : 0.8,
+      riseSpeed: kind === 'pillar' ? 1.8 : 0,
+      baseScale: scale,
+    });
+  }
+
+  private updateVfxObjects(dt: number): void {
+    for (let i = this.vfxObjects.length - 1; i >= 0; i--) {
+      const fx = this.vfxObjects[i];
+      fx.life -= dt;
+      if (fx.life <= 0) {
+        this.scene.remove(fx.mesh);
+        fx.mesh.geometry.dispose();
+        (fx.mesh.material as THREE.Material).dispose();
+        this.vfxObjects.splice(i, 1);
+        continue;
+      }
+      const t = 1 - fx.life / fx.maxLife;
+      const mat = fx.mesh.material as THREE.MeshBasicMaterial;
+      const bs = fx.baseScale ?? 1.0;
+      if (fx.kind === 'pillar') {
+        fx.mesh.scale.set(bs * (1 - t * 0.35), bs * (0.9 + t * 0.25), bs * (1 - t * 0.35));
+        fx.mesh.rotation.y += dt * (fx.spinSpeed ?? 1.0);
+        mat.opacity = (1 - t) * 0.72;
+      } else if (fx.kind === 'spire') {
+        const pop = Math.min(1, t * 4.5);
+        fx.mesh.scale.set(bs * 0.75 * pop, bs * 2.2 * pop, bs * 0.75 * pop);
+        mat.opacity = (1 - Math.max(0, t - 0.35) / 0.65) * 0.92;
+      } else if (fx.kind === 'ring') {
+        fx.mesh.rotation.z += dt * (fx.spinSpeed ?? 3.2);
+        fx.mesh.scale.setScalar(bs * (0.65 + t * 1.4));
+        mat.opacity = (1 - t) * 0.88;
+      } else if (fx.kind === 'bolt') {
+        fx.mesh.scale.set(bs * (1 - t * 0.6), bs, bs * (1 - t * 0.6));
+        mat.opacity = (1 - t) * 0.96;
+      } else {
+        fx.mesh.rotation.z -= dt * 1.4;
+        fx.mesh.scale.setScalar(bs * (0.8 + t * 0.5));
+        mat.opacity = (1 - t) * 0.85;
+      }
+    }
+  }
+
   private updateCamera(dt: number): void {
     // Choreographed Cinematics (Boss Reveal, Execution, Boss Phase Shift, Mourning Apocalypse, Perfect Parry)
     if (this.cinematicType !== 'none' && this.cinematicTimer > 0) {
@@ -5842,7 +6328,7 @@ export class SovereignEngine {
 
     // Closer heroic over-the-shoulder distance that smoothly follows the player vertically during flight!
     const effYaw = this.camYaw + this.cursorYawOffset;
-    const effPitch = THREE.MathUtils.clamp(this.camPitch + this.cursorPitchOffset, 0.14, 0.72);
+    const effPitch = THREE.MathUtils.clamp(this.camPitch + this.cursorPitchOffset, 0.14, 1.12);
     const activeDist =
       this.cinematicType === 'parry'
         ? 5.9
@@ -5910,7 +6396,9 @@ export class SovereignEngine {
     const interactable = this.getNearbyInteractable();
     const interactPrompt = interactable
       ? interactable.type === 'sanctuary'
-        ? this.litShrines.has(interactable.id)
+        ? this.enemies.length > 0
+          ? `Clear ${this.enemies.length} Foes to Light Sanctuary · ${interactable.name}`
+          : this.litShrines.has(interactable.id)
           ? `Press V to Rest · ${interactable.name}`
           : `Press V to Ignite Sanctuary · ${interactable.name}`
         : `Press V to Claim Relic · ${interactable.name}`
@@ -6098,6 +6586,9 @@ export class SovereignEngine {
       relicsTotal,
       journeyProgress,
       isFlying: this.isFlying,
+      sanctuaryScreenAlpha: this.sanctuaryScreenAlpha,
+      sanctuaryScreenTitle: this.sanctuaryRitualTitle,
+      sanctuaryScreenSubtitle: this.sanctuaryRitualSubtitle,
     });
   }
 
@@ -6107,7 +6598,7 @@ export class SovereignEngine {
     }
     const wasDown = this.keys.has(e.code);
     this.keys.add(e.code);
-    if (this.mode !== 'playing' || this.dialogueOpen) return;
+    if (this.mode !== 'playing' || this.dialogueOpen || this.sanctuaryRitualTimer > 0) return;
 
     if (e.code === 'Space' && !wasDown) {
       this.triggerJump();
@@ -6115,10 +6606,7 @@ export class SovereignEngine {
       this.triggerRoll();
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'AltLeft') {
       this.setSprinting(true);
-    } else if (
-      (e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyB') &&
-      !wasDown
-    ) {
+    } else if ((e.code === 'KeyC' || e.code === 'KeyB') && !wasDown) {
       this.setBlocking(true);
     } else if (e.code === 'KeyJ') {
       this.triggerLightAttack();
@@ -6164,9 +6652,8 @@ export class SovereignEngine {
       this.setSprinting(false);
     }
     if (
-      (e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyB') &&
-      !this.keys.has('ControlLeft') &&
-      !this.keys.has('ControlRight') &&
+      (e.code === 'KeyC' || e.code === 'KeyB') &&
+      !this.keys.has('KeyC') &&
       !this.keys.has('KeyB')
     ) {
       this.setBlocking(false);
@@ -6174,7 +6661,7 @@ export class SovereignEngine {
   };
 
   private onPointerDown = (e: PointerEvent) => {
-    if (this.mode !== 'playing' || this.dialogueOpen) return;
+    if (this.mode !== 'playing' || this.dialogueOpen || this.sanctuaryRitualTimer > 0) return;
     if (e.button === 0) {
       this.draggingCamera = true;
       this.lastPointerX = e.clientX;
@@ -6195,7 +6682,7 @@ export class SovereignEngine {
     }
     if (document.pointerLockElement === this.renderer.domElement) {
       this.camYaw -= e.movementX * 0.0042;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * 0.0034, 0.14, 0.74);
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * 0.0034, 0.14, 1.12);
       return;
     }
     // Integrated cursor mode: when hidden [H], moving the mouse directly turns camera smoothly without holding LMB!
@@ -6210,7 +6697,7 @@ export class SovereignEngine {
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
       this.camYaw -= dx * 0.0052;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0038, 0.14, 0.74);
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0038, 0.14, 1.12);
       return;
     }
     if (!this.draggingCamera) return;
@@ -6219,7 +6706,7 @@ export class SovereignEngine {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.camYaw -= dx * 0.005;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.004, 0.16, 0.72);
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.004, 0.16, 1.12);
   };
 
   private onPointerUp = () => {

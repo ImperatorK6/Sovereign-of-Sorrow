@@ -126,6 +126,9 @@ const INITIAL_HUD: HudSnapshot = {
   relicsClaimed: 0,
   relicsTotal: 5,
   journeyProgress: 0,
+  sanctuaryScreenAlpha: 0,
+  sanctuaryScreenTitle: '',
+  sanctuaryScreenSubtitle: '',
 };
 
 export default function App() {
@@ -282,6 +285,10 @@ export default function App() {
           selectedRegion: nextRegion,
           totalKills: prev.totalKills + rawResult.kills,
           totalExecutions: prev.totalExecutions + rawResult.executions,
+          lastSanctuary:
+            rawResult.victory && prev.lastSanctuary?.regionId === rawResult.regionId
+              ? null
+              : prev.lastSanctuary,
         };
         persistSave(updated);
         engineRef.current?.syncSave(updated);
@@ -313,6 +320,17 @@ export default function App() {
     [openDialogue],
   );
 
+  const handleCheckpointSave = useCallback(
+    (checkpoint: NonNullable<PlayerSave['lastSanctuary']>, litIds: string[]) => {
+      updateSave((prev) => ({
+        ...prev,
+        lastSanctuary: checkpoint,
+        litSanctuaryIds: Array.from(new Set([...(prev.litSanctuaryIds ?? []), ...litIds])),
+      }));
+    },
+    [updateSave],
+  );
+
   // Mount Three.js engine once
   useEffect(() => {
     if (!canvasHostRef.current) return;
@@ -321,15 +339,16 @@ export default function App() {
       onBattleEnd: handleBattleEnd,
       onBossEncounter: handleBossEncounter,
       onZoneEnter: handleZoneEnter,
+      onCheckpointSave: handleCheckpointSave,
     });
     engineRef.current = engine;
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [handleBattleEnd, handleBossEncounter, handleZoneEnter]);
+  }, [handleBattleEnd, handleBossEncounter, handleZoneEnter, handleCheckpointSave]);
 
-  // Global court shortcut (Escape ONLY — C is reserved strictly for diving in flight!)
+  // Global court shortcut (Escape ONLY — C is reserved for Block!)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialogueOpenRef.current || chronicleOpenRef.current) return;
@@ -433,6 +452,8 @@ export default function App() {
       conqueredRegions: [],
       selectedRegion: 'ashen_throne',
       newGamePlus: prev.newGamePlus + 1,
+      lastSanctuary: null,
+      litSanctuaryIds: [],
     }));
     setMode('court');
   }, [updateSave]);
@@ -530,7 +551,7 @@ export default function App() {
 
           <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-[#9e968d]">
             <span>
-              WASD Move · Space Jump / ×2 Fly · C Dive · Z Roll · Ctrl Block · Shift Sprint · Cursor / Q,E Camera · LMB Attack · RMB Heavy · R Form · 1-4 Skills · G Ultimate · V Execute/Rest · X Flask · H Cursor · M Map · Esc Court
+              WASD Move · Space Jump / ×2 Fly · Look Down Dive · Z Roll · C Block · Shift Sprint · Cursor / Q,E Camera · LMB Attack · RMB Heavy · R Form · 1-4 Skills · G Ultimate · V Execute/Rest · X Flask · H Cursor · M Map · Esc Court
             </span>
           </div>
         </div>

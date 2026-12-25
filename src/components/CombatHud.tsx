@@ -166,6 +166,28 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         />
       )}
 
+      {/* Dramatic Sanctuary Lit / Rested Full-Screen Fade Curtain */}
+      {(hud.sanctuaryScreenAlpha ?? 0) > 0.01 && (
+        <div
+          className="fixed inset-0 bg-[#030206] pointer-events-none z-50 flex flex-col items-center justify-center px-6"
+          style={{ opacity: hud.sanctuaryScreenAlpha }}
+        >
+          <div className="h-px w-64 sm:w-80 bg-gradient-to-r from-transparent via-[#f0d28d]/80 to-transparent mb-5" />
+          <h2
+            className="font-display text-3xl sm:text-5xl font-semibold tracking-[0.26em] uppercase text-[#f4d48c] text-center"
+            style={{ textShadow: '0 0 36px rgba(244,180,72,0.55)' }}
+          >
+            {hud.sanctuaryScreenTitle || 'SANCTUARY LIT'}
+          </h2>
+          {hud.sanctuaryScreenSubtitle && (
+            <p className="mt-3 font-display text-xs sm:text-sm tracking-[0.22em] uppercase text-[#c8beb0] text-center">
+              {hud.sanctuaryScreenSubtitle}
+            </p>
+          )}
+          <div className="h-px w-64 sm:w-80 bg-gradient-to-r from-transparent via-[#f0d28d]/80 to-transparent mt-5" />
+        </div>
+      )}
+
       {/* Cinematic Letterbox Bars */}
       <div
         className="fixed top-0 left-0 right-0 bg-[#040306] transition-transform duration-200 pointer-events-none z-30"
@@ -258,6 +280,14 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               ? '#f5be58'
               : dn.tone === 'sorrow'
               ? '#b47bff'
+              : dn.tone === 'burn'
+              ? '#ff7a24'
+              : dn.tone === 'ice'
+              ? '#7fd8ff'
+              : dn.tone === 'shock'
+              ? '#ffe96e'
+              : dn.tone === 'poison'
+              ? '#78e86e'
               : dn.tone === 'player'
               ? '#e6294b'
               : '#ece6dc';
@@ -603,7 +633,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   )}
                   <span>{hud.activeWeaponIsRanged ? 'Ranged' : 'Melee'}</span>
                   {hud.isFlying && (
-                    <span className="ml-1.5 text-[#d7b5ff]">· FLYING [C DIVE]</span>
+                    <span className="ml-1.5 text-[#d7b5ff]">· FLYING [AIM DOWN DIVE]</span>
                   )}
                 </div>
                 <span className="text-[11px] font-display font-medium tracking-[0.06em] text-[#ece6dc] truncate max-w-[240px]">
@@ -686,7 +716,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               >
                 <Shield className="w-4 h-4 text-[#d8bc82] shrink-0" />
                 <span className="text-[9.5px] font-display leading-none">Block</span>
-                <span className="text-[8px] font-mono text-[#948a80] leading-none">CTRL</span>
+                <span className="text-[8px] font-mono text-[#948a80] leading-none">C</span>
               </button>
 
               {/* Jump */}
@@ -956,7 +986,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </span>
           <span className="text-[#4f4944]">·</span>
           <span>
-            <strong className="text-[#d8bc82] font-normal">C</strong> Dive
+            <strong className="text-[#d8bc82] font-normal">Look Down</strong> Dive
           </span>
           <span className="text-[#4f4944]">·</span>
           <span>
@@ -964,7 +994,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </span>
           <span className="text-[#4f4944]">·</span>
           <span>
-            <strong className="text-[#d8bc82] font-normal">Ctrl</strong> Block
+            <strong className="text-[#d8bc82] font-normal">C</strong> Block
           </span>
           <span className="text-[#4f4944]">·</span>
           <span>
