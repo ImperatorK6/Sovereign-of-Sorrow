@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-obsidian: #09080c;
+  --bg-surface: #121017;
+  --bg-elevated: #191620;
+  --border-iron: rgba(200, 178, 138, 0.16);
+  --text-bone: #ece6dc;
+  --text-ash: #9e968d;
+  --accent-sorrow: #5ec2d4;
+  --accent-destruction: #c8382b;
+  --accent-gold: #c8a86b;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg-obsidian);
+  color: var(--text-bone);
+  font-family: var(--font-sans);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.gothic-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.gothic-scroll::-webkit-scrollbar-track {
+  background: rgba(18, 16, 23, 0.6);
+}
+.gothic-scroll::-webkit-scrollbar-thumb {
+  background: rgba(200, 168, 107, 0.28);
+  border-radius: 3px;
+}
+.gothic-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 168, 107, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

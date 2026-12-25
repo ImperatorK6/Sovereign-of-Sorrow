@@ -1,0 +1,6206 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { DarkAudioEngine } from './audio';
+import { computeDerivedStats, getRegionById, getWeaponById } from './data';
+import {
+  AnimatedProp,
+  buildEnemyRig,
+  buildSovereignRig,
+  buildSingleZoneEnvironment,
+  CharacterRig,
+  DoorVisual,
+  EnemyRig,
+  ShrineVisual,
+} from './models';
+import {
+  buildJourneyLayout,
+  clampPointToZone,
+  getDoorsForZone,
+  getZoneById,
+  JourneyLayout,
+  JourneyShrineSpec,
+} from './journey';
+import { createBloodDecalTexture, createParticleGlowTexture } from './textures';
+import {
+  BattleResult,
+  DerivedStats,
+  EnemyKind,
+  FloatingDamageNumber,
+  HudSnapshot,
+  MinimapDoorDot,
+  MinimapEntityDot,
+  MinimapShrineDot,
+  PlayerSave,
+  RegionDef,
+  WeaponDef,
+  WeaponForm,
+  ZoneDoorDef,
+} from './types';
+
+// Reusable module-scope math helpers (zero GC in loop)
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _proj = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
+const _camLook = new THREE.Vector3();
+
+interface EnemyEntity {
+  id: number;
+  kind: EnemyKind;
+  name: string;
+  rig: EnemyRig;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  damage: number;
+  speed: number;
+  poise: number;
+  maxPoise: number;
+  staggerTimer: number;
+  state: 'chase' | 'windup' | 'attack' | 'recover';
+  stateTimer: number;
+  attackCooldown: number;
+  hitFlash: number;
+  attackRange: number;
+  bossPhase: number;
+  bossAttackPattern: number;
+  radius: number;
+  essenceValue: number;
+  xpValue: number;
+  walkPhase: number;
+  telegraphRing: THREE.Mesh | null;
+  aggro: boolean;
+  spawnPos: THREE.Vector3;
+  slowTimer?: number;
+  teleportCd?: number;
+  chargeTimer?: number;
+  chargeDirX?: number;
+  chargeDirZ?: number;
+  shieldActive?: boolean;
+  shieldTimer?: number;
+  trapCd?: number;
+  burrowCd?: number;
+  burrowTimer?: number;
+  enemySkillCd?: number;
+  bossSkillCd?: number;
+  bossLeapTimer?: number;
+  bossLeapDuration?: number;
+  bossLeapStart?: THREE.Vector3;
+  bossLeapTarget?: THREE.Vector3;
+}
+
+interface Projectile {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  damage: number;
+  life: number;
+  color: number;
+  fromPlayer?: boolean;
+  stagger?: number;
+  piercing?: boolean;
+  crit?: boolean;
+  tone?: FloatingDamageNumber['tone'];
+  hitIds?: Set<number>;
+  slowDuration?: number;
+  homing?: boolean;
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  scaleStart: number;
+  scaleEnd: number;
+}
+
+interface ShockwaveRing {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  startScale: number;
+  endScale: number;
+}
+
+interface SoulRemnant {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  essence: number;
+  sorrow: number;
+  heal: number;
+  life: number;
+  bobPhase: number;
+}
+
+interface WorldDamageNumber {
+  id: number;
+  worldPos: THREE.Vector3;
+  value: string;
+  tone: FloatingDamageNumber['tone'];
+  life: number;
+  maxLife: number;
+}
+
+interface SavedEnemyState {
+  kind: Exclude<EnemyKind, 'boss'>;
+  x: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  aggro: boolean;
+}
+
+interface EngineCallbacks {
+  onHudUpdate: (snapshot: HudSnapshot) => void;
+  onBattleEnd: (result: BattleResult) => void;
+  onBossEncounter?: (regionId: RegionDef['id']) => void;
+  onZoneEnter?: (zoneId: string, regionId: RegionDef['id']) => void;
+}
+
+export class SovereignEngine {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private isSoftwareGl: boolean;
+  private maxAnisotropy: number;
+  private audio = new DarkAudioEngine();
+  private callbacks: EngineCallbacks;
+
+  private arenaGroup: THREE.Group | null = null;
+  private skyDome: THREE.Mesh | null = null;
+  private brazierLights: THREE.PointLight[] = [];
+  private flames: THREE.Mesh[] = [];
+  private mistPlanes: THREE.Mesh[] = [];
+  private animatedProps: AnimatedProp[] = [];
+  private playerLight: THREE.PointLight;
+  private shrineVisuals: ShrineVisual[] = [];
+  private doorVisuals: DoorVisual[] = [];
+  private litShrines = new Set<string>();
+  private claimedRelics = new Set<string>();
+  private currentZoneId = 'forest';
+  private visitedZoneIds = new Set<string>(['forest']);
+  private initializedZones = new Set<string>();
+  private savedZoneEnemies = new Map<string, SavedEnemyState[]>();
+  private bossAggroed = false;
+  private bossDefeated = false;
+  private doorCooldown = 0;
+  private zoneFadeAlpha = 0;
+  private transitionPhase: 'none' | 'out' | 'in' = 'none';
+  private pendingTransitionDoor: ZoneDoorDef | null = null;
+  private ashPoints: THREE.Points | null = null;
+  private emberPoints: THREE.Points | null = null;
+  private bloodDecals: THREE.Mesh[] = [];
+  private bloodDecalTex: THREE.CanvasTexture;
+
+  private playerRig: CharacterRig;
+  private save: PlayerSave;
+  private region: RegionDef;
+  private layout: JourneyLayout;
+  private stats: DerivedStats;
+  private weapon: WeaponDef;
+
+  private mode: 'title' | 'playing' | 'paused' = 'title';
+  private frameId = 0;
+  private lastTime = 0;
+  private elapsed = 0;
+  private hudEmitAccum = 0;
+  private hitstop = 0;
+  private shakeStrength = 0;
+  private playerHitFlash = 0;
+  private destroyed = false;
+
+  // Cinematic camera choreography & slow-motion time dilation
+  private cinematicBars = 0;
+  private cinematicTarget = 0;
+  private cinematicType: 'none' | 'boss_intro' | 'execution' | 'phase_shift' | 'apocalypse' | 'parry' = 'none';
+  private cinematicTimer = 0;
+  private cinematicDuration = 1;
+  private bossIntroTimer = 0;
+  private bossIntroBeat = 0;
+  private bossFocusPos = new THREE.Vector3(0, 2.4, -34);
+  private execFocusPos = new THREE.Vector3(0, 1.6, 0);
+  private executionCamTimer = 0;
+  private executionStyle = 0;
+  private executionBeats = new Set<number>();
+  private invulnTimer = 0;
+  private camRoll = 0;
+  private timeScale = 1.0;
+  private timeScaleTarget = 1.0;
+  private bossRevealHeight = 0;
+
+  // Player state
+  private playerPos = new THREE.Vector3(0, 0, 21);
+  private playerVel = new THREE.Vector3();
+  private playerYaw = Math.PI;
+  private camYaw = 0;
+  private camPitch = 0.28;
+  private camDist = 8.9;
+  private camLookSmooth = new THREE.Vector3(0, 2.0, 21);
+  private baseFov = 54;
+
+  private hp = 250;
+  private hpGhost = 250;
+  private hpGhostDelay = 0;
+  private sorrow = 35;
+  private stamina = 120;
+  private staminaGhost = 120;
+  private staminaGhostDelay = 0;
+  private bossHpGhost = 0;
+  private bossHpGhostDelay = 0;
+  private lastBossHp = 0;
+  private flasks = 2;
+  private form: WeaponForm = 'sorrow';
+  private apocalypseActive = false;
+  private apocalypseTime = 0;
+  private apocalypseBeamTimer = 0;
+  private apocalypseBeams: { mesh: THREE.Mesh; life: number; maxLife: number }[] = [];
+  private apocalypseBonusHp = 0;
+  private apocalypseBonusSorrow = 0;
+
+  private isBlocking = false;
+  private blockHeld = false;
+  private sprintHeld = false;
+  private isSprinting = false;
+  private sprintDustAccum = 0;
+  private parryWindow = 0;
+  private parryFlash = 0;
+  private guardBreakTimer = 0;
+
+  private attackTimer = 0;
+  private attackDuration = 0;
+  private attackKind:
+    | 'none'
+    | 'light'
+    | 'heavy'
+    | 'drain'
+    | 'execute'
+    | 'ruin_shatter'
+    | 'wailing_chains'
+    | 'cataclysm_leap'
+    | 'crimson_lance'
+    | 'tempest'
+    | 'veil_step'
+    | 'hellfire'
+    | 'sovereign_wrath'
+    | 'ranged_bow'
+    | 'ranged_crossbow'
+    | 'ranged_staff'
+    | 'ranged_deadeye'
+    | 'weapon_cyclone'
+    | 'weapon_slam'
+    | 'weapon_transform'
+    | 'weapon_lunge'
+    | 'weapon_nova'
+    | 'form_switch'
+    | 'flask' = 'none';
+  private comboStep = 0;
+  private comboResetTimer = 0;
+  private comboCount = 0;
+  private comboDisplayTimer = 0;
+  private attackHitApplied = false;
+  private dodgeTimer = 0;
+  private dodgeDuration = 0.3;
+  private dodgeKind: 'none' | 'roll' = 'none';
+  private dodgeCooldown = 0;
+  private dodgeDir = new THREE.Vector3();
+  private drainCooldown = 0;
+  private skill2Cooldown = 0;
+  private skill3Cooldown = 0;
+  private skill4Cooldown = 0;
+  private heavyCooldown = 0;
+  private readonly drainMaxCd = 6.0;
+  private readonly skill2MaxCd = 7.0;
+  private readonly skill3MaxCd = 9.0;
+  private readonly skill4MaxCd = 11.0;
+  private readonly heavyMaxCd = 0.65;
+  private dialogueOpen = false;
+  private walkPhase = 0;
+  private lastStrideSign = 1;
+  private landingSquash = 0;
+  private playerVy = 0;
+  private isGrounded = true;
+  private isFlying = false;
+  private wingFlapAccum = 0;
+  private lastSpaceTap = 0;
+  private pullTethers: { mesh: THREE.Mesh; enemy: EnemyEntity; life: number; maxLife: number; color: number }[] = [];
+  private activePullTargets: { enemy: EnemyEntity; timer: number }[] = [];
+  private playerSlowTimer = 0;
+  private delayedHazards: {
+    ring: THREE.Mesh;
+    x: number;
+    z: number;
+    radius: number;
+    damage: number;
+    timer: number;
+    maxTimer: number;
+    color: number;
+    isPull?: boolean;
+    isSnare?: boolean;
+  }[] = [];
+  private chainGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 6);
+  private slashArcMesh: THREE.Mesh | null = null;
+  private slashArcTimer = 0;
+  private rangedAutoAim = true;
+  private lockedEnemyId: number | null = null;
+  private targetMarkerGroup: THREE.Group;
+
+  // Wave / Combat State
+  private waveIndex = 0;
+  private bossSpawned = false;
+  private enemies: EnemyEntity[] = [];
+  private nextEnemyId = 1;
+  private projectiles: Projectile[] = [];
+  private particles: Particle[] = [];
+  private shockwaves: ShockwaveRing[] = [];
+  private remnants: SoulRemnant[] = [];
+  private dmgNumbers: WorldDamageNumber[] = [];
+  private nextDmgId = 1;
+  private keyLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+
+  // Session tallies
+  private sessionKills = 0;
+  private sessionExecutions = 0;
+  private sessionEssence = 0;
+  private bannerText = '';
+  private bannerSubtext = '';
+  private bannerTone: HudSnapshot['bannerTone'] = 'neutral';
+  private bannerTimer = 0;
+  private combatLogEvent = '';
+  private battleEnded = false;
+
+  // Shared particle geometries
+  private particleGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+  private bloodDecalGeo = new THREE.PlaneGeometry(2.5, 2.5);
+  private orbGeo = new THREE.OctahedronGeometry(0.24, 0);
+  private projGeo = new THREE.SphereGeometry(0.28, 10, 10);
+  private ringGeo = new THREE.RingGeometry(0.76, 1.0, 40);
+
+  // Input state
+  private keys = new Set<string>();
+  private draggingCamera = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private cursorNormX = 0;
+  private cursorNormY = 0;
+  private cursorActive = false;
+  private cursorHidden = false;
+  private cursorYawOffset = 0;
+  private cursorPitchOffset = 0;
+
+  constructor(container: HTMLElement, initialSave: PlayerSave, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.save = initialSave;
+    this.region = getRegionById(initialSave.selectedRegion);
+    this.layout = buildJourneyLayout(this.region);
+    this.stats = computeDerivedStats(initialSave);
+    this.weapon = getWeaponById(initialSave.weapon);
+    this.callbacks = callbacks;
+
+    this.isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.28;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(this.region.skyColor);
+    this.scene.fog = new THREE.FogExp2(this.region.fogColor, this.region.fogDensity * 0.85);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, w / Math.max(1, h), 0.55, 260);
+
+    // Post-processing Bloom on GPU only
+    if (!this.isSoftwareGl) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, w / 2), Math.max(1, h / 2)),
+        0.56,
+        0.48,
+        0.78,
+      );
+      this.composer.addPass(this.bloomPass);
+    }
+
+    // Balanced warm/cool 3-point lighting rig
+    this.hemiLight = new THREE.HemisphereLight(this.region.hemiSky, this.region.hemiGround, 0.92);
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(this.region.keyLightColor, this.region.keyLightIntensity * 1.1);
+    this.keyLight.position.set(14, 24, 15);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    const d = 42;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.camera.near = 2;
+    this.keyLight.shadow.camera.far = 96;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.03;
+    this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
+
+    this.rimLight = new THREE.DirectionalLight(0xb47bff, 1.05);
+    this.rimLight.position.set(-14, 12, -22);
+    this.scene.add(this.rimLight);
+
+    this.bloodDecalTex = createBloodDecalTexture();
+
+    // Detailed Sovereign Rig + dynamic aura lantern light for wet PBR armor & stone reflections
+    this.playerRig = buildSovereignRig(this.save.weapon, this.maxAnisotropy);
+    this.playerLight = new THREE.PointLight(0xb47bff, 9.5, 16, 1.7);
+    this.playerLight.position.set(0, 2.2, 0.9);
+    this.playerRig.root.add(this.playerLight);
+    this.scene.add(this.playerRig.root);
+
+    // Curved slash arc ribbon
+    const arcGeo = new THREE.RingGeometry(1.15, 3.9, 24, 1, -1.1, 2.2);
+    const arcMat = new THREE.MeshBasicMaterial({
+      color: 0xb47bff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.slashArcMesh = new THREE.Mesh(arcGeo, arcMat);
+    this.slashArcMesh.rotation.x = -Math.PI / 2;
+    this.slashArcMesh.position.y = 1.4;
+    this.scene.add(this.slashArcMesh);
+
+    // 3D lock-on ground ring & orbiting chevrons for switchable ranged auto-aim
+    this.targetMarkerGroup = new THREE.Group();
+    const lockRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.15, 1.38, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x5ec2d4,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    lockRing.rotation.x = -Math.PI / 2;
+    lockRing.position.y = 0.09;
+    this.targetMarkerGroup.add(lockRing);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const tick = new THREE.Mesh(
+        new THREE.ConeGeometry(0.14, 0.34, 4),
+        new THREE.MeshBasicMaterial({ color: 0xf5be58, toneMapped: false }),
+      );
+      tick.position.set(Math.cos(a) * 1.56, 0.14, Math.sin(a) * 1.56);
+      tick.rotation.z = Math.PI * 0.5;
+      tick.rotation.y = -a;
+      this.targetMarkerGroup.add(tick);
+    }
+    this.targetMarkerGroup.visible = false;
+    this.scene.add(this.targetMarkerGroup);
+
+    this.buildAtmosphericParticles();
+    // Title screen showcases the Sovereign inside the grand Boss Throne Sanctum
+    this.loadActiveZone('sanctum', true);
+    this.applyFormVisuals();
+
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.bindEvents();
+    this.lastTime = performance.now();
+    this.startLoop();
+  }
+
+  private handleContextLost = (e: Event) => {
+    e.preventDefault();
+  };
+
+  private handleContextRestored = () => {
+    this.loadActiveZone(this.mode === 'title' ? 'sanctum' : this.currentZoneId, false);
+  };
+
+  private buildAtmosphericParticles(): void {
+    const tex = createParticleGlowTexture();
+
+    // Falling ash
+    const ashCount = 300;
+    const ashPos = new Float32Array(ashCount * 3);
+    for (let i = 0; i < ashCount; i++) {
+      ashPos[i * 3] = (Math.random() - 0.5) * 62;
+      ashPos[i * 3 + 1] = Math.random() * 22;
+      ashPos[i * 3 + 2] = (Math.random() - 0.5) * 62;
+    }
+    const ashGeo = new THREE.BufferGeometry();
+    ashGeo.setAttribute('position', new THREE.BufferAttribute(ashPos, 3));
+    this.ashPoints = new THREE.Points(
+      ashGeo,
+      new THREE.PointsMaterial({
+        map: tex,
+        color: 0xd0c6b8,
+        size: 0.22,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+      }),
+    );
+    this.scene.add(this.ashPoints);
+
+    // Rising glowing embers
+    const emberCount = 110;
+    const embPos = new Float32Array(emberCount * 3);
+    for (let i = 0; i < emberCount; i++) {
+      embPos[i * 3] = (Math.random() - 0.5) * 52;
+      embPos[i * 3 + 1] = Math.random() * 14;
+      embPos[i * 3 + 2] = (Math.random() - 0.5) * 52;
+    }
+    const embGeo = new THREE.BufferGeometry();
+    embGeo.setAttribute('position', new THREE.BufferAttribute(embPos, 3));
+    this.emberPoints = new THREE.Points(
+      embGeo,
+      new THREE.PointsMaterial({
+        map: tex,
+        color: 0xff8038,
+        size: 0.28,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    );
+    this.scene.add(this.emberPoints);
+  }
+
+  private disposeArenaGroup(): void {
+    if (!this.arenaGroup) return;
+    this.scene.remove(this.arenaGroup);
+    this.arenaGroup.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+        else m.material.dispose();
+      }
+    });
+    this.arenaGroup = null;
+  }
+
+  private loadActiveZone(zoneId: string, rebuildLayout = false): void {
+    if (rebuildLayout) {
+      this.layout = buildJourneyLayout(this.region);
+    }
+    this.disposeArenaGroup();
+
+    const zone = getZoneById(zoneId, this.layout);
+    this.scene.background = new THREE.Color(this.region.skyColor);
+    this.scene.fog = new THREE.FogExp2(this.region.fogColor, this.region.fogDensity * 0.72);
+    this.keyLight.color.setHex(this.region.keyLightColor);
+    this.keyLight.intensity = this.region.keyLightIntensity * 1.15;
+    this.hemiLight.color.setHex(this.region.hemiSky);
+    this.hemiLight.groundColor.setHex(this.region.hemiGround);
+    this.rimLight.color.setHex(this.region.brazierColor);
+    if (this.emberPoints) {
+      (this.emberPoints.material as THREE.PointsMaterial).color.setHex(this.region.brazierColor);
+    }
+
+    const zoneShrines = this.layout.shrinesByZone[zone.id] ?? [];
+    const built = buildSingleZoneEnvironment(
+      this.region,
+      zone,
+      zoneShrines,
+      this.maxAnisotropy,
+      this.save.conqueredRegions.length,
+    );
+    this.arenaGroup = built.group;
+    this.brazierLights = built.brazierLights;
+    this.flames = built.flames;
+    this.mistPlanes = built.mistPlanes;
+    this.animatedProps = built.animatedProps ?? [];
+    this.shrineVisuals = built.shrineVisuals;
+    this.doorVisuals = built.doorVisuals;
+    this.skyDome = built.skyDome;
+    this.audio.setRegion(this.region.id);
+    this.scene.add(this.arenaGroup);
+
+    // Restore lit sanctuaries & claimed relics visually inside this zone
+    for (const sv of this.shrineVisuals) {
+      if (this.litShrines.has(sv.id)) {
+        (sv.flame.material as THREE.MeshBasicMaterial).opacity = 0.98;
+        sv.flame.scale.setScalar(1.38);
+        (sv.ring.material as THREE.MeshBasicMaterial).opacity = 0.72;
+        sv.light.intensity = 28;
+      } else if (this.claimedRelics.has(sv.id)) {
+        sv.flame.visible = false;
+        sv.ring.visible = false;
+        sv.light.intensity = 0;
+      }
+    }
+  }
+
+  private clampToJourney(pos: THREE.Vector3, pad: number): void {
+    const zone = getZoneById(this.currentZoneId, this.layout);
+    const c = clampPointToZone(pos.x, pos.z, zone, pad);
+    pos.x = c.x;
+    pos.z = c.z;
+  }
+
+  private getNearbyInteractable(): JourneyShrineSpec | null {
+    const zoneShrines = this.layout.shrinesByZone[this.currentZoneId] ?? [];
+    let best: JourneyShrineSpec | null = null;
+    let bestDist = 4.8;
+    for (const s of zoneShrines) {
+      if (s.type === 'relic' && this.claimedRelics.has(s.id)) continue;
+      const d = Math.hypot(this.playerPos.x - s.x, this.playerPos.z - s.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  private getNearbyDoor(radius = 4.8): ZoneDoorDef | null {
+    const zone = getZoneById(this.currentZoneId, this.layout);
+    let best: ZoneDoorDef | null = null;
+    let bestDist = radius;
+    for (const door of getDoorsForZone(zone)) {
+      const d = Math.hypot(this.playerPos.x - door.x, this.playerPos.z - door.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = door;
+      }
+    }
+    return best;
+  }
+
+  private beginDoorTransition(door: ZoneDoorDef): void {
+    if (this.transitionPhase !== 'none' || this.doorCooldown > 0 || this.battleEnded) return;
+    this.pendingTransitionDoor = door;
+    this.transitionPhase = 'out';
+    this.audio.playRoll();
+  }
+
+  private completeDoorSwap(door: ZoneDoorDef): void {
+    // Save remaining alive enemies in the room we are leaving
+    this.saveCurrentZoneEnemies();
+    this.clearEntities();
+    this.lockedEnemyId = null;
+    this.targetMarkerGroup.visible = false;
+
+    this.currentZoneId = door.targetZoneId;
+    this.visitedZoneIds.add(this.currentZoneId);
+    this.loadActiveZone(this.currentZoneId, false);
+    this.spawnEnemiesForZone(this.currentZoneId);
+
+    this.playerPos.set(door.targetSpawn.x, 0, door.targetSpawn.z);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = door.targetSpawn.yaw;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.camLookSmooth.set(this.playerPos.x, 1.95, this.playerPos.z);
+    this.camera.position.set(
+      this.playerPos.x + Math.sin(this.camYaw) * 8.2 + 0.82,
+      4.5,
+      this.playerPos.z + Math.cos(this.camYaw) * 8.2,
+    );
+
+    const newZone = getZoneById(this.currentZoneId, this.layout);
+    this.showBanner(
+      newZone.name,
+      newZone.subtitle,
+      newZone.kind === 'sanctum' ? 'gold' : 'neutral',
+      2.6,
+    );
+    this.combatLogEvent = `Entered ${newZone.name}`;
+    this.doorCooldown = 1.05;
+    this.transitionPhase = 'in';
+    this.pendingTransitionDoor = null;
+    this.emitHud();
+    this.callbacks.onZoneEnter?.(newZone.id, this.region.id);
+  }
+
+  public syncSave(save: PlayerSave): void {
+    const prevWeapon = this.save.weapon;
+    const prevRegion = this.save.selectedRegion;
+    this.save = save;
+    this.stats = computeDerivedStats(save);
+    this.weapon = getWeaponById(save.weapon);
+    if (prevWeapon !== save.weapon) {
+      this.playerRig.setWeapon(save.weapon);
+    }
+    this.region = getRegionById(save.selectedRegion);
+    if (prevRegion !== save.selectedRegion && this.mode === 'title') {
+      this.loadActiveZone('sanctum', true);
+    }
+  }
+
+  public setDialogueOpen(open: boolean): void {
+    this.dialogueOpen = open;
+    if (open) {
+      this.keys.clear();
+      this.draggingCamera = false;
+      this.blockHeld = false;
+      this.isBlocking = false;
+      this.sprintHeld = false;
+      this.isSprinting = false;
+    }
+  }
+
+  public playDialogueTick(): void {
+    this.audio.playDialogueTick();
+  }
+
+  public setMode(mode: 'title' | 'playing' | 'paused'): void {
+    this.mode = mode;
+    if (mode !== 'playing') {
+      this.keys.clear();
+      this.draggingCamera = false;
+      this.blockHeld = false;
+      this.isBlocking = false;
+      this.sprintHeld = false;
+      this.isSprinting = false;
+    }
+    if (mode === 'title') {
+      this.audio.setMusicMode('title');
+      this.clearEntities();
+      this.loadActiveZone('sanctum', true);
+    } else if (mode === 'playing') {
+      this.audio.unlock();
+      this.audio.setMusicMode(this.bossAggroed && this.currentZoneId === this.layout.bossZoneId ? 'boss' : 'explore');
+    }
+  }
+
+  public toggleMute(): boolean {
+    const muted = this.audio.toggleMute();
+    this.emitHud();
+    return muted;
+  }
+
+  public startBattle(save: PlayerSave): void {
+    this.audio.unlock();
+    this.syncSave(save);
+    this.audio.setRegion(this.region.id);
+
+    this.hp = this.stats.maxHp;
+    this.hpGhost = this.hp;
+    this.hpGhostDelay = 0;
+    this.sorrow = Math.round(this.stats.maxSorrow * 0.45);
+    this.stamina = this.stats.maxStamina;
+    this.staminaGhost = this.stamina;
+    this.staminaGhostDelay = 0;
+    this.bossHpGhost = 0;
+    this.lastBossHp = 0;
+    this.flasks = this.stats.flaskMax;
+    this.form = 'sorrow';
+    this.isBlocking = false;
+    this.blockHeld = false;
+    this.sprintHeld = false;
+    this.isSprinting = false;
+    this.sprintDustAccum = 0;
+    this.parryWindow = 0;
+    this.parryFlash = 0;
+    this.guardBreakTimer = 0;
+    this.apocalypseActive = false;
+    this.apocalypseTime = 0;
+    this.attackTimer = 0;
+    this.attackKind = 'none';
+    this.comboStep = 0;
+    this.comboCount = 0;
+    this.dodgeTimer = 0;
+    this.dodgeKind = 'none';
+    this.dodgeCooldown = 0;
+    this.cursorYawOffset = 0;
+    this.cursorPitchOffset = 0;
+    this.drainCooldown = 0;
+    this.skill2Cooldown = 0;
+    this.skill3Cooldown = 0;
+    this.skill4Cooldown = 0;
+    this.heavyCooldown = 0;
+    this.waveIndex = 0;
+    this.bossSpawned = false;
+    this.bossAggroed = false;
+    this.bossDefeated = false;
+    this.dialogueOpen = false;
+    this.litShrines.clear();
+    this.claimedRelics.clear();
+    this.initializedZones.clear();
+    this.savedZoneEnemies.clear();
+    this.doorCooldown = 0.9;
+    this.zoneFadeAlpha = 0;
+    this.transitionPhase = 'none';
+    this.pendingTransitionDoor = null;
+    this.audio.setMusicMode('explore');
+    this.sessionKills = 0;
+    this.sessionExecutions = 0;
+    this.sessionEssence = 0;
+    this.battleEnded = false;
+    this.playerHitFlash = 0;
+    this.bossIntroTimer = 0;
+    this.executionCamTimer = 0;
+    this.cinematicType = 'none';
+    this.cinematicTimer = 0;
+    this.cinematicDuration = 1;
+    this.timeScale = 1.0;
+    this.timeScaleTarget = 1.0;
+    this.bossRevealHeight = 0;
+    this.cinematicBars = 0;
+    this.cinematicTarget = 0;
+    this.camRoll = 0;
+
+    this.clearEntities();
+    this.layout = buildJourneyLayout(this.region);
+    this.currentZoneId = this.layout.startZoneId;
+    this.visitedZoneIds = new Set<string>([this.currentZoneId]);
+    this.loadActiveZone(this.currentZoneId, false);
+
+    this.playerPos.set(this.layout.startPos.x, 0, this.layout.startPos.z);
+    this.playerVel.set(0, 0, 0);
+    this.playerVy = 0;
+    this.isGrounded = true;
+    this.playerYaw = Math.PI;
+    this.camYaw = 0;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.camLookSmooth.set(this.playerPos.x, 1.95, this.playerPos.z);
+    this.camera.position.set(this.playerPos.x + 0.82, 4.6, this.playerPos.z + 8.6);
+
+    this.spawnEnemiesForZone(this.currentZoneId);
+    this.applyFormVisuals();
+
+    const startZone = getZoneById(this.currentZoneId, this.layout);
+    this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.8, 6.2, 0.45);
+    this.showBanner(startZone.name, `${this.region.name} · ${startZone.subtitle}`, 'neutral', 3.0);
+    this.combatLogEvent = 'Cross the Northern Passage · Press M for Map';
+
+    this.mode = 'playing';
+    this.emitHud();
+  }
+
+  private clearEntities(): void {
+    for (const e of this.enemies) {
+      this.scene.remove(e.rig.root);
+      if (e.telegraphRing) this.scene.remove(e.telegraphRing);
+    }
+    this.enemies = [];
+    for (const p of this.projectiles) this.scene.remove(p.mesh);
+    this.projectiles = [];
+    for (const pt of this.particles) this.scene.remove(pt.mesh);
+    this.particles = [];
+    for (const sw of this.shockwaves) this.scene.remove(sw.mesh);
+    this.shockwaves = [];
+    for (const rm of this.remnants) this.scene.remove(rm.mesh);
+    this.remnants = [];
+    for (const d of this.bloodDecals) this.scene.remove(d);
+    this.bloodDecals = [];
+    for (const t of this.pullTethers) {
+      this.scene.remove(t.mesh);
+      (t.mesh.material as THREE.Material).dispose();
+    }
+    this.pullTethers = [];
+    this.activePullTargets = [];
+    for (const h of this.delayedHazards) {
+      this.scene.remove(h.ring);
+      (h.ring.material as THREE.Material).dispose();
+    }
+    this.delayedHazards = [];
+    this.dmgNumbers = [];
+  }
+
+  private spawnBloodDecal(x: number, z: number, scale = 1.0): void {
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.bloodDecalTex,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const m = new THREE.Mesh(this.bloodDecalGeo, mat);
+    m.rotation.x = -Math.PI / 2;
+    m.rotation.z = Math.random() * Math.PI * 2;
+    m.scale.setScalar(scale * (0.85 + Math.random() * 0.4));
+    m.position.set(x, 0.036, z);
+    this.scene.add(m);
+    this.bloodDecals.push(m);
+    if (this.bloodDecals.length > 28) {
+      const old = this.bloodDecals.shift()!;
+      this.scene.remove(old);
+      (old.material as THREE.Material).dispose();
+    }
+  }
+
+  private spawnDamageNumber(
+    pos: THREE.Vector3,
+    value: string,
+    tone: FloatingDamageNumber['tone'],
+  ): void {
+    this.dmgNumbers.push({
+      id: this.nextDmgId++,
+      worldPos: pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, 2.2, (Math.random() - 0.5) * 0.9)),
+      value,
+      tone,
+      life: 0.85,
+      maxLife: 0.85,
+    });
+    if (this.dmgNumbers.length > 16) this.dmgNumbers.shift();
+  }
+
+  private saveCurrentZoneEnemies(): void {
+    const alive: SavedEnemyState[] = [];
+    for (const e of this.enemies) {
+      if (e.kind === 'boss') continue;
+      alive.push({
+        kind: e.kind,
+        x: e.pos.x,
+        z: e.pos.z,
+        yaw: e.yaw,
+        hp: e.hp,
+        aggro: e.aggro,
+      });
+    }
+    this.savedZoneEnemies.set(this.currentZoneId, alive);
+  }
+
+  private spawnEnemiesForZone(zoneId: string): void {
+    const scaleMult = 1 + this.save.newGamePlus * 0.45;
+    const regionScale = 1 + this.region.recommendedLevel * 0.14;
+
+    const archetypeStats: Record<
+      Exclude<EnemyKind, 'boss'>,
+      { name: string; hp: number; dmg: number; spd: number; poise: number; range: number; radius: number; essence: number; xp: number }
+    > = {
+      thrall: { name: 'Hollow Thrall', hp: 62, dmg: 9, spd: 4.9, poise: 24, range: 2.3, radius: 0.72, essence: 11, xp: 16 },
+      hound: { name: 'Infernal Hound', hp: 82, dmg: 14, spd: 6.1, poise: 30, range: 3.3, radius: 0.9, essence: 16, xp: 24 },
+      infantry: { name: 'Vanguard Soldier', hp: 108, dmg: 13, spd: 3.85, poise: 44, range: 2.8, radius: 0.85, essence: 18, xp: 26 },
+      archer: { name: 'Crossbow Hunter', hp: 86, dmg: 15, spd: 3.25, poise: 30, range: 14.5, radius: 0.78, essence: 20, xp: 28 },
+      exorcist: { name: 'Demon Hunter', hp: 100, dmg: 17, spd: 2.85, poise: 36, range: 12.5, radius: 0.85, essence: 22, xp: 32 },
+      knight: { name: 'Hollow Knight', hp: 155, dmg: 18, spd: 3.55, poise: 78, range: 3.8, radius: 0.95, essence: 28, xp: 40 },
+      berserker: { name: 'Wrath Berserker', hp: 178, dmg: 22, spd: 4.35, poise: 90, range: 3.1, radius: 1.15, essence: 34, xp: 48 },
+      warden: { name: 'Executioner Warden', hp: 420, dmg: 26, spd: 3.65, poise: 160, range: 4.3, radius: 1.38, essence: 85, xp: 110 },
+      wraith: { name: 'Sorrow Wraith', hp: 120, dmg: 18, spd: 4.2, poise: 34, range: 13.5, radius: 0.85, essence: 28, xp: 38 },
+      gargoyle: { name: 'Obsidian Gargoyle', hp: 195, dmg: 21, spd: 5.05, poise: 72, range: 5.2, radius: 1.1, essence: 38, xp: 52 },
+      juggernaut: { name: 'Siege Juggernaut', hp: 360, dmg: 28, spd: 2.75, poise: 185, range: 4.0, radius: 1.45, essence: 72, xp: 94 },
+      assassin: { name: 'Shadow Assassin', hp: 112, dmg: 21, spd: 6.3, poise: 32, range: 3.0, radius: 0.78, essence: 32, xp: 44 },
+      necromancer: { name: 'Ash Necromancer', hp: 145, dmg: 19, spd: 2.9, poise: 42, range: 14.0, radius: 0.9, essence: 36, xp: 50 },
+      pyromancer: { name: 'Ember Pyromancer', hp: 132, dmg: 22, spd: 3.0, poise: 34, range: 15.0, radius: 0.88, essence: 38, xp: 54 },
+      executioner: { name: 'Hollow Executioner', hp: 310, dmg: 30, spd: 3.15, poise: 145, range: 4.4, radius: 1.28, essence: 66, xp: 88 },
+      valkyrie: { name: 'Pale Valkyrie', hp: 210, dmg: 24, spd: 5.4, poise: 86, range: 5.4, radius: 1.02, essence: 54, xp: 74 },
+      behemoth: { name: 'Abyssal Behemoth', hp: 580, dmg: 34, spd: 2.6, poise: 240, range: 4.8, radius: 1.65, essence: 110, xp: 145 },
+      spore_stalker: { name: 'Spore Stalker', hp: 118, dmg: 19, spd: 5.8, poise: 34, range: 3.1, radius: 0.82, essence: 30, xp: 42 },
+      plague_bearer: { name: 'Plague Bearer', hp: 265, dmg: 25, spd: 3.1, poise: 132, range: 4.0, radius: 1.24, essence: 62, xp: 82 },
+      slag_brute: { name: 'Slag Brute', hp: 390, dmg: 30, spd: 2.85, poise: 190, range: 4.2, radius: 1.48, essence: 78, xp: 102 },
+      chain_knight: { name: 'Chain Knight', hp: 215, dmg: 23, spd: 3.6, poise: 108, range: 3.9, radius: 1.08, essence: 46, xp: 64 },
+      subjugator: { name: 'Iron Subjugator', hp: 280, dmg: 26, spd: 3.35, poise: 138, range: 4.5, radius: 1.28, essence: 64, xp: 86 },
+      iron_arbiter: { name: 'Iron Arbiter', hp: 142, dmg: 21, spd: 3.2, poise: 48, range: 15.0, radius: 0.9, essence: 40, xp: 56 },
+      rot_monk: { name: 'Penitent Monk', hp: 128, dmg: 20, spd: 3.1, poise: 40, range: 13.5, radius: 0.86, essence: 38, xp: 52 },
+      penitent_templar: { name: 'Penitent Templar', hp: 245, dmg: 25, spd: 3.75, poise: 120, range: 4.3, radius: 1.16, essence: 58, xp: 78 },
+      mirror_stalker: { name: 'Mirror Stalker', hp: 148, dmg: 24, spd: 6.1, poise: 42, range: 3.2, radius: 0.86, essence: 44, xp: 60 },
+      sovereign_guard: { name: 'Imperial Guard', hp: 295, dmg: 28, spd: 3.9, poise: 148, range: 4.4, radius: 1.22, essence: 70, xp: 94 },
+      imperial_cantor: { name: 'Imperial Cantor', hp: 168, dmg: 23, spd: 3.0, poise: 52, range: 15.5, radius: 0.92, essence: 50, xp: 68 },
+      ash_maggot: { name: 'Ember Ash-Maggot', hp: 52, dmg: 9, spd: 6.4, poise: 16, range: 2.2, radius: 0.65, essence: 10, xp: 14 },
+      briar_maw: { name: 'Weeping Briar-Maw', hp: 195, dmg: 22, spd: 0.01, poise: 96, range: 5.2, radius: 1.25, essence: 42, xp: 58 },
+      cinder_scarab: { name: 'Cinder Scarab', hp: 270, dmg: 27, spd: 4.6, poise: 138, range: 3.8, radius: 1.25, essence: 56, xp: 76 },
+      gilded_colossus: { name: 'Gilded Shield-Colossus', hp: 460, dmg: 30, spd: 2.55, poise: 210, range: 4.4, radius: 1.65, essence: 92, xp: 122 },
+      seraph_moth: { name: 'Pale Seraph-Moth', hp: 165, dmg: 20, spd: 5.1, poise: 46, range: 14.0, radius: 1.0, essence: 44, xp: 62 },
+      void_arachnid: { name: 'Mirror Void-Arachnid', hp: 182, dmg: 25, spd: 5.8, poise: 54, range: 3.3, radius: 1.02, essence: 52, xp: 72 },
+      imperial_manticore: { name: 'Imperial Manticore', hp: 340, dmg: 32, spd: 5.2, poise: 145, range: 4.2, radius: 1.4, essence: 78, xp: 104 },
+    };
+
+    const list: Array<{ kind: Exclude<EnemyKind, 'boss'>; x: number; z: number; yaw?: number; hp?: number; aggro?: boolean }> =
+      this.initializedZones.has(zoneId)
+        ? this.savedZoneEnemies.get(zoneId) ?? []
+        : (this.layout.spawnsByZone[zoneId] ?? []).map((sp) => ({ kind: sp.kind, x: sp.x, z: sp.z }));
+    this.initializedZones.add(zoneId);
+
+    const zone = getZoneById(zoneId, this.layout);
+    for (const sp of list) {
+      const cfg = archetypeStats[sp.kind];
+      const clamped = clampPointToZone(sp.x, sp.z, zone, 1.8);
+      const pos = new THREE.Vector3(clamped.x, 0, clamped.z);
+
+      const rig = buildEnemyRig(sp.kind, this.region);
+      rig.root.position.copy(pos);
+      if (sp.yaw !== undefined) rig.root.rotation.y = sp.yaw;
+      this.scene.add(rig.root);
+
+      const maxHp = Math.round(cfg.hp * regionScale * scaleMult * 1.44);
+      this.enemies.push({
+        id: this.nextEnemyId++,
+        kind: sp.kind,
+        name: cfg.name,
+        rig,
+        pos,
+        vel: new THREE.Vector3(),
+        yaw: sp.yaw ?? 0,
+        hp: sp.hp !== undefined ? Math.min(maxHp, sp.hp) : maxHp,
+        maxHp,
+        damage: Math.round(cfg.dmg * (1 + this.region.recommendedLevel * 0.09) * scaleMult * 1.46),
+        speed: cfg.spd * 1.16,
+        poise: Math.round(cfg.poise * 1.32),
+        maxPoise: Math.round(cfg.poise * 1.32),
+        staggerTimer: 0,
+        state: 'chase',
+        stateTimer: 0,
+        attackCooldown: 0.25 + Math.random() * 0.45,
+        enemySkillCd: 1.8 + Math.random() * 2.2,
+        hitFlash: 0,
+        attackRange: cfg.range,
+        bossPhase: 0,
+        bossAttackPattern: 0,
+        radius: cfg.radius,
+        essenceValue: cfg.essence,
+        xpValue: cfg.xp,
+        walkPhase: Math.random() * 6,
+        telegraphRing: null,
+        aggro: sp.aggro ?? false,
+        spawnPos: pos.clone(),
+      });
+    }
+
+    // Do not spawn the Sanctum boss immediately on zone entry — the player must walk deep into the throne room
+    if (zoneId === this.layout.bossZoneId && !this.bossDefeated && this.bossSpawned) {
+      this.spawnBoss();
+    }
+  }
+
+  private spawnBoss(): void {
+    this.bossSpawned = true;
+    const scaleMult = 1 + this.save.newGamePlus * 0.5;
+    const rig = buildEnemyRig('boss', this.region);
+    const { x, z } = this.layout.bossSpawn;
+    this.bossRevealHeight = 1.0;
+    rig.root.position.set(x, 4.2, z);
+    this.scene.add(rig.root);
+
+    const maxHp = Math.round(this.region.bossHp * scaleMult * 1.48);
+    this.enemies.push({
+      id: this.nextEnemyId++,
+      kind: 'boss',
+      name: this.region.bossName,
+      rig,
+      pos: new THREE.Vector3(x, 0, z),
+      vel: new THREE.Vector3(),
+      yaw: 0,
+      hp: maxHp,
+      maxHp,
+      damage: Math.round(this.region.bossDamage * scaleMult * 1.42),
+      speed: 5.15,
+      poise: 280,
+      maxPoise: 280,
+      staggerTimer: 0,
+      state: 'chase',
+      stateTimer: 0,
+      attackCooldown: 0.95,
+      bossSkillCd: 1.6,
+      hitFlash: 0,
+      attackRange: 4.7,
+      bossPhase: 0,
+      bossAttackPattern: 0,
+      radius: 1.6,
+      essenceValue: this.region.essenceReward,
+      xpValue: 180 + this.region.recommendedLevel * 40,
+      walkPhase: 0,
+      telegraphRing: null,
+      aggro: false,
+      spawnPos: new THREE.Vector3(x, 0, z),
+    });
+    this.bossFocusPos.set(x, 2.5, z);
+  }
+
+  private triggerCinematic(
+    type: 'boss_intro' | 'execution' | 'phase_shift' | 'apocalypse' | 'parry',
+    duration: number,
+    slowMo = 1.0,
+    roll = 0,
+  ): void {
+    this.cinematicType = type;
+    this.cinematicTimer = duration;
+    this.cinematicDuration = Math.max(0.01, duration);
+    this.cinematicTarget = 1;
+    this.cinematicBars = Math.max(this.cinematicBars, type === 'parry' ? 0.55 : 0.92);
+    this.timeScale = Math.min(this.timeScale, slowMo);
+    this.timeScaleTarget = 1.0;
+    this.camRoll = roll;
+    if (type === 'boss_intro') {
+      this.bossIntroTimer = duration;
+    } else {
+      this.executionCamTimer = duration;
+    }
+  }
+
+  private awakenBoss(boss: EnemyEntity): void {
+    if (this.bossAggroed) return;
+    this.bossAggroed = true;
+    boss.aggro = true;
+    this.bossIntroBeat = 0;
+    this.bossRevealHeight = 1.0;
+    this.bossFocusPos.set(boss.pos.x, 2.8, boss.pos.z);
+    // Epic 5.2-second multi-beat boss awakening cinematic
+    this.triggerCinematic('boss_intro', 5.2, 0.56, 0.025);
+    this.audio.playBossRoar();
+    this.audio.setMusicMode('boss');
+    this.spawnShockwave(boss.pos.x, boss.pos.z, this.region.bossAccent, 2.0, 22, 1.25);
+    this.spawnShockwave(boss.pos.x, boss.pos.z, 0xf5be58, 1.2, 15.0, 0.92);
+    this.spawnBurst(boss.pos.x, 3.2, boss.pos.z, this.region.bossAccent, 56, 13.5);
+    this.showBanner(
+      this.region.bossName,
+      this.region.isFinalBoss ? this.region.phases![0] : this.region.bossTitle,
+      'gold',
+      5.0,
+    );
+    this.shakeStrength = 0.88;
+    this.callbacks.onBossEncounter?.(this.region.id);
+  }
+
+  private applyFormVisuals(): void {
+    const isApoc = this.apocalypseActive;
+    // Reference sheet palette: Sorrow = Amethyst Violet, Destruction = Blood Crimson, Apocalypse = Crimson-Magenta & Gold
+    const hex = isApoc ? 0xf52855 : this.form === 'sorrow' ? 0xb47bff : 0xe6294b;
+    const emissiveHex = isApoc ? 0xe61c46 : this.form === 'sorrow' ? 0x8f4de6 : 0xc81f3d;
+    // Unmasked Sovereign always keeps iconic glowing crimson eyes!
+    this.playerRig.eyeMat.color.setHex(0xe6294b);
+    this.playerRig.eyeMat.emissive.setHex(0xc81f3d);
+    this.playerRig.eyeMat.emissiveIntensity = isApoc ? 5.2 : 3.6;
+    this.playerRig.bladeGlowMat.color.setHex(hex);
+    this.playerRig.bladeGlowMat.emissive.setHex(emissiveHex);
+    this.playerRig.bladeGlowMat.emissiveIntensity = isApoc ? 4.4 : 2.9;
+    this.playerRig.auraMat.color.setHex(hex);
+    this.playerRig.auraMat.opacity = isApoc ? 0.72 : 0.28;
+    this.playerRig.apocalypseHalo.visible = isApoc;
+    this.playerRig.apocalypseMask.visible = isApoc;
+    for (const sg of this.playerRig.apocalypseSigils) {
+      sg.visible = isApoc;
+    }
+    for (const w of this.playerRig.apocalypseWings) {
+      w.visible = isApoc;
+    }
+    this.playerRig.guardWardMat.color.setHex(hex);
+    if (this.playerLight) {
+      this.playerLight.color.setHex(hex);
+      this.playerLight.intensity = isApoc ? 18 : 9.5;
+    }
+    if (this.slashArcMesh) {
+      (this.slashArcMesh.material as THREE.MeshBasicMaterial).color.setHex(hex);
+    }
+  }
+
+  private showBanner(
+    text: string,
+    subtext: string,
+    tone: HudSnapshot['bannerTone'],
+    duration = 2.6,
+  ): void {
+    this.bannerText = text;
+    this.bannerSubtext = subtext;
+    this.bannerTone = tone;
+    this.bannerTimer = duration;
+  }
+
+  public triggerLightAttack(): void {
+    if (this.mode !== 'playing' || this.battleEnded) return;
+    if (this.dodgeTimer > 0.08 || this.bossIntroTimer > 0.3) return;
+    if (this.attackTimer > 0.14) return;
+    this.audio.unlock();
+
+    // True Ranged Weapons fire glowing arrows, heavy bolts, or arcane orbs toward forward / nearest aim!
+    if (this.weapon.isRanged) {
+      const style = this.weapon.rangedStyle ?? 'bow';
+      const speedBoost = (this.apocalypseActive ? 1.4 : 1.0) * this.weapon.speedMult;
+      this.comboStep = this.comboResetTimer > 0 ? (this.comboStep + 1) % 3 : 0;
+      this.comboResetTimer = 1.1;
+      this.attackKind =
+        style === 'crossbow' || style === 'repeater' || style === 'cannon' || style === 'pistols' || style === 'shotgun' || style === 'railgun' || style === 'organ'
+          ? 'ranged_crossbow'
+          : style === 'staff' || style === 'orb' || style === 'harp' || style === 'flamethrower' || style === 'prism' || style === 'swarm'
+          ? 'ranged_staff'
+          : 'ranged_bow';
+      this.attackDuration =
+        (style === 'cannon' || style === 'railgun' || style === 'organ'
+          ? 0.56
+          : style === 'greatbow'
+          ? 0.52
+          : style === 'shotgun'
+          ? 0.46
+          : style === 'crossbow'
+          ? 0.42
+          : style === 'javelin'
+          ? 0.3
+          : style === 'flamethrower' || style === 'prism' || style === 'swarm'
+          ? 0.28
+          : style === 'twinblades' || style === 'repeater' || style === 'pistols'
+          ? 0.22
+          : style === 'staff' || style === 'orb'
+          ? 0.34
+          : 0.32) / speedBoost;
+      this.attackTimer = this.attackDuration;
+      this.attackHitApplied = true;
+
+      const aimYaw = this.findRangedAimYaw();
+      this.playerYaw = aimYaw;
+      const projColor =
+        this.weapon.projectileColor ?? (this.form === 'sorrow' ? 0xb47bff : 0xe6294b);
+      const speed =
+        this.weapon.projectileSpeed ??
+        (style === 'railgun' ? 62 : style === 'prism' ? 42 : style === 'greatbow' ? 38 : style === 'shotgun' ? 30 : style === 'javelin' ? 34 : style === 'twinblades' ? 32 : style === 'flamethrower' ? 20 : 26);
+      const isCrit = Math.random() < this.stats.critChance;
+      const styleMult = style === 'railgun' ? 1.8 : style === 'greatbow' ? 1.55 : style === 'organ' ? 1.35 : style === 'javelin' ? 1.2 : style === 'flamethrower' ? 0.92 : 1.0;
+      const dmg =
+        this.stats.baseDamage *
+        styleMult *
+        (this.form === 'destruction' ? 1.14 : 1.0) *
+        (this.apocalypseActive ? 1.85 : 1.0) *
+        (isCrit ? 1.6 : 1.0);
+      if (style === 'shotgun') {
+        [-0.24, -0.16, -0.08, 0, 0.08, 0.16, 0.24].forEach((off) => {
+          this.firePlayerProjectile(aimYaw + off, dmg * 0.34, projColor, speed, 11, false, isCrit, isCrit ? 'crit' : 'normal');
+        });
+        this.shakeStrength = Math.max(this.shakeStrength, 0.32);
+        this.spawnShockwave(this.playerPos.x + Math.sin(aimYaw) * 1.5, this.playerPos.z + Math.cos(aimYaw) * 1.5, projColor, 0.4, 3.6, 0.24);
+      } else if (style === 'railgun') {
+        this.firePlayerProjectile(aimYaw, dmg, projColor, speed, 52 * this.weapon.staggerMult, true, true, 'crit');
+        this.shakeStrength = Math.max(this.shakeStrength, 0.36);
+        this.spawnShockwave(this.playerPos.x + Math.sin(aimYaw) * 1.8, this.playerPos.z + Math.cos(aimYaw) * 1.8, projColor, 0.4, 4.4, 0.28);
+      } else if (style === 'flamethrower') {
+        [-0.22, -0.11, 0, 0.11, 0.22].forEach((off) => {
+          this.firePlayerProjectile(aimYaw + off, dmg * 0.44, projColor, speed, 10, true, isCrit, 'crit');
+        });
+        this.spawnShockwave(this.playerPos.x + Math.sin(aimYaw) * 2.2, this.playerPos.z + Math.cos(aimYaw) * 2.2, projColor, 0.5, 4.4, 0.28);
+        this.spawnBurst(this.playerPos.x + Math.sin(aimYaw) * 1.8, this.playerPos.y + 1.35, this.playerPos.z + Math.cos(aimYaw) * 1.8, 0xffaa33, 18, 7.6);
+      } else if (style === 'twinblades') {
+        [-0.08, 0.08].forEach((off) => {
+          this.firePlayerProjectile(aimYaw + off, dmg * 0.72, projColor, speed, 18, true, isCrit, isCrit ? 'crit' : 'sorrow');
+        });
+        this.triggerSlashArc((this.comboStep % 2 === 0 ? -1 : 1) * 0.35, 1.05);
+      } else if (style === 'spellsword') {
+        this.firePlayerProjectile(aimYaw, dmg * 1.25, projColor, speed, 28 * this.weapon.staggerMult, true, isCrit, 'sorrow');
+        this.triggerSlashArc((this.comboStep % 2 === 0 ? -1 : 1) * 0.42, 1.38);
+      } else if (style === 'summon_swords') {
+        const count = this.weapon.projectileCount ?? 3;
+        for (let i = 0; i < count; i++) {
+          const off = (i - (count - 1) * 0.5) * 0.19;
+          this.firePlayerProjectile(aimYaw + off, dmg * 0.62, projColor, speed, 20 * this.weapon.staggerMult, false, isCrit, isCrit ? 'crit' : 'sorrow', 0, true);
+        }
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.4, 3.8, 0.25);
+      } else {
+        const count = this.weapon.projectileCount ?? 1;
+        const spreadStep = count > 1 ? 0.09 : 0;
+        for (let i = 0; i < count; i++) {
+          const yawOffset = (i - (count - 1) * 0.5) * spreadStep;
+          this.firePlayerProjectile(
+            aimYaw + yawOffset,
+            dmg / Math.max(1, count * 0.65),
+            projColor,
+            speed,
+            (style === 'greatbow' ? 36 : 16) * this.weapon.staggerMult,
+            style === 'cannon' || style === 'harp' || style === 'chakram' || style === 'greatbow' || style === 'javelin',
+            isCrit || style === 'greatbow',
+            isCrit || style === 'greatbow' ? 'crit' : style === 'staff' || style === 'orb' || style === 'harp' ? 'sorrow' : 'normal',
+            0,
+            style === 'swarm',
+          );
+        }
+      }
+      this.audio.playRangedShot(style);
+      if (style === 'cannon' || style === 'greatbow' || style === 'railgun') {
+        this.shakeStrength = Math.max(this.shakeStrength, style === 'greatbow' ? 0.26 : 0.22);
+        this.spawnShockwave(
+          this.playerPos.x + Math.sin(aimYaw) * 1.4,
+          this.playerPos.z + Math.cos(aimYaw) * 1.4,
+          projColor,
+          0.4,
+          style === 'greatbow' ? 3.8 : 3.2,
+          0.26,
+        );
+      } else if (style === 'harp' || style === 'orb') {
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 4.0, 0.3);
+      }
+      this.spawnBurst(
+        this.playerPos.x + Math.sin(aimYaw) * 1.1,
+        this.playerPos.y + 1.45,
+        this.playerPos.z + Math.cos(aimYaw) * 1.1,
+        projColor,
+        style === 'cannon' || style === 'greatbow' || style === 'flamethrower' ? 16 : 9,
+        style === 'cannon' ? 6.4 : 4.4,
+      );
+      return;
+    }
+
+    const speedBoost = (this.apocalypseActive ? 1.42 : this.form === 'sorrow' ? 1.12 : 0.94) * this.weapon.speedMult;
+    this.comboStep = this.comboResetTimer > 0 ? (this.comboStep + 1) % 4 : 0;
+    this.comboResetTimer = 1.25;
+    this.attackKind = 'light';
+    const isFinisher = this.comboStep === 3;
+    this.attackDuration = (isFinisher ? 0.52 : this.comboStep === 2 ? 0.39 : 0.33) / speedBoost;
+    this.attackTimer = this.attackDuration;
+    this.attackHitApplied = false;
+
+    const fwdX = Math.sin(this.playerYaw);
+    const fwdZ = Math.cos(this.playerYaw);
+    const lunge = isFinisher ? 14.2 : this.comboStep === 2 ? 10.6 : 8.2;
+    this.playerVel.x = fwdX * lunge;
+    this.playerVel.z = fwdZ * lunge;
+
+    this.audio.playWeaponAttack(this.weapon.id, isFinisher || this.comboStep === 2);
+    const arcTilt = this.comboStep === 0 ? -0.45 : this.comboStep === 1 ? 0.45 : this.comboStep === 2 ? 0.88 : 0;
+    this.triggerSlashArc(arcTilt, 0.92 + this.comboStep * 0.14);
+  }
+
+  private getWeaponRmbLabel(w: WeaponDef): string {
+    const id = w.id;
+    if (id === 'soul_flintlock') return 'Deadeye';
+    if (id === 'organ_pipe_cannon') return 'Crescendo';
+    if (id === 'clockwork_saw') return 'Overdrive';
+    if (id === 'ribcage_flail') return 'Cyclone';
+    if (id === 'parasite_symbiote') return 'Siphon';
+    if (id === 'prism_kaleidoscope') return 'Starburst';
+    if (id === 'swarm_urn') return 'Plague';
+    if (id === 'astral_spellsword') return 'Moonwave';
+    if (id === 'sovereign_arsenal' || id === 'eclipse_bladeswarm') return 'Gate Volley';
+    if (id === 'bone_shotgun') return 'Dragonsbreath';
+    if (id === 'soul_lance_rail') return 'Railbeam';
+    if (id === 'blood_scythe') return 'Harvest';
+    if (id === 'nightmare_claws' || id === 'ashfangs' || id === 'hollow_fists' || id === 'iron_tonfa') return 'Feral Rend';
+    if (id === 'cataclysm_maul' || id === 'ruinbreaker' || id === 'grave_anchor' || id === 'cinder_cleaver') return 'Crater';
+    if (id === 'chain_whip' || id === 'thorn_whip' || id === 'void_kusarigama') return 'Lash Pull';
+    if (id === 'eclipse_bow' || id === 'spine_greatbow' || id === 'obsidian_arbalest' || id === 'blood_crossbow') return 'Sky Rain';
+    if (id === 'abyssal_scepter' || id === 'storm_orb' || id === 'requiem_harp' || id === 'cinder_brazier' || id === 'seraph_fan' || id === 'blight_censer') return 'Nova';
+    if (id === 'thronepiercer' || id === 'starfall_lance' || id === 'seraph_rapier' || id === 'eclipse_trident') return 'Skewersurge';
+    return w.isRanged ? 'Art Volley' : 'Blade Art';
+  }
+
+  public triggerHeavyAttack(): void {
+    if (this.mode !== 'playing' || this.battleEnded) return;
+    if (this.heavyCooldown > 0 || this.attackTimer > 0.15 || this.dodgeTimer > 0.08 || this.bossIntroTimer > 0.3) return;
+    const cost = this.apocalypseActive ? 0 : this.stats.destructionCost;
+    if (this.sorrow < cost) {
+      this.combatLogEvent = 'Insufficient Sorrow';
+      return;
+    }
+    this.audio.unlock();
+    this.sorrow = Math.max(0, this.sorrow - cost);
+    this.heavyCooldown = this.heavyMaxCd;
+    const wid = this.weapon.id;
+    const projColor =
+      this.weapon.projectileColor ?? (this.form === 'sorrow' ? 0xb47bff : 0xe6294b);
+    const apocMult = this.apocalypseActive ? 1.85 : 1.0;
+
+    // UNIQUE RMB ABILITIES FOR EVERY WEAPON!
+    if (wid === 'soul_flintlock') {
+      // DEADEYE: Auto-locks & blasts every enemy within 28m with twin homing shots!
+      this.attackKind = 'ranged_deadeye';
+      this.attackDuration = 0.52;
+      this.attackTimer = 0.52;
+      this.attackHitApplied = true;
+      const targets = this.enemies
+        .filter((e) => Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 28)
+        .slice(0, 8);
+      if (targets.length > 0) {
+        for (const t of targets) {
+          const y = Math.atan2(t.pos.x - this.playerPos.x, t.pos.z - this.playerPos.z);
+          this.firePlayerProjectile(y - 0.05, this.stats.baseDamage * 1.15 * apocMult, projColor, 48, 22, false, true, 'crit', 0, true);
+          this.firePlayerProjectile(y + 0.05, this.stats.baseDamage * 0.95 * apocMult, 0xffd268, 46, 18, false, true, 'crit', 0, true);
+        }
+        this.playerYaw = Math.atan2(targets[0].pos.x - this.playerPos.x, targets[0].pos.z - this.playerPos.z);
+      } else {
+        const y = this.findRangedAimYaw();
+        [-0.14, 0, 0.14].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.15 * apocMult, projColor, 48, 20, true, true, 'crit'),
+        );
+      }
+      this.audio.playRangedShot('pistols');
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 6.2, 0.34);
+      this.shakeStrength = Math.max(this.shakeStrength, 0.3);
+      this.combatLogEvent = `Deadeye · ${Math.max(1, targets.length)} Targets Locked`;
+      return;
+    }
+
+    if (wid === 'organ_pipe_cannon') {
+      // CATHEDRAL CRESCENDO: Massive 360° booming sonic shockwave knocking back & staggering all nearby foes!
+      this.attackKind = 'weapon_nova';
+      this.attackDuration = 0.62;
+      this.attackTimer = 0.62;
+      this.attackHitApplied = true;
+      this.audio.playRangedShot('organ');
+      this.audio.playShockwave();
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.8, 14.5, 0.56);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.6, 10.5, 0.42);
+      this.spawnBurst(this.playerPos.x, 1.4, this.playerPos.z, projColor, 34, 10.5);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        const d = Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z);
+        if (d <= 14.2 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.15 * apocMult, 95, true, 'crit');
+          const push = new THREE.Vector3(e.pos.x - this.playerPos.x, 0, e.pos.z - this.playerPos.z).normalize();
+          e.vel.addScaledVector(push, e.kind === 'boss' ? 6 : 16);
+        }
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.62);
+      this.combatLogEvent = 'Cathedral Crescendo · Sonic Knockback';
+      return;
+    }
+
+    if (wid === 'clockwork_saw') {
+      // OVERDRIVE SHRED-SAW: Transforms into a spinning turbine leap tearing through enemies!
+      this.attackKind = 'weapon_transform';
+      this.attackDuration = 0.58;
+      this.attackTimer = 0.58;
+      this.attackHitApplied = true;
+      const fwdX = Math.sin(this.playerYaw);
+      const fwdZ = Math.cos(this.playerYaw);
+      this.playerVel.x = fwdX * 22;
+      this.playerVel.z = fwdZ * 22;
+      this.audio.playWeaponAttack(wid, true);
+      this.audio.playShockwave();
+      this.spawnShockwave(this.playerPos.x + fwdX * 2.5, this.playerPos.z + fwdZ * 2.5, 0xffaa33, 0.6, 8.2, 0.42);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 8.5 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.35 * apocMult, 88, true, 'execute');
+          e.shieldActive = false;
+        }
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.5);
+      this.combatLogEvent = 'Overdrive Saw · Armor Shred';
+      return;
+    }
+
+    if (wid === 'parasite_symbiote') {
+      // SANGUINE BLOOM: Unleashes living crimson tendrils & siphons 14% max HP!
+      this.attackKind = 'weapon_nova';
+      this.attackDuration = 0.54;
+      this.attackTimer = 0.54;
+      this.attackHitApplied = true;
+      this.audio.playAbilitySfx('sorrow', 1);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.6, 11.4, 0.52);
+      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xff2848, 36, 9.2);
+      let hits = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 11.2 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 1.95 * apocMult, 48, false, 'sorrow');
+          hits++;
+        }
+      }
+      const heal = Math.round(this.stats.maxHp * (hits > 0 ? 0.14 : 0.06));
+      this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+      this.spawnDamageNumber(this.playerPos, `+${heal}`, 'sorrow');
+      this.combatLogEvent = `Sanguine Bloom · +${heal} HP`;
+      return;
+    }
+
+    if (wid === 'ribcage_flail' || wid === 'chain_whip' || wid === 'thorn_whip' || wid === 'void_kusarigama') {
+      // MARROW CYCLONE / LASH PULL: Spinning chain vortex pulls enemies inward & shatters shields!
+      this.attackKind = 'weapon_cyclone';
+      this.attackDuration = 0.56;
+      this.attackTimer = 0.56;
+      this.attackHitApplied = true;
+      this.audio.playWailingChains();
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 13.5, 1.2, 0.5);
+      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, projColor, 28, 8.8);
+      let pulled = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        const d = Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z);
+        if (d <= 13.5 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 1.95 * apocMult, 76, true, 'crit');
+          e.shieldActive = false;
+          const dir = new THREE.Vector3(this.playerPos.x - e.pos.x, 0, this.playerPos.z - e.pos.z).normalize();
+          e.vel.addScaledVector(dir, e.kind === 'boss' ? 7 : 18);
+          pulled++;
+        }
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.42);
+      this.combatLogEvent = pulled > 0 ? `${this.getWeaponRmbLabel(this.weapon)} · ${pulled} Pulled!` : this.getWeaponRmbLabel(this.weapon);
+      return;
+    }
+
+    if (wid === 'prism_kaleidoscope') {
+      // REFRACTION NOVA: 360° 12-shard prismatic star burst!
+      this.attackKind = 'weapon_nova';
+      this.attackDuration = 0.5;
+      this.attackTimer = 0.5;
+      this.attackHitApplied = true;
+      for (let i = 0; i < 12; i++) {
+        this.firePlayerProjectile((i / 12) * Math.PI * 2 + this.playerYaw, this.stats.baseDamage * 1.12 * apocMult, i % 2 === 0 ? 0x6ef0ff : 0xd96bff, 44, 24, true, true, 'crit');
+      }
+      this.audio.playRangedShot('prism');
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x6ef0ff, 0.6, 8.8, 0.42);
+      this.combatLogEvent = 'Refraction Nova · 12 Shards';
+      return;
+    }
+
+    if (wid === 'sovereign_arsenal' || wid === 'eclipse_bladeswarm' || wid === 'swarm_urn') {
+      // HEAVEN'S GATE / PLAGUE UNCORING: 9 aggressive homing blades / bone-moths orbiting outward!
+      this.attackKind = 'weapon_transform';
+      this.attackDuration = 0.54;
+      this.attackTimer = 0.54;
+      this.attackHitApplied = true;
+      const aimYaw = this.findRangedAimYaw();
+      this.playerYaw = aimYaw;
+      for (let i = -4; i <= 4; i++) {
+        this.firePlayerProjectile(
+          aimYaw + i * 0.16,
+          this.stats.baseDamage * (wid === 'swarm_urn' ? 0.88 : 1.05) * apocMult,
+          projColor,
+          this.weapon.projectileSpeed ?? 42,
+          28,
+          false,
+          true,
+          'crit',
+          wid === 'swarm_urn' ? 2.5 : 0,
+          true,
+        );
+      }
+      this.audio.playRangedShot(this.weapon.rangedStyle ?? 'summon_swords');
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 6.8, 0.36);
+      this.combatLogEvent = wid === 'swarm_urn' ? 'Plague Uncorking · 9 Bone-Moths' : "Heaven's Gate · 9 Homing Swords";
+      return;
+    }
+
+    if (wid === 'eclipse_bow' || wid === 'spine_greatbow' || wid === 'obsidian_arbalest' || wid === 'blood_crossbow') {
+      // SKY-RAIN VOLLEY: Fires piercing arrows directly at up to 6 targets + spread!
+      this.attackKind = 'ranged_bow';
+      this.attackDuration = 0.54;
+      this.attackTimer = 0.54;
+      this.attackHitApplied = true;
+      const targets = this.enemies.slice(0, 6);
+      if (targets.length > 0) {
+        for (const t of targets) {
+          const y = Math.atan2(t.pos.x - this.playerPos.x, t.pos.z - this.playerPos.z);
+          this.firePlayerProjectile(y, this.stats.baseDamage * 1.48 * apocMult, projColor, 46, 36, true, true, 'crit', 0, true);
+        }
+      } else {
+        const y = this.findRangedAimYaw();
+        [-0.24, -0.12, 0, 0.12, 0.24].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.38 * apocMult, projColor, 44, 34, true, true, 'crit'),
+        );
+      }
+      this.audio.playRangedShot(this.weapon.rangedStyle ?? 'bow');
+      this.combatLogEvent = 'Sky-Rain Volley · Piercing Barrage';
+      return;
+    }
+
+    if (wid === 'blood_scythe') {
+      // REAPER'S ECLIPSE: Spinning harvest jump that pulls enemies & siphons HP!
+      this.attackKind = 'weapon_cyclone';
+      this.attackDuration = 0.58;
+      this.attackTimer = 0.58;
+      this.attackHitApplied = true;
+      this.audio.playWeaponAttack(wid, true);
+      this.triggerSlashArc(0, 1.78);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.8, 10.6, 0.48);
+      let hits = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 10.2 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.45 * apocMult, 72, true, 'execute');
+          hits++;
+        }
+      }
+      if (hits > 0) {
+        const heal = Math.round(this.stats.maxHp * 0.1);
+        this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+        this.spawnDamageNumber(this.playerPos, `+${heal}`, 'sorrow');
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.55);
+      this.combatLogEvent = "Reaper's Eclipse · Life Harvest";
+      return;
+    }
+
+    if (wid === 'nightmare_claws' || wid === 'ashfangs' || wid === 'hollow_fists' || wid === 'iron_tonfa') {
+      // FERAL REND DASH: Blink-dash cross-slash ripping cleanly through targets!
+      this.attackKind = 'weapon_lunge';
+      this.attackDuration = 0.42;
+      this.attackTimer = 0.42;
+      this.attackHitApplied = true;
+      const fwdX = Math.sin(this.playerYaw);
+      const fwdZ = Math.cos(this.playerYaw);
+      this.playerPos.x += fwdX * 6.8;
+      this.playerPos.z += fwdZ * 6.8;
+      this.clampToJourney(this.playerPos, 1.4);
+      this.audio.playWeaponAttack(wid, true);
+      this.triggerSlashArc(0.6, 1.55);
+      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, projColor, 28, 9.6);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 6.8 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.35 * apocMult, 64, true, 'crit');
+        }
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.44);
+      this.combatLogEvent = 'Feral Rend · Blink Shred';
+      return;
+    }
+
+    if (wid === 'cataclysm_maul' || wid === 'ruinbreaker' || wid === 'grave_anchor' || wid === 'cinder_cleaver') {
+      // METEOR CRATER: Colossal leap-slam shattering the arena floor!
+      this.attackKind = 'weapon_slam';
+      this.attackDuration = 0.64;
+      this.attackTimer = 0.64;
+      this.attackHitApplied = true;
+      const targetPt = this.getAbilityTargetPoint(11);
+      this.playerPos.x = targetPt.x;
+      this.playerPos.z = targetPt.z;
+      this.clampToJourney(this.playerPos, 1.5);
+      this.audio.playCataclysmLeap();
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xff5a26, 0.8, 12.2, 0.56);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.5, 7.6, 0.42);
+      this.spawnBurst(this.playerPos.x, 0.8, this.playerPos.z, 0xff7b39, 40, 12.2);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 11.4 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.75 * apocMult, 115, true, 'execute');
+        }
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.78);
+      this.combatLogEvent = 'Meteor Crater · Seismic Slam';
+      return;
+    }
+
+    if (wid === 'abyssal_scepter' || wid === 'storm_orb' || wid === 'requiem_harp' || wid === 'cinder_brazier' || wid === 'seraph_fan' || wid === 'blight_censer') {
+      // TARGETED ELEMENTAL NOVA centered on aimed / locked target!
+      this.attackKind = 'weapon_nova';
+      this.attackDuration = 0.52;
+      this.attackTimer = 0.52;
+      this.attackHitApplied = true;
+      const targetPt = this.getAbilityTargetPoint(19);
+      this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
+      this.audio.playRangedShot(this.weapon.rangedStyle ?? 'orb');
+      this.audio.playShockwave();
+      this.spawnShockwave(targetPt.x, targetPt.z, projColor, 0.8, 11.8, 0.54);
+      this.spawnBurst(targetPt.x, 1.4, targetPt.z, projColor, 34, 10.2);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 10.8 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.2 * apocMult, 62, true, 'sorrow');
+          e.slowTimer = Math.max(e.slowTimer ?? 0, 2.2);
+        }
+      }
+      this.combatLogEvent = `${this.weapon.name} · Targeted Nova`;
+      return;
+    }
+
+    if (this.weapon.isRanged) {
+      const style = this.weapon.rangedStyle ?? 'bow';
+      this.attackKind =
+        style === 'crossbow' || style === 'repeater' || style === 'cannon' || style === 'pistols'
+          ? 'ranged_crossbow'
+          : style === 'staff' || style === 'orb' || style === 'harp'
+          ? 'ranged_staff'
+          : 'ranged_bow';
+      this.attackDuration = 0.5 / Math.max(0.85, this.weapon.speedMult);
+      this.attackTimer = this.attackDuration;
+      this.attackHitApplied = true;
+
+      const aimYaw = this.findRangedAimYaw();
+      this.playerYaw = aimYaw;
+      const speed = (this.weapon.projectileSpeed ?? 32) * 1.18;
+      const fan =
+        style === 'shotgun'
+          ? [-0.34, -0.24, -0.14, -0.05, 0.05, 0.14, 0.24, 0.34]
+          : style === 'spellsword'
+          ? [-0.3, -0.15, 0, 0.15, 0.3]
+          : style === 'railgun'
+          ? [0]
+          : style === 'flamethrower'
+          ? [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36]
+          : style === 'twinblades'
+          ? [-0.22, -0.07, 0.07, 0.22]
+          : [-0.14, 0, 0.14];
+      const dmg =
+        this.stats.baseDamage *
+        (style === 'railgun' ? 3.5 : style === 'shotgun' ? 0.85 : style === 'spellsword' ? 1.4 : 1.38) *
+        apocMult;
+      for (const offset of fan) {
+        this.firePlayerProjectile(
+          aimYaw + offset,
+          dmg,
+          projColor,
+          speed,
+          (style === 'railgun' ? 92 : 42) * this.weapon.staggerMult,
+          true,
+          true,
+          'crit',
+          0,
+          style === 'twinblades',
+        );
+      }
+      this.audio.playRangedShot(style);
+      this.audio.playShockwave();
+      this.shakeStrength = Math.max(this.shakeStrength, 0.36);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.6, 5.6, 0.32);
+      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Unleashed`;
+      return;
+    }
+
+    this.attackKind = 'heavy';
+    this.attackDuration = 0.56 / Math.max(0.85, this.weapon.speedMult);
+    this.attackTimer = this.attackDuration;
+    this.attackHitApplied = false;
+    this.audio.playWeaponAttack(this.weapon.id, true);
+    this.triggerSlashArc(0, 1.56);
+    this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Cleave`;
+  }
+
+  public toggleAutoAim(): void {
+    this.rangedAutoAim = !this.rangedAutoAim;
+    if (!this.rangedAutoAim) {
+      this.lockedEnemyId = null;
+      this.targetMarkerGroup.visible = false;
+    } else {
+      const t = this.getActiveRangedTarget();
+      this.lockedEnemyId = t ? t.id : null;
+    }
+    this.combatLogEvent = this.rangedAutoAim ? 'Auto-Aim: ON' : 'Auto-Aim: MANUAL';
+  }
+
+  public toggleCursorVisibility(): void {
+    this.cursorHidden = !this.cursorHidden;
+    const el = this.renderer.domElement;
+    if (this.cursorHidden) {
+      el.style.cursor = 'none';
+      this.lastPointerX = -1;
+      this.lastPointerY = -1;
+      if (this.mode === 'playing' && !this.dialogueOpen && el.requestPointerLock) {
+        try {
+          el.requestPointerLock();
+        } catch {
+          // Integrated delta mouse-look handles camera seamlessly even when pointer lock is unavailable
+        }
+      }
+      this.combatLogEvent = 'Cursor Integrated [H]';
+    } else {
+      el.style.cursor = '';
+      if (document.pointerLockElement === el && document.exitPointerLock) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore exit errors
+        }
+      }
+      this.combatLogEvent = 'Cursor Visible [H]';
+    }
+    this.emitHud();
+  }
+
+  public cycleRangedTarget(): void {
+    if (!this.rangedAutoAim) {
+      this.rangedAutoAim = true;
+    }
+    const candidates = this.enemies
+      .filter((e) => {
+        const d = Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z);
+        return d <= 34 && d > 0.5;
+      })
+      .sort((a, b) => {
+        const da = Math.hypot(a.pos.x - this.playerPos.x, a.pos.z - this.playerPos.z);
+        const db = Math.hypot(b.pos.x - this.playerPos.x, b.pos.z - this.playerPos.z);
+        return da - db;
+      });
+    if (candidates.length === 0) {
+      this.lockedEnemyId = null;
+      return;
+    }
+    const idx = candidates.findIndex((e) => e.id === this.lockedEnemyId);
+    const next = candidates[(idx + 1) % candidates.length];
+    this.lockedEnemyId = next.id;
+    this.combatLogEvent = `Target: ${next.name}`;
+  }
+
+  private getActiveRangedTarget(): EnemyEntity | null {
+    if (!this.rangedAutoAim || this.enemies.length === 0) return null;
+    if (this.lockedEnemyId !== null) {
+      const existing = this.enemies.find((e) => e.id === this.lockedEnemyId);
+      if (existing) {
+        const d = Math.hypot(existing.pos.x - this.playerPos.x, existing.pos.z - this.playerPos.z);
+        if (d <= 36) return existing;
+      }
+      this.lockedEnemyId = null;
+    }
+    // Auto-select closest living enemy within 32m
+    let best: EnemyEntity | null = null;
+    let bestDist = 32;
+    for (const e of this.enemies) {
+      const d = Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z);
+      if (d < bestDist && d > 0.5) {
+        bestDist = d;
+        best = e;
+      }
+    }
+    if (best) this.lockedEnemyId = best.id;
+    return best;
+  }
+
+  private findRangedAimYaw(): number {
+    if (!this.rangedAutoAim) return this.playerYaw;
+    const target = this.getActiveRangedTarget();
+    if (!target) return this.playerYaw;
+    return Math.atan2(target.pos.x - this.playerPos.x, target.pos.z - this.playerPos.z);
+  }
+
+  public setBlocking(active: boolean): void {
+    if (this.mode !== 'playing' || this.battleEnded) {
+      this.blockHeld = false;
+      this.isBlocking = false;
+      return;
+    }
+    if (active && !this.blockHeld) {
+      this.audio.unlock();
+      // Fresh guard raise grants a generous 0.28s Perfect Parry window!
+      if (this.guardBreakTimer <= 0 && this.dodgeTimer <= 0.05) {
+        this.parryWindow = 0.28;
+      }
+    }
+    this.blockHeld = active;
+  }
+
+  public triggerRoll(): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.guardBreakTimer > 0) return;
+    if (this.dodgeCooldown > 0 || this.stamina < 22) return;
+    this.audio.unlock();
+    this.stamina -= 22;
+    this.staminaGhostDelay = 0.35;
+    this.dodgeKind = 'roll';
+    this.dodgeDuration = 0.44;
+    this.dodgeTimer = this.dodgeDuration;
+    this.dodgeCooldown = 0.52;
+    this.attackTimer = 0;
+    this.isBlocking = false;
+
+    const move = this.getInputDirection();
+    if (move.lengthSq() > 0.01) {
+      this.dodgeDir.copy(move).normalize();
+      this.playerYaw = Math.atan2(this.dodgeDir.x, this.dodgeDir.z);
+    } else {
+      this.dodgeDir.set(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw));
+    }
+    this.audio.playRoll();
+    this.spawnBurst(this.playerPos.x, 0.25, this.playerPos.z, 0x8d8274, 14, 4.2);
+  }
+
+  public setSprinting(held: boolean): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.dialogueOpen) {
+      this.sprintHeld = false;
+      this.isSprinting = false;
+      return;
+    }
+    this.sprintHeld = held;
+    if (held) {
+      this.audio.unlock();
+    }
+  }
+
+  public triggerJump(): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.dialogueOpen || this.guardBreakTimer > 0) return;
+    if (this.dodgeTimer > 0.06) return;
+    this.audio.unlock();
+    const now = performance.now();
+    // Double-tap Space (or press Space while airborne) spreads the Sovereign's wings to FLY!
+    if (!this.isGrounded) {
+      if (this.isFlying && now - this.lastSpaceTap < 360) {
+        this.isFlying = false;
+        this.playerVy = -2.5;
+        this.combatLogEvent = 'Wings Folded';
+      } else if (!this.isFlying) {
+        this.isFlying = true;
+        this.playerVy = 6.2;
+        this.audio.playWingFlap();
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 0.5, 4.4, 0.34);
+        this.combatLogEvent = 'Winged Flight [Space Up · C Dive]';
+      }
+      this.lastSpaceTap = now;
+      return;
+    }
+    this.lastSpaceTap = now;
+    this.isGrounded = false;
+    this.playerVy = 12.6;
+    this.landingSquash = 0;
+    this.isBlocking = false;
+    this.audio.playRoll();
+    this.spawnBurst(this.playerPos.x, 0.18, this.playerPos.z, this.apocalypseActive ? 0xf52855 : 0x9c9286, 10, 3.6);
+  }
+
+  public triggerDodge(): void {
+    this.triggerRoll();
+  }
+
+  public triggerSwitchForm(): void {
+    if (this.mode !== 'playing') return;
+    this.audio.unlock();
+    this.form = this.form === 'sorrow' ? 'destruction' : 'sorrow';
+    this.applyFormVisuals();
+    // Crisp flourish animation & dual aura burst when switching stances
+    if (this.attackTimer <= 0.08 && this.dodgeTimer <= 0) {
+      this.attackKind = 'form_switch';
+      this.attackDuration = 0.34;
+      this.attackTimer = 0.34;
+      this.attackHitApplied = true;
+    }
+    const burstHex = this.form === 'sorrow' ? 0xb47bff : 0xe6294b;
+    this.spawnShockwave(this.playerPos.x, this.playerPos.z, burstHex, 0.7, 5.6, 0.42);
+    this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5d6a2, 0.4, 3.2, 0.28);
+    this.spawnBurst(this.playerPos.x, 1.35, this.playerPos.z, burstHex, 20, 6.2);
+    this.combatLogEvent = this.form === 'sorrow' ? 'Sorrow Form' : 'Destruction Form';
+  }
+
+  public triggerSorrowDrain(): void {
+    this.triggerFormSkill1();
+  }
+
+  /** Determines the targetable ground/enemy position along aim or locked enemy so AoE skills strike where aimed! */
+  private getAbilityTargetPoint(maxRange = 16): THREE.Vector3 {
+    const locked = this.rangedAutoAim ? this.getActiveRangedTarget() : null;
+    if (locked && Math.hypot(locked.pos.x - this.playerPos.x, locked.pos.z - this.playerPos.z) <= maxRange + 4) {
+      return new THREE.Vector3(locked.pos.x, 0, locked.pos.z);
+    }
+    const aimYaw = this.camYaw + Math.PI + this.cursorYawOffset;
+    const dist = THREE.MathUtils.clamp(9.5 - this.cursorPitchOffset * 12, 4.5, maxRange);
+    const p = new THREE.Vector3(
+      this.playerPos.x + Math.sin(aimYaw) * dist,
+      0,
+      this.playerPos.z + Math.cos(aimYaw) * dist,
+    );
+    this.clampToJourney(p, 1.5);
+    return p;
+  }
+
+  public triggerFormSkill1(): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.dialogueOpen || this.drainCooldown > 0) return;
+    this.audio.unlock();
+
+    if (this.form === 'sorrow') {
+      // SORROW [1] · HEAL: Soul Drain (life siphon + Sorrow gain + purple drain tethers)
+      this.drainCooldown = 6.0;
+      this.attackKind = 'drain';
+      this.attackDuration = 0.52;
+      this.attackTimer = 0.52;
+      this.attackHitApplied = false;
+      this.audio.playAbilitySfx('sorrow', 1);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.8, 11.4, 0.6);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd4ff, 1.2, 7.2, 0.44);
+      this.spawnBurst(this.playerPos.x, 1.4, this.playerPos.z, 0xb47bff, 24, 7.4);
+      this.combatLogEvent = 'Soul Drain · Life Siphon';
+    } else {
+      // RUIN [1] · DIRECT: Crimson Lance (piercing high-damage single-target execution thrust)
+      const cost = this.apocalypseActive ? 0 : 18;
+      if (this.sorrow < cost) {
+        this.combatLogEvent = 'Requires 18 Sorrow';
+        return;
+      }
+      this.sorrow = Math.max(0, this.sorrow - cost);
+      this.drainCooldown = 4.2;
+      this.attackKind = 'crimson_lance';
+      this.attackDuration = 0.46;
+      this.attackTimer = 0.46;
+      this.attackHitApplied = true;
+      const aimYaw = this.findRangedAimYaw();
+      this.playerYaw = aimYaw;
+      this.audio.playRuinShatter();
+      this.triggerSlashArc(0, 1.65);
+      const dmg = this.stats.baseDamage * 3.45 * (this.apocalypseActive ? 1.5 : 1.0);
+      this.firePlayerProjectile(aimYaw, dmg, 0xff2848, 42.0, 72, true, true, 'execute');
+      this.firePlayerProjectile(aimYaw, dmg * 0.35, 0xf5be58, 46.0, 28, true, true, 'crit');
+      this.spawnShockwave(
+        this.playerPos.x + Math.sin(aimYaw) * 1.6,
+        this.playerPos.z + Math.cos(aimYaw) * 1.6,
+        0xff2848,
+        0.5,
+        6.2,
+        0.38,
+      );
+      this.spawnBurst(
+        this.playerPos.x + Math.sin(aimYaw) * 2.4,
+        this.playerPos.y + 1.4,
+        this.playerPos.z + Math.cos(aimYaw) * 2.4,
+        0xff3855,
+        28,
+        11.2,
+      );
+      this.shakeStrength = Math.max(this.shakeStrength, 0.58);
+      this.hitstop = 0.055;
+      this.combatLogEvent = 'Crimson Lance · Direct Strike';
+    }
+  }
+
+  public triggerFormSkill2(): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.dialogueOpen || this.skill2Cooldown > 0) return;
+    this.audio.unlock();
+
+    if (this.form === 'sorrow') {
+      // SORROW [2] · CC · PULL: Wailing Chains (TRUE PULL with visible glowing chains + grounds flying foes!)
+      this.skill2Cooldown = 7.0;
+      this.attackKind = 'wailing_chains';
+      this.attackDuration = 0.52;
+      this.attackTimer = 0.52;
+      this.attackHitApplied = true;
+      this.audio.playWailingChains();
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x8f4de6, 15.5, 1.4, 0.58);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.9, 13.0, 0.48);
+      this.spawnBurst(this.playerPos.x, this.playerPos.y + 1.25, this.playerPos.z, 0x8f4de6, 28, 9.2);
+      this.shakeStrength = Math.max(this.shakeStrength, 0.36);
+      let pulled = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        const d = Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z);
+        if (d <= 16.0) {
+          const dmg = this.stats.baseDamage * 1.25 * this.stats.sorrowBonus;
+          this.damageEnemy(e, dmg, 66, false, 'sorrow');
+          _v2.subVectors(this.playerPos, e.pos).setY(0);
+          if (_v2.lengthSq() > 0.01) _v2.normalize();
+          if (e.kind !== 'boss') {
+            e.vel.copy(_v2).multiplyScalar(19.5);
+            e.staggerTimer = Math.max(e.staggerTimer, 0.85);
+            e.rig.bodyPivot.position.y = Math.min(e.rig.bodyPivot.position.y, 0.55);
+            this.activePullTargets = this.activePullTargets.filter((p) => p.enemy.id !== e.id);
+            this.activePullTargets.push({ enemy: e, timer: 0.45 });
+          } else {
+            e.vel.copy(_v2).multiplyScalar(7.2);
+          }
+          e.attackCooldown = Math.max(e.attackCooldown, 1.7);
+          const mat = new THREE.MeshBasicMaterial({
+            color: 0xc292ff,
+            transparent: true,
+            opacity: 0.95,
+            toneMapped: false,
+          });
+          const chainMesh = new THREE.Mesh(this.chainGeo, mat);
+          this.scene.add(chainMesh);
+          this.pullTethers.push({ mesh: chainMesh, enemy: e, life: 0.56, maxLife: 0.56, color: 0xc292ff });
+          this.spawnBurst(e.pos.x, e.rig.bodyPivot.position.y + 1.4, e.pos.z, 0xc292ff, 14, 5.8);
+          pulled++;
+        }
+      }
+      if (pulled > 0) {
+        this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + pulled * 14 * this.stats.sorrowBonus);
+        this.comboCount += pulled;
+        this.comboDisplayTimer = 3.8;
+      }
+      this.combatLogEvent = pulled > 0 ? `Wailing Chains · ${pulled} Pulled & Grounded!` : 'Wailing Chains';
+    } else {
+      // RUIN [2] · TARGETABLE AOE · BREAK: Ruin Shatter (strikes aimed/locked area!)
+      const cost = this.apocalypseActive ? 0 : 16;
+      if (this.sorrow < cost) {
+        this.combatLogEvent = 'Requires 16 Sorrow';
+        return;
+      }
+      this.sorrow = Math.max(0, this.sorrow - cost);
+      this.skill2Cooldown = 5.5;
+      this.attackKind = 'ruin_shatter';
+      this.attackDuration = 0.54;
+      this.attackTimer = 0.54;
+      this.attackHitApplied = true;
+      const targetPt = this.getAbilityTargetPoint(17);
+      this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
+      this.audio.playRuinShatter();
+      this.triggerSlashArc(0.22, 1.55);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xe6294b, 0.9, 11.6, 0.62);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xff7b39, 0.6, 7.8, 0.46);
+      this.spawnBurst(targetPt.x, 1.0, targetPt.z, 0xe6294b, 38, 11.4);
+      this.shakeStrength = Math.max(this.shakeStrength, 0.72);
+      this.hitstop = 0.068;
+      let hitCount = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 10.6 + e.radius) {
+          const dmg = this.stats.baseDamage * 2.45 * (this.apocalypseActive ? 1.45 : 1.0);
+          this.damageEnemy(e, dmg, 95, true, 'crit');
+          hitCount++;
+        }
+      }
+      if (hitCount > 0) {
+        this.comboCount += hitCount;
+        this.comboDisplayTimer = 4.0;
+      }
+      this.combatLogEvent = 'Ruin Shatter · Targeted Blast';
+    }
+  }
+
+  public triggerFormSkill3(): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.dialogueOpen || this.skill3Cooldown > 0) return;
+    this.audio.unlock();
+
+    if (this.form === 'sorrow') {
+      // SORROW [3] · TARGETABLE AOE · SLOW: Frost Tempest (strikes aimed/locked zone & launches 8 radial frost blades!)
+      this.skill3Cooldown = this.skill3MaxCd;
+      this.attackKind = 'tempest';
+      this.attackDuration = 0.54;
+      this.attackTimer = 0.54;
+      this.attackHitApplied = true;
+      const targetPt = this.getAbilityTargetPoint(18);
+      this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
+      this.audio.playSorrowDrain();
+      this.spawnShockwave(targetPt.x, targetPt.z, 0x67d8ff, 0.8, 12.6, 0.66);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xb47bff, 0.5, 8.2, 0.48);
+      this.spawnBurst(targetPt.x, 1.4, targetPt.z, 0x7fd4ff, 36, 10.2);
+      const dmg = this.stats.baseDamage * 1.4 * this.stats.sorrowBonus * (this.apocalypseActive ? 1.4 : 1.0);
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + this.playerYaw;
+        this.firePlayerProjectile(ang, dmg, 0x7fd4ff, 22.0, 28, true, false, 'sorrow', 3.6);
+      }
+      for (const e of this.enemies) {
+        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 10.8 + e.radius) {
+          e.slowTimer = Math.max(e.slowTimer ?? 0, 3.8);
+          this.damageEnemy(e, dmg * 0.85, 36, false, 'sorrow');
+        }
+      }
+      this.combatLogEvent = 'Frost Tempest · Target Chilled';
+    } else {
+      // RUIN [3] · GAP · SLAM: Meteor Leap (soaring forward leap slam with fiery crater shockwave)
+      const cost = this.apocalypseActive ? 0 : 22;
+      if (this.sorrow < cost) {
+        this.combatLogEvent = 'Requires 22 Sorrow';
+        return;
+      }
+      this.sorrow = Math.max(0, this.sorrow - cost);
+      this.skill3Cooldown = this.skill3MaxCd;
+      this.attackKind = 'cataclysm_leap';
+      this.attackDuration = 0.58;
+      this.attackTimer = 0.58;
+      this.attackHitApplied = true;
+      const fwdX = Math.sin(this.playerYaw);
+      const fwdZ = Math.cos(this.playerYaw);
+      this.playerPos.x += fwdX * 8.2;
+      this.playerPos.z += fwdZ * 8.2;
+      this.clampToJourney(this.playerPos, 1.4);
+
+      this.audio.playCataclysmLeap();
+      this.triggerSlashArc(0.08, 1.6);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.8, 10.2, 0.58);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xffaa44, 0.5, 6.8, 0.44);
+      this.spawnBurst(this.playerPos.x, 0.8, this.playerPos.z, 0xff7b39, 36, 10.6);
+      this.spawnBloodDecal(this.playerPos.x, this.playerPos.z, 1.35);
+      this.shakeStrength = Math.max(this.shakeStrength, 0.64);
+      this.hitstop = 0.064;
+      let hitCount = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (e.pos.distanceTo(this.playerPos) <= 9.2 + e.radius) {
+          const dmg = this.stats.baseDamage * 2.55 * (this.apocalypseActive ? 1.45 : 1.0);
+          this.damageEnemy(e, dmg, 72, true, 'execute');
+          hitCount++;
+        }
+      }
+      if (hitCount > 0) {
+        this.comboCount += hitCount;
+        this.comboDisplayTimer = 4.0;
+      }
+      this.combatLogEvent = 'Meteor Leap · Crater Slam';
+    }
+  }
+
+  public triggerFormSkill4(): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.dialogueOpen || this.skill4Cooldown > 0) return;
+    this.audio.unlock();
+
+    if (this.form === 'sorrow') {
+      // SORROW [4] · DASH · HEAL: Veil Step (invulnerable blink + 18% HP heal + chilling echo)
+      this.skill4Cooldown = this.skill4MaxCd;
+      this.invulnTimer = 0.72;
+      this.attackKind = 'veil_step';
+      this.attackDuration = 0.42;
+      this.attackTimer = 0.42;
+      this.attackHitApplied = true;
+      this.audio.playWailingChains();
+      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0x80d4ff, 26, 6.8);
+      this.playerPos.x += Math.sin(this.playerYaw) * 10.2;
+      this.playerPos.z += Math.cos(this.playerYaw) * 10.2;
+      this.clampToJourney(this.playerPos, 1.4);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd4ff, 0.6, 9.2, 0.56);
+      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xb47bff, 30, 8.8);
+      const heal = Math.round(this.stats.maxHp * 0.18);
+      this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+      this.spawnDamageNumber(this.playerPos, `+${heal}`, 'sorrow');
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (e.pos.distanceTo(this.playerPos) <= 8.8 + e.radius) {
+          e.slowTimer = Math.max(e.slowTimer ?? 0, 2.8);
+          this.damageEnemy(e, this.stats.baseDamage * 1.45 * this.stats.sorrowBonus, 44, false, 'sorrow');
+        }
+      }
+      this.combatLogEvent = `Veil Step · +${heal} HP & Evade`;
+    } else {
+      // RUIN [4] · TARGETABLE AOE · STUN: Sovereign Wrath (drops judgment pillar storm right on target area!)
+      const cost = this.apocalypseActive ? 0 : 28;
+      if (this.sorrow < cost) {
+        this.combatLogEvent = 'Requires 28 Sorrow';
+        return;
+      }
+      this.sorrow = Math.max(0, this.sorrow - cost);
+      this.skill4Cooldown = this.skill4MaxCd;
+      this.attackKind = 'sovereign_wrath';
+      this.attackDuration = 0.72;
+      this.attackTimer = 0.72;
+      this.attackHitApplied = true;
+      const targetPt = this.getAbilityTargetPoint(20);
+      this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
+      this.audio.playAbilitySfx('destruction', 4);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xe6294b, 1.0, 15.2, 0.78);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xf5be58, 0.6, 11.2, 0.62);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xffffff, 0.4, 7.2, 0.38);
+      this.spawnBurst(targetPt.x, 1.8, targetPt.z, 0xf5be58, 54, 14.2);
+      this.shakeStrength = Math.max(this.shakeStrength, 0.88);
+      this.hitstop = 0.088;
+      let hitCount = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 13.8 + e.radius) {
+          const dmg = this.stats.baseDamage * 3.25 * (this.apocalypseActive ? 1.5 : 1.0);
+          this.damageEnemy(e, dmg, 120, true, 'execute');
+          e.staggerTimer = Math.max(e.staggerTimer, e.kind === 'boss' ? 1.8 : 2.6);
+          if (e.telegraphRing) {
+            this.scene.remove(e.telegraphRing);
+            e.telegraphRing = null;
+          }
+          hitCount++;
+        }
+      }
+      if (hitCount > 0) {
+        this.comboCount += hitCount;
+        this.comboDisplayTimer = 4.6;
+      }
+      this.combatLogEvent = 'Sovereign Wrath · Stunned!';
+    }
+  }
+
+  public triggerExecuteOrHarvest(): void {
+    if (this.mode !== 'playing' || this.battleEnded) return;
+    this.audio.unlock();
+
+    let harvested = 0;
+    for (let i = this.remnants.length - 1; i >= 0; i--) {
+      const r = this.remnants[i];
+      if (r.pos.distanceTo(this.playerPos) < 13) {
+        this.collectRemnant(i);
+        harvested++;
+      }
+    }
+
+    const target = this.findExecutableEnemy();
+    if (target) {
+      // Cycle 4 distinct brutal long execution cinematics (2.8–3.0s each!)
+      const styleIdx = this.executionStyle;
+      this.executionStyle = (this.executionStyle + 1) % 4;
+      this.executionBeats.clear();
+      const STYLE_LABELS = ['IMPALE & REND', 'GUILLOTINE CLEAVE', 'WHIRLWIND HARVEST', 'SOUL CRUSH'];
+      const execDuration = styleIdx === 1 ? 3.0 : styleIdx === 3 ? 2.9 : 2.75;
+
+      this.invulnTimer = execDuration + 0.35;
+      this.attackKind = 'execute';
+      this.attackDuration = execDuration * 0.65;
+      this.attackTimer = execDuration * 0.65;
+      this.attackHitApplied = true;
+
+      this.execFocusPos.set(target.pos.x, 1.55, target.pos.z);
+      const rollSign = styleIdx % 2 === 0 ? 1 : -1;
+      this.triggerCinematic('execution', execDuration, 0.36, rollSign * (styleIdx === 1 ? 0.11 : 0.08));
+
+      const dirX = target.pos.x - this.playerPos.x;
+      const dirZ = target.pos.z - this.playerPos.z;
+      this.playerYaw = Math.atan2(dirX, dirZ);
+      this.playerPos.set(
+        target.pos.x - Math.sin(this.playerYaw) * 1.9,
+        0,
+        target.pos.z - Math.cos(this.playerYaw) * 1.9,
+      );
+
+      const hasSov4 = this.save.unlockedSkills.includes('sov_4');
+      const heal = Math.round(this.stats.maxHp * (hasSov4 ? 0.26 : 0.18));
+      this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+      this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + 38);
+      const execEssence = Math.round(target.essenceValue * 0.72 * this.stats.harvestBonus);
+      this.sessionEssence += execEssence;
+      this.sessionExecutions++;
+      this.comboCount += 3;
+      this.comboDisplayTimer = 4.8;
+
+      const execDmg = target.kind === 'boss' ? Math.round(this.stats.baseDamage * 4.5) : target.hp + 999;
+      this.spawnBloodDecal(target.pos.x, target.pos.z, 1.85);
+      this.damageEnemy(target, execDmg, 0, true, 'execute');
+      this.audio.playHarvest();
+      this.audio.playHit(true, true);
+      this.spawnShockwave(target.pos.x, target.pos.z, styleIdx === 3 ? 0xb47bff : 0xc8382b, 1.0, 10.5, 0.72);
+      this.spawnBurst(target.pos.x, 1.45, target.pos.z, styleIdx === 3 ? 0xb47bff : 0xc41414, 44, 12.6);
+      this.showBanner(STYLE_LABELS[styleIdx], `+${execEssence} Essence · +${heal} HP`, styleIdx === 3 ? 'sorrow' : 'destruction', 2.4);
+      this.hitstop = 0.085;
+      this.shakeStrength = 0.82;
+      this.combatLogEvent = `${STYLE_LABELS[styleIdx]} · +${execEssence} Essence`;
+      return;
+    }
+
+    const interactable = this.getNearbyInteractable();
+    if (interactable) {
+      const vis = this.shrineVisuals.find((v) => v.id === interactable.id);
+      if (interactable.type === 'sanctuary') {
+        const firstLight = !this.litShrines.has(interactable.id);
+        this.litShrines.add(interactable.id);
+        this.hp = this.stats.maxHp;
+        this.hpGhost = this.hp;
+        this.stamina = this.stats.maxStamina;
+        this.flasks = this.stats.flaskMax;
+        if (vis) {
+          (vis.flame.material as THREE.MeshBasicMaterial).opacity = 0.98;
+          vis.flame.scale.setScalar(1.38);
+          (vis.ring.material as THREE.MeshBasicMaterial).opacity = 0.72;
+          vis.light.intensity = 28;
+        }
+        this.audio.playVictoryBell();
+        this.spawnShockwave(interactable.x, interactable.z, 0xffaa44, 0.9, 8.2, 0.7);
+        this.spawnBurst(interactable.x, 1.4, interactable.z, 0xffb85c, 22, 6.2);
+        this.showBanner(
+          firstLight ? 'SANCTUARY LIT' : 'RESTED AT SANCTUARY',
+          `${interactable.name} · Vitality & Flasks Restored`,
+          'gold',
+          2.6,
+        );
+        this.combatLogEvent = `Sanctuary Restored · ${interactable.name}`;
+      } else if (!this.claimedRelics.has(interactable.id)) {
+        this.claimedRelics.add(interactable.id);
+        const bonus = interactable.essenceBonus ?? 100;
+        this.sessionEssence += bonus;
+        this.sorrow = this.stats.maxSorrow;
+        if (vis) {
+          vis.flame.visible = false;
+          vis.ring.visible = false;
+          vis.light.intensity = 0;
+        }
+        this.audio.playHarvest();
+        this.spawnShockwave(interactable.x, interactable.z, 0xb47bff, 0.9, 7.6, 0.65);
+        this.spawnBurst(interactable.x, 1.6, interactable.z, 0xb47bff, 24, 6.8);
+        this.showBanner('RELIC CLAIMED', `${interactable.name} · +${bonus} Essence`, 'sorrow', 2.8);
+        this.combatLogEvent = `Claimed ${interactable.name} (+${bonus} Essence)`;
+      }
+      this.emitHud();
+      return;
+    }
+
+    const door = this.getNearbyDoor(7.0);
+    if (door && this.doorCooldown <= 0) {
+      this.beginDoorTransition(door);
+      return;
+    }
+
+    if (harvested > 0) {
+      this.audio.playHarvest();
+      this.combatLogEvent = `Harvested ${harvested} remnant${harvested > 1 ? 's' : ''}`;
+    }
+  }
+
+  public triggerApocalypse(): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.apocalypseActive) return;
+    if (this.sorrow < this.stats.maxSorrow * 0.75) {
+      this.combatLogEvent = 'Requires 75% Sorrow';
+      return;
+    }
+    this.audio.unlock();
+    this.apocalypseActive = true;
+    this.apocalypseTime = this.stats.apocalypseDuration;
+    this.apocalypseBeamTimer = 0.25;
+    // Massive Ultimate Empowerment: +35% Max HP & Sorrow, Instant Surge, 1.85x DMG, 55% Armor Reduction, 1.42x Speed!
+    this.apocalypseBonusHp = Math.round(this.stats.maxHp * 0.35);
+    this.apocalypseBonusSorrow = Math.round(this.stats.maxSorrow * 0.35);
+    this.stats.maxHp += this.apocalypseBonusHp;
+    this.stats.maxSorrow += this.apocalypseBonusSorrow;
+    this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.45));
+    this.sorrow = this.stats.maxSorrow;
+    this.applyFormVisuals();
+    this.execFocusPos.set(this.playerPos.x, 1.85, this.playerPos.z);
+    this.triggerCinematic('apocalypse', 1.65, 0.45, -0.04);
+    this.audio.playApocalypse();
+    this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 1.2, 16.0, 0.85);
+    this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xc8382b, 0.8, 12.2, 0.68);
+    this.showBanner('The Mourning Apocalypse', '7 Sigils Unsealed · Power Overwhelming', 'gold', 3.4);
+    this.shakeStrength = 0.85;
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (e.pos.distanceTo(this.playerPos) < 13) {
+        this.damageEnemy(e, this.stats.baseDamage * 2.6, 70, true, 'crit');
+      }
+    }
+  }
+
+  public triggerFlask(): void {
+    if (this.mode !== 'playing' || this.battleEnded || this.flasks <= 0) return;
+    if (this.hp >= this.stats.maxHp) return;
+    this.audio.unlock();
+    this.flasks--;
+    this.attackKind = 'flask';
+    this.attackDuration = 0.5;
+    this.attackTimer = 0.5;
+    this.attackHitApplied = true;
+    const heal = Math.round(this.stats.maxHp * this.stats.flaskHeal);
+    this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+    this.audio.playHarvest();
+    this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x8fa8ff, 0.5, 4.2, 0.52);
+    this.spawnBurst(this.playerPos.x, 1.25, this.playerPos.z, 0xb47bff, 22, 5.8);
+    this.spawnDamageNumber(this.playerPos, `+${heal}`, 'sorrow');
+    this.combatLogEvent = `Vitality Restored (+${heal})`;
+  }
+
+  private triggerSlashArc(tilt: number, scale: number): void {
+    if (!this.slashArcMesh) return;
+    this.slashArcTimer = 0.24;
+    this.slashArcMesh.position.set(this.playerPos.x, 1.38, this.playerPos.z);
+    this.slashArcMesh.rotation.set(-Math.PI / 2, tilt, -this.playerYaw + Math.PI / 2);
+    this.slashArcMesh.scale.setScalar(scale * (this.weapon.reach / 3.9));
+    (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0.92;
+  }
+
+  private findExecutableEnemy(): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestDist = 7.4;
+    for (const e of this.enemies) {
+      const canExec = e.staggerTimer > 0 || (e.kind !== 'boss' && e.hp / e.maxHp <= 0.34);
+      if (!canExec) continue;
+      const d = e.pos.distanceTo(this.playerPos);
+      if (d < bestDist) {
+        bestDist = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private getInputDirection(): THREE.Vector3 {
+    _v1.set(0, 0, 0);
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) _v1.z -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) _v1.z += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) _v1.x -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) _v1.x += 1;
+    if (_v1.lengthSq() > 0) {
+      _v1.normalize();
+      const s = Math.sin(this.camYaw);
+      const c = Math.cos(this.camYaw);
+      const rx = _v1.x * c + _v1.z * s;
+      const rz = -_v1.x * s + _v1.z * c;
+      _v1.set(rx, 0, rz);
+    }
+    return _v1;
+  }
+
+  private resolveAttackHit(): void {
+    const has = (id: string) => this.save.unlockedSkills.includes(id);
+
+    if (this.attackKind === 'light') {
+      const reach = this.weapon.reach + (this.apocalypseActive ? 1.15 : 0);
+      const isFinisher = this.comboStep === 3;
+      const dmgMult =
+        (isFinisher ? 1.62 : this.comboStep === 2 ? 1.24 : 1.0) *
+        (this.form === 'destruction' ? 1.16 : 0.96) *
+        (this.apocalypseActive ? 1.55 : 1.0);
+      const hits: EnemyEntity[] = [];
+      for (const e of this.enemies) {
+        _v2.subVectors(e.pos, this.playerPos).setY(0);
+        const dist = _v2.length();
+        const verticalReachOk = Math.abs(e.rig.bodyPivot.position.y - this.playerPos.y) <= 3.1;
+        if (verticalReachOk && dist <= reach + e.radius) {
+          const angle = Math.atan2(_v2.x, _v2.z);
+          let diff = angle - this.playerYaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) <= this.weapon.arcAngle * (isFinisher ? 1.0 : 0.68) || dist < 2.2) {
+            hits.push(e);
+          }
+        }
+      }
+      if (hits.length > 0) {
+        this.comboCount += hits.length;
+        this.comboDisplayTimer = 3.8;
+        this.hitstop = isFinisher ? 0.062 : this.comboStep === 2 ? 0.044 : 0.03;
+        this.shakeStrength = Math.max(this.shakeStrength, isFinisher ? 0.42 : this.comboStep === 2 ? 0.28 : 0.18);
+        for (const e of hits) {
+          const isCrit = Math.random() < this.stats.critChance;
+          const dmg =
+            this.stats.baseDamage *
+            dmgMult *
+            (isCrit ? 1.65 : 1.0) *
+            (has('dest_4') && (e.staggerTimer > 0 || e.kind === 'boss') ? 1.25 : 1.0);
+          const stagger = (isFinisher ? 34 : this.comboStep === 2 ? 22 : 16) * this.weapon.staggerMult * (1 + this.save.retainerRanks.first_knight * 0.1);
+          this.damageEnemy(e, dmg, stagger, isCrit, isCrit ? 'crit' : 'normal');
+          const sorrowGain =
+            (this.form === 'sorrow' ? 11 : 7) *
+            this.stats.sorrowBonus *
+            (has('sorrow_3') ? 1.18 : 1.0);
+          this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + sorrowGain);
+          if (this.apocalypseActive && has('sorrow_4')) {
+            this.hp = Math.min(this.stats.maxHp, this.hp + 9);
+          }
+        }
+        this.audio.playHit(isFinisher || this.comboStep === 2, hits.length > 1);
+      }
+    } else if (this.attackKind === 'heavy') {
+      const wid = this.weapon.id;
+      const isWhipReap = wid === 'thorn_whip' || wid === 'blood_scythe' || wid === 'void_kusarigama' || wid === 'parasite_symbiote';
+      const isSeismic = wid === 'grave_anchor' || wid === 'cataclysm_maul' || wid === 'blight_censer' || wid === 'ruinbreaker' || wid === 'ribcage_flail';
+      const isPounce = wid === 'nightmare_claws' || wid === 'ashfangs' || wid === 'hollow_fists' || wid === 'iron_tonfa' || wid === 'clockwork_saw';
+      const isStorm = wid === 'eclipse_halberd' || wid === 'plague_halberd' || wid === 'soul_katana';
+      const isCyclone = wid === 'seraph_fan';
+      const radius = (this.weapon.reach + (isSeismic ? 4.4 : isWhipReap ? 5.2 : 3.0)) * (has('dest_3') ? 1.3 : 1.0);
+      const airBonus = !this.isGrounded ? 1.35 : 1.0;
+      const dmgMult =
+        (isSeismic ? 2.85 : isStorm ? 2.6 : 2.35) *
+        airBonus *
+        (this.form === 'destruction' ? 1.28 : 1.0) *
+        (has('dest_1') ? 1.15 : 1.0) *
+        (this.apocalypseActive ? 1.85 : 1.0);
+      const ringColor = this.apocalypseActive ? 0xf52855 : this.form === 'destruction' ? 0xe6294b : 0xb47bff;
+      // Forward lunge for Pounce / Storm / Wave weapons
+      if (isPounce || isStorm) {
+        this.playerVel.x = Math.sin(this.playerYaw) * (isStorm ? 16 : 19);
+        this.playerVel.z = Math.cos(this.playerYaw) * (isStorm ? 16 : 19);
+      } else if (!isWhipReap && !isSeismic && !isCyclone) {
+        // Greatswords launch a traveling sorrow/ruin blade wave!
+        this.firePlayerProjectile(this.playerYaw, this.stats.baseDamage * 1.45, ringColor, 28, 36, true, true, 'sorrow');
+      }
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, ringColor, 0.9, radius, isSeismic ? 0.62 : 0.5);
+      this.audio.playShockwave();
+      this.shakeStrength = isSeismic ? 0.72 : 0.56;
+      this.hitstop = isSeismic ? 0.095 : 0.072;
+
+      let count = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (e.pos.distanceTo(this.playerPos) <= radius + e.radius) {
+          // Whip/Scythe/Cyclone yank enemies inward!
+          if ((isWhipReap || isCyclone) && e.kind !== 'boss') {
+            this.activePullTargets.push({ enemy: e, timer: 0.35 });
+          }
+          // Heavy RMB always breaks active enemy shields!
+          if (e.shieldActive) {
+            e.shieldActive = false;
+            e.shieldTimer = 4.5;
+            e.staggerTimer = Math.max(e.staggerTimer, 1.8);
+            this.spawnDamageNumber(e.pos, 'GUARD BREAK', 'crit');
+          }
+          const isCrit = Math.random() < this.stats.critChance + (isStorm ? 0.25 : 0.12);
+          const dmg =
+            this.stats.baseDamage *
+            dmgMult *
+            (isCrit ? 1.55 : 1.0) *
+            (has('dest_4') && (e.staggerTimer > 0 || e.kind === 'boss') ? 1.25 : 1.0);
+          const stagger = (isSeismic ? 88 : 54) * this.weapon.staggerMult * (has('dest_2') ? 1.35 : 1.0);
+          this.damageEnemy(e, dmg, stagger, isCrit, 'crit');
+          count++;
+        }
+      }
+      if (count > 0) {
+        this.comboCount += count;
+        this.comboDisplayTimer = 4.0;
+        this.combatLogEvent = isSeismic ? 'Seismic Drop!' : isWhipReap ? 'Reaper Lash!' : isPounce ? 'Predator Pounce!' : isStorm ? 'Storm Pierce!' : isCyclone ? 'Tempest Cyclone!' : 'Sovereign Cleave!';
+      }
+    } else if (this.attackKind === 'drain') {
+      const hasSorrow2 = has('sorrow_2');
+      let totalHeal = 0;
+      let totalSorrow = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (e.pos.distanceTo(this.playerPos) <= 11.4 + e.radius) {
+          const dmg = this.stats.baseDamage * 1.05 * this.stats.sorrowBonus;
+          this.damageEnemy(e, dmg, 14, false, 'sorrow');
+          totalHeal += hasSorrow2 ? 38 : 28;
+          totalSorrow += 18 * this.stats.sorrowBonus;
+          this.spawnBurst(e.pos.x, e.rig.bodyPivot.position.y + 1.3, e.pos.z, 0xb47bff, 10, 5.8);
+          const sMat = new THREE.MeshBasicMaterial({ color: 0xd09eff, transparent: true, opacity: 0.92, toneMapped: false });
+          const sMesh = new THREE.Mesh(this.chainGeo, sMat);
+          this.scene.add(sMesh);
+          this.pullTethers.push({ mesh: sMesh, enemy: e, life: 0.48, maxLife: 0.48, color: 0xd09eff });
+        }
+      }
+      if (totalHeal > 0) {
+        this.hp = Math.min(this.stats.maxHp, this.hp + totalHeal);
+        this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + totalSorrow);
+        this.spawnDamageNumber(this.playerPos, `+${totalHeal}`, 'sorrow');
+        this.combatLogEvent = `Soul Drain · +${totalHeal} Vitality`;
+      }
+    }
+  }
+
+  private damageEnemy(
+    e: EnemyEntity,
+    rawDmg: number,
+    stagger: number,
+    crit: boolean,
+    tone: FloatingDamageNumber['tone'] = 'normal',
+  ): void {
+    let amount = Math.round(rawDmg);
+    if (!e.aggro) {
+      if (e.kind === 'boss') this.awakenBoss(e);
+      else e.aggro = true;
+    }
+    // Shield-blocking enemies mitigate light frontal strikes with metallic sparks & clang!
+    if (e.shieldActive && tone !== 'execute' && tone !== 'crit' && stagger < 45) {
+      const toPlayerX = this.playerPos.x - e.pos.x;
+      const toPlayerZ = this.playerPos.z - e.pos.z;
+      const dot = (Math.sin(e.yaw) * toPlayerX + Math.cos(e.yaw) * toPlayerZ) / Math.max(0.01, Math.hypot(toPlayerX, toPlayerZ));
+      if (dot > 0.25) {
+        amount = Math.max(1, Math.round(amount * 0.38));
+        this.audio.playShieldClang();
+        this.spawnBurst(e.pos.x + Math.sin(e.yaw) * 0.7, 1.4, e.pos.z + Math.cos(e.yaw) * 0.7, 0xffd27a, 10, 6.2);
+      }
+    }
+    e.hp -= amount;
+    e.hitFlash = 0.14;
+    e.poise -= stagger;
+    this.spawnDamageNumber(e.pos, `${amount}`, tone);
+
+    if (e.poise <= 0 && e.staggerTimer <= 0 && e.hp > 0) {
+      e.staggerTimer = e.kind === 'boss' ? 3.2 : 2.8;
+      e.poise = e.maxPoise;
+      if (e.telegraphRing) {
+        this.scene.remove(e.telegraphRing);
+        e.telegraphRing = null;
+      }
+      e.state = 'recover';
+      this.spawnBurst(e.pos.x, 1.75, e.pos.z, 0xf5be58, 16, 6.5);
+    }
+
+    _v3.subVectors(e.pos, this.playerPos).setY(0).normalize();
+    const kb = e.kind === 'boss' ? 2.0 : 5.4;
+    e.vel.addScaledVector(_v3, kb);
+
+    this.spawnBurst(e.pos.x, 1.3, e.pos.z, crit ? 0xf5be58 : 0xa31412, crit ? 16 : 9, 7.2);
+    if (crit || tone === 'execute') {
+      this.spawnBloodDecal(e.pos.x, e.pos.z, 0.78);
+    }
+
+    // 4-phase Demon Emperor progression
+    if (e.kind === 'boss' && this.region.isFinalBoss && e.hp > 0) {
+      const ratio = e.hp / e.maxHp;
+      const targetPhase = ratio < 0.25 ? 3 : ratio < 0.5 ? 2 : ratio < 0.75 ? 1 : 0;
+      if (targetPhase > e.bossPhase) {
+        e.bossPhase = targetPhase;
+        this.audio.playBossRoar();
+        this.spawnShockwave(e.pos.x, e.pos.z, targetPhase === 3 ? 0xc8382b : 0xf5be58, 1.6, 16, 0.9);
+        this.bossFocusPos.set(e.pos.x, 2.5, e.pos.z);
+        this.triggerCinematic('phase_shift', 1.55, 0.36, 0.045);
+        this.shakeStrength = 0.8;
+        this.showBanner(
+          this.region.bossName,
+          this.region.phases![targetPhase],
+          targetPhase === 3 ? 'destruction' : 'gold',
+          3.6,
+        );
+        if (targetPhase === 3) {
+          e.rig.accentMat.color.setHex(0xe84026);
+          e.rig.accentMat.emissive.setHex(0xc8382b);
+          e.rig.accentMat.emissiveIntensity = 4.2;
+          this.sorrow = this.stats.maxSorrow;
+          this.combatLogEvent = 'The Mourning Apocalypse is ready';
+        }
+      }
+    }
+
+    if (e.hp <= 0) {
+      this.killEnemy(e);
+    }
+  }
+
+  private killEnemy(e: EnemyEntity): void {
+    const idx = this.enemies.indexOf(e);
+    if (idx === -1) return;
+    this.enemies.splice(idx, 1);
+    this.scene.remove(e.rig.root);
+    if (e.telegraphRing) this.scene.remove(e.telegraphRing);
+
+    this.sessionKills++;
+    const ess = Math.round(e.essenceValue * this.stats.harvestBonus);
+    this.sessionEssence += ess;
+    this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + (e.kind === 'boss' ? 40 : 12));
+
+    this.spawnBloodDecal(e.pos.x, e.pos.z, e.kind === 'boss' ? 1.9 : 1.05);
+    this.spawnBurst(e.pos.x, 1.25, e.pos.z, 0xb01512, e.kind === 'boss' ? 48 : 22, 9.2);
+    this.spawnBurst(e.pos.x, 1.45, e.pos.z, 0xb47bff, e.kind === 'boss' ? 28 : 11, 6.5);
+
+    const orb = new THREE.Mesh(
+      this.orbGeo,
+      new THREE.MeshBasicMaterial({
+        color: e.kind === 'boss' ? 0xf5be58 : 0xb47bff,
+        toneMapped: false,
+      }),
+    );
+    orb.position.set(e.pos.x, 0.9, e.pos.z);
+    this.scene.add(orb);
+    this.remnants.push({
+      mesh: orb,
+      pos: orb.position,
+      essence: Math.round(e.essenceValue * 0.45 * this.stats.harvestBonus),
+      sorrow: 18,
+      heal: 22,
+      life: 16,
+      bobPhase: Math.random() * 6,
+    });
+
+    if (e.kind === 'boss') {
+      this.bossDefeated = true;
+      this.cinematicBars = 1.0;
+      this.hitstop = 0.14;
+      this.shakeStrength = 0.85;
+      this.finishBattle(true);
+    }
+  }
+
+  private collectRemnant(index: number): void {
+    const r = this.remnants[index];
+    this.remnants.splice(index, 1);
+    this.scene.remove(r.mesh);
+    this.sessionEssence += r.essence;
+    this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + r.sorrow);
+    this.hp = Math.min(this.stats.maxHp, this.hp + r.heal);
+  }
+
+  private finishBattle(victory: boolean): void {
+    if (this.battleEnded) return;
+    this.battleEnded = true;
+    this.mode = 'paused';
+    this.keys.clear();
+
+    if (victory) {
+      this.audio.playVictoryBell();
+    }
+
+    const firstClear = victory && !this.save.conqueredRegions.includes(this.region.id);
+    const totalEssence = Math.round(
+      this.sessionEssence + (victory ? this.region.essenceReward * (firstClear ? 1.0 : 0.45) : 0),
+    );
+    const xpEarned = victory
+      ? Math.round(160 + this.region.recommendedLevel * 65 + this.sessionKills * 12)
+      : Math.round(this.sessionKills * 10);
+
+    this.callbacks.onBattleEnd({
+      regionId: this.region.id,
+      victory,
+      kills: this.sessionKills,
+      executions: this.sessionExecutions,
+      essenceEarned: totalEssence,
+      xpEarned,
+      firstClear,
+      fragmentEarned: firstClear ? this.region.fragmentName : null,
+      leveledUp: false,
+      levelsGained: 0,
+      isFinalVictory: victory && !!this.region.isFinalBoss,
+    });
+  }
+
+  private spawnShockwave(
+    x: number,
+    z: number,
+    color: number,
+    startScale: number,
+    endScale: number,
+    duration: number,
+  ): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(this.ringGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.14, z);
+    mesh.scale.setScalar(startScale);
+    this.scene.add(mesh);
+    this.shockwaves.push({ mesh, life: duration, maxLife: duration, startScale, endScale });
+  }
+
+  private spawnBurst(x: number, y: number, z: number, color: number, count: number, speed: number): void {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 });
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(this.particleGeo, mat);
+      m.position.set(x, y, z);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.35 + Math.random() * 0.8) * speed;
+      this.scene.add(m);
+      this.particles.push({
+        mesh: m,
+        vel: new THREE.Vector3(Math.cos(ang) * spd, 2.4 + Math.random() * 5.2, Math.sin(ang) * spd),
+        life: 0.35 + Math.random() * 0.45,
+        maxLife: 0.8,
+        gravity: 14.2,
+        scaleStart: 0.72 + Math.random() * 0.95,
+        scaleEnd: 0.05,
+      });
+    }
+  }
+
+  private damagePlayer(raw: number): void {
+    if (this.dodgeTimer > 0.04 || this.invulnTimer > 0 || this.battleEnded) return;
+
+    // 1. PERFECT PARRY (timed guard raise)
+    if ((this.isBlocking || this.blockHeld) && this.parryWindow > 0 && this.guardBreakTimer <= 0) {
+      this.parryWindow = 0;
+      this.parryFlash = 1.0;
+      this.hitstop = 0.11;
+      this.shakeStrength = Math.max(this.shakeStrength, 0.58);
+      this.stamina = Math.min(this.stats.maxStamina, this.stamina + 26);
+      this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + 22);
+      this.execFocusPos.set(this.playerPos.x, 1.55, this.playerPos.z);
+      this.triggerCinematic('parry', 0.56, 0.32, 0.04);
+      this.audio.playParry();
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.8, 7.6, 0.46);
+      this.spawnBurst(this.playerPos.x, 1.45, this.playerPos.z, 0xf5be58, 28, 9.8);
+      this.spawnDamageNumber(this.playerPos, 'PARRY', 'crit');
+      this.showBanner('PARRIED', 'Poise Shattered', 'gold', 1.3);
+      this.combatLogEvent = 'Perfect Parry · Enemy Staggered (V)';
+
+      // Stagger closest enemy within counter range
+      let closest: EnemyEntity | null = null;
+      let bestDist = 7.5;
+      for (const e of this.enemies) {
+        const d = e.pos.distanceTo(this.playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          closest = e;
+        }
+      }
+      if (closest) {
+        closest.staggerTimer = closest.kind === 'boss' ? 2.6 : 3.2;
+        closest.poise = closest.maxPoise;
+        closest.state = 'recover';
+        if (closest.telegraphRing) {
+          this.scene.remove(closest.telegraphRing);
+          closest.telegraphRing = null;
+        }
+        this.spawnBurst(closest.pos.x, 1.5, closest.pos.z, 0xf5be58, 18, 7.2);
+      }
+      return;
+    }
+
+    // 2. STANDARD BLOCK (absorbs 80% damage at cost of stamina)
+    if (this.isBlocking && this.guardBreakTimer <= 0) {
+      const chipDmg = Math.max(2, Math.round(raw * 0.2));
+      const stamCost = Math.min(this.stamina, Math.max(14, raw * 1.15));
+      this.stamina = Math.max(0, this.stamina - stamCost);
+      this.staminaGhostDelay = 0.35;
+      this.hp = Math.max(1, this.hp - chipDmg);
+      this.hpGhostDelay = 0.45;
+      this.shakeStrength = Math.max(this.shakeStrength, 0.26);
+      this.audio.playBlock();
+      this.spawnBurst(
+        this.playerPos.x + Math.sin(this.playerYaw) * 0.7,
+        1.42,
+        this.playerPos.z + Math.cos(this.playerYaw) * 0.7,
+        0xffe4b3,
+        16,
+        7.5,
+      );
+      this.spawnDamageNumber(this.playerPos, `BLOCK -${chipDmg}`, 'sorrow');
+      this.combatLogEvent = 'Attack Blocked';
+
+      if (this.stamina <= 0) {
+        this.guardBreakTimer = 0.85;
+        this.isBlocking = false;
+        this.blockHeld = false;
+        this.showBanner('GUARD BROKEN', 'Recover Your Stance', 'destruction', 1.4);
+      }
+      return;
+    }
+
+    // 3. Direct Hit (Apocalypse empowers defense heavily: 55% reduced damage taken!)
+    const mitigation = this.stats.armorReduction + (this.apocalypseActive ? 0.55 : 0);
+    const dmg = Math.max(2, Math.round(raw * (1 - Math.min(0.85, mitigation))));
+    this.hp = Math.max(0, this.hp - dmg);
+    this.hpGhostDelay = 0.55;
+    this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + 9);
+    this.playerHitFlash = 0.3;
+    this.shakeStrength = Math.max(this.shakeStrength, 0.48);
+    this.spawnDamageNumber(this.playerPos, `-${dmg}`, 'player');
+    this.audio.playPlayerHurt();
+    this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xb81d18, 12, 6.0);
+
+    if (this.hp <= 0) {
+      this.finishBattle(false);
+    }
+  }
+
+  private stepSimulation(dt: number): void {
+    this.elapsed += dt;
+
+    // Animate storm sky shader
+    if (this.skyDome) {
+      (this.skyDome.material as THREE.ShaderMaterial).uniforms.uTime.value = this.elapsed;
+    }
+
+    // Flicker braziers
+    for (let i = 0; i < this.flames.length; i++) {
+      const f = this.flames[i];
+      const s = 0.88 + Math.sin(this.elapsed * 10 + i * 2.1) * 0.16;
+      f.scale.set(1, s, 1);
+    }
+    for (let i = 0; i < this.brazierLights.length; i++) {
+      this.brazierLights[i].intensity = 15 + Math.sin(this.elapsed * 8 + i * 1.9) * 3.8;
+    }
+
+    // Drift haunted ground mist sheets
+    for (let i = 0; i < this.mistPlanes.length; i++) {
+      const m = this.mistPlanes[i];
+      m.position.x = m.userData.baseX + Math.sin(this.elapsed * m.userData.speed + m.userData.phase) * 3.2;
+      m.rotation.z = Math.sin(this.elapsed * 0.08 + i) * 0.14;
+    }
+
+    // Sway banners, cages, censers & floating orbs
+    for (let i = 0; i < this.animatedProps.length; i++) {
+      const ap = this.animatedProps[i];
+      if (ap.kind === 'banner') {
+        ap.obj.rotation.x = (ap.baseRotX ?? 0) + Math.sin(this.elapsed * 1.9 + ap.phase) * 0.085;
+      } else if (ap.kind === 'cage' || ap.kind === 'censer') {
+        ap.obj.rotation.z = (ap.baseRotZ ?? 0) + Math.sin(this.elapsed * 1.15 + ap.phase) * 0.075;
+        ap.obj.rotation.x = (ap.baseRotX ?? 0) + Math.cos(this.elapsed * 0.9 + ap.phase) * 0.04;
+      } else if (ap.kind === 'orb' || ap.kind === 'bob') {
+        ap.obj.position.y = (ap.baseY ?? ap.obj.position.y) + Math.sin(this.elapsed * 2.2 + ap.phase) * (ap.amp ?? 0.24);
+        ap.obj.rotation.y += dt * 1.1;
+      } else if (ap.kind === 'spin') {
+        ap.obj.rotation.z += dt * (ap.amp ?? 0.6);
+        ap.obj.rotation.y += dt * 0.45;
+      }
+    }
+
+    // Animate shrine flames & rings
+    for (let i = 0; i < this.shrineVisuals.length; i++) {
+      const sv = this.shrineVisuals[i];
+      if (!sv.flame.visible) continue;
+      const isLit = this.litShrines.has(sv.id);
+      sv.flame.rotation.y += dt * (isLit ? 2.4 : 1.1);
+      sv.flame.position.y =
+        (sv.id.startsWith('shrine_') ? 1.05 : 1.72) + Math.sin(this.elapsed * 3.4 + i) * 0.11;
+      sv.ring.scale.setScalar(1 + Math.sin(this.elapsed * 2.8 + i) * 0.06);
+    }
+
+    // Animate glowing Passage / Door portals
+    for (let i = 0; i < this.doorVisuals.length; i++) {
+      const dv = this.doorVisuals[i];
+      const veilMat = dv.veil.material as THREE.MeshBasicMaterial;
+      const ringMat = dv.ring.material as THREE.MeshBasicMaterial;
+      const pulse = 0.5 + Math.sin(this.elapsed * 3.1 + i * 1.4) * 0.5;
+      veilMat.opacity = 0.2 + pulse * 0.16;
+      ringMat.opacity = 0.48 + pulse * 0.32;
+      dv.ring.scale.setScalar(0.96 + pulse * 0.08);
+      dv.light.intensity = 11 + pulse * 8;
+    }
+
+    // Center atmospheric sky/ash/embers around the player inside the active zone
+    if (this.skyDome) {
+      this.skyDome.position.set(this.playerPos.x, 0, this.playerPos.z);
+    }
+    if (this.ashPoints) {
+      this.ashPoints.position.set(this.playerPos.x, 0, this.playerPos.z);
+      const attr = this.ashPoints.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < attr.count; i++) {
+        let y = attr.getY(i) - dt * 0.9;
+        let x = attr.getX(i) + Math.sin(this.elapsed * 0.75 + i) * dt * 0.35;
+        if (y < 0) y = 20;
+        if (x > 31) x = -31;
+        attr.setXY(i, x, y);
+      }
+      attr.needsUpdate = true;
+    }
+    if (this.emberPoints) {
+      this.emberPoints.position.set(this.playerPos.x, 0, this.playerPos.z);
+      const attr = this.emberPoints.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < attr.count; i++) {
+        let y = attr.getY(i) + dt * (1.2 + (i % 5) * 0.25);
+        let x = attr.getX(i) + Math.cos(this.elapsed * 1.1 + i) * dt * 0.4;
+        if (y > 14) y = 0.2;
+        if (x > 26) x = -26;
+        attr.setXY(i, x, y);
+      }
+      attr.needsUpdate = true;
+    }
+
+    // Keep shadow map frustum tightly centered on the Sovereign across the whole expedition
+    this.keyLight.position.set(this.playerPos.x + 14, 24, this.playerPos.z + 15);
+    this.keyLight.target.position.copy(this.playerPos);
+
+    if (this.mode === 'title') {
+      // Dramatic framing inside circular Throne Sanctum showcasing face, crown, crimson eyes, armor & chains
+      const orbitA = Math.sin(this.elapsed * 0.16) * 0.85;
+      this.playerPos.set(0, 0, 8);
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = 0.28 + Math.sin(this.elapsed * 0.18) * 0.22;
+      this.animatePlayerPose(dt, 0);
+
+      this.camera.position.set(
+        Math.sin(orbitA) * 5.2 + 1.6,
+        2.15 + Math.sin(this.elapsed * 0.35) * 0.14,
+        8 + Math.cos(orbitA) * 5.2,
+      );
+      this.camera.lookAt(0.35, 1.88, 7.8);
+      return;
+    }
+
+    if (this.mode !== 'playing' || this.dialogueOpen) return;
+
+    // Smooth cinematic letterbox, slow-motion timeScale damping & boss intro timers (unscaled real time)
+    const rawDt = dt;
+    if (this.cinematicTimer > 0) {
+      this.cinematicTimer = Math.max(0, this.cinematicTimer - rawDt);
+      if (this.cinematicTimer === 0) {
+        this.cinematicType = 'none';
+        this.cinematicTarget = 0;
+      }
+    }
+    if (this.invulnTimer > 0) {
+      this.invulnTimer = Math.max(0, this.invulnTimer - rawDt);
+    }
+    if (this.bossIntroTimer > 0) {
+      this.bossIntroTimer = Math.max(0, this.bossIntroTimer - rawDt);
+      const bp = 1 - this.bossIntroTimer / Math.max(0.01, this.cinematicDuration);
+      const introBoss = this.enemies.find((e) => e.kind === 'boss');
+      if (introBoss) {
+        // Choreograph dramatic boss awakening roar -> weapon raise -> crater slam!
+        if (bp < 0.36) {
+          const rise = bp / 0.36;
+          introBoss.rig.rightArm.rotation.set(-2.3 * rise, 0.22, 0.65 * rise);
+          introBoss.rig.leftArm.rotation.set(-2.3 * rise, -0.22, -0.65 * rise);
+          introBoss.rig.bodyPivot.rotation.x = -0.26 * rise;
+        } else if (bp < 0.66) {
+          const hold = (bp - 0.36) / 0.3;
+          introBoss.rig.rightArm.rotation.set(-2.3 - Math.sin(hold * Math.PI * 2) * 0.2, 0.25, 0.72);
+          introBoss.rig.leftArm.rotation.set(-2.3 + Math.sin(hold * Math.PI * 2) * 0.2, -0.25, -0.72);
+          introBoss.rig.bodyPivot.rotation.x = -0.3;
+        } else {
+          const slam = Math.min(1, (bp - 0.66) / 0.14);
+          introBoss.rig.rightArm.rotation.set(-2.3 + slam * 2.8, 0.1, 0.2);
+          introBoss.rig.leftArm.rotation.set(-2.3 + slam * 2.8, -0.1, -0.2);
+          introBoss.rig.bodyPivot.rotation.x = -0.3 + slam * 0.56;
+        }
+        if (bp >= 0.36 && this.bossIntroBeat < 1) {
+          this.bossIntroBeat = 1;
+          this.audio.playBossRoar();
+          this.spawnShockwave(introBoss.pos.x, introBoss.pos.z, this.region.bossAccent, 1.5, 20, 0.95);
+          this.shakeStrength = Math.max(this.shakeStrength, 0.55);
+        }
+        if (bp >= 0.68 && this.bossIntroBeat < 2) {
+          this.bossIntroBeat = 2;
+          this.audio.playShockwave();
+          this.spawnShockwave(introBoss.pos.x, introBoss.pos.z, 0xf5be58, 1.4, 24, 1.05);
+          this.spawnBurst(introBoss.pos.x, 1.2, introBoss.pos.z, this.region.bossAccent, 60, 14.5);
+          this.shakeStrength = Math.max(this.shakeStrength, 1.05);
+          this.hitstop = 0.06;
+        }
+      }
+    }
+    if (this.executionCamTimer > 0) {
+      this.executionCamTimer = Math.max(0, this.executionCamTimer - rawDt);
+      if (this.cinematicType === 'execution') {
+        const ep = 1 - this.executionCamTimer / Math.max(0.01, this.cinematicDuration);
+        const sColor = ((this.executionStyle + 3) % 4) === 3 ? 0xb47bff : 0xe6294b;
+        if (ep >= 0.28 && !this.executionBeats.has(1)) {
+          this.executionBeats.add(1);
+          this.audio.playHit(true, false);
+          this.spawnShockwave(this.execFocusPos.x, this.execFocusPos.z, sColor, 0.6, 8.2, 0.48);
+          this.spawnBurst(this.execFocusPos.x, 1.55, this.execFocusPos.z, sColor, 34, 11.2);
+          this.shakeStrength = Math.max(this.shakeStrength, 0.65);
+          this.hitstop = 0.05;
+        }
+        if (ep >= 0.56 && !this.executionBeats.has(2)) {
+          this.executionBeats.add(2);
+          this.audio.playShockwave();
+          this.spawnBloodDecal(this.execFocusPos.x, this.execFocusPos.z, 2.0);
+          this.spawnShockwave(this.execFocusPos.x, this.execFocusPos.z, 0xf5be58, 0.8, 11.8, 0.62);
+          this.spawnBurst(this.execFocusPos.x, 1.75, this.execFocusPos.z, 0xff2848, 46, 13.8);
+          this.shakeStrength = Math.max(this.shakeStrength, 0.92);
+          this.hitstop = 0.065;
+        }
+        if (ep >= 0.8 && !this.executionBeats.has(3)) {
+          this.executionBeats.add(3);
+          this.audio.playHarvest();
+          this.spawnShockwave(this.execFocusPos.x, this.execFocusPos.z, sColor, 1.0, 14.0, 0.72);
+          this.spawnBurst(this.execFocusPos.x, 1.9, this.execFocusPos.z, 0xf5be58, 38, 12.2);
+          this.shakeStrength = Math.max(this.shakeStrength, 0.78);
+        }
+      }
+    }
+    if (this.bossRevealHeight > 0) {
+      this.bossRevealHeight = Math.max(0, this.bossRevealHeight - rawDt * 0.24);
+      const boss = this.enemies.find((e) => e.kind === 'boss');
+      if (boss) {
+        const eased = Math.pow(this.bossRevealHeight, 2);
+        boss.rig.root.position.y = eased * 5.2;
+        if (this.bossRevealHeight === 0) {
+          boss.rig.root.position.y = 0;
+          this.spawnShockwave(boss.pos.x, boss.pos.z, this.region.bossAccent, 1.5, 18, 0.8);
+          this.shakeStrength = Math.max(this.shakeStrength, 0.75);
+        }
+      }
+    }
+    this.timeScale = THREE.MathUtils.damp(this.timeScale, this.timeScaleTarget, 3.8, rawDt);
+    this.cinematicBars = THREE.MathUtils.damp(this.cinematicBars, this.cinematicTarget, 6.2, rawDt);
+    this.camRoll = THREE.MathUtils.damp(this.camRoll, 0, 4.8, rawDt);
+
+    const simDt = rawDt * THREE.MathUtils.clamp(this.timeScale, 0.18, 1.0);
+
+    if (this.hitstop > 0) {
+      this.hitstop = Math.max(0, this.hitstop - rawDt);
+      this.updateCamera(rawDt);
+      return;
+    }
+
+    dt = simDt;
+
+    if (this.bannerTimer > 0) this.bannerTimer = Math.max(0, this.bannerTimer - rawDt);
+    if (this.comboResetTimer > 0) this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
+    if (this.comboDisplayTimer > 0) {
+      this.comboDisplayTimer = Math.max(0, this.comboDisplayTimer - dt);
+      if (this.comboDisplayTimer === 0) this.comboCount = 0;
+    }
+    if (this.dodgeCooldown > 0) this.dodgeCooldown -= dt;
+    if (this.drainCooldown > 0) this.drainCooldown = Math.max(0, this.drainCooldown - dt);
+    if (this.skill2Cooldown > 0) this.skill2Cooldown = Math.max(0, this.skill2Cooldown - dt);
+    if (this.skill3Cooldown > 0) this.skill3Cooldown = Math.max(0, this.skill3Cooldown - dt);
+    if (this.skill4Cooldown > 0) this.skill4Cooldown = Math.max(0, this.skill4Cooldown - dt);
+    if (this.heavyCooldown > 0) this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
+    if (this.playerHitFlash > 0) this.playerHitFlash = Math.max(0, this.playerHitFlash - dt);
+
+    if (this.doorCooldown > 0) this.doorCooldown = Math.max(0, this.doorCooldown - dt);
+
+    // Handle smooth black zone fade transition between connected rooms/doors
+    if (this.transitionPhase === 'out' && this.pendingTransitionDoor) {
+      this.zoneFadeAlpha = Math.min(1, this.zoneFadeAlpha + dt * 4.0);
+      if (this.zoneFadeAlpha >= 1) {
+        this.completeDoorSwap(this.pendingTransitionDoor);
+      }
+      this.emitHud();
+      return;
+    } else if (this.transitionPhase === 'in') {
+      this.zoneFadeAlpha = Math.max(0, this.zoneFadeAlpha - dt * 3.0);
+      if (this.zoneFadeAlpha <= 0) {
+        this.transitionPhase = 'none';
+      }
+    }
+
+    // Consistent kingdom background music — NEVER interrupted by minor enemy aggro (only Boss or Apocalypse!)
+    const musicBoss = this.enemies.find((e) => e.kind === 'boss' && e.aggro);
+    this.audio.setMusicMode(
+      this.apocalypseActive
+        ? 'apocalypse'
+        : this.bossAggroed && this.currentZoneId === this.layout.bossZoneId
+        ? musicBoss && musicBoss.bossPhase >= 2
+          ? 'boss_phase2'
+          : 'boss'
+        : 'explore',
+    );
+
+    if (!this.isSprinting && !this.isBlocking) {
+      this.stamina = Math.min(this.stats.maxStamina, this.stamina + this.stats.staminaRegen * dt);
+    }
+    if (this.stats.hpRegen > 0 && this.hp > 0) {
+      this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.hpRegen * dt);
+    }
+
+    if (this.apocalypseActive) {
+      this.apocalypseTime -= dt;
+      this.playerRig.apocalypseHalo.rotation.z += dt * 2.4;
+      // Orbit 7 glowing sigil circles around the Sovereign!
+      const sigils = this.playerRig.apocalypseSigils;
+      for (let si = 0; si < sigils.length; si++) {
+        const sg = sigils[si];
+        const ang = this.elapsed * 1.45 + (si / 7) * Math.PI * 2;
+        const rad = 2.65 + Math.sin(this.elapsed * 3.1 + si) * 0.22;
+        sg.position.set(Math.cos(ang) * rad, 2.15 + Math.sin(this.elapsed * 2.6 + si * 0.9) * 0.42, Math.sin(ang) * rad);
+        sg.lookAt(this.camera.position);
+        sg.rotation.z += dt * 2.2;
+      }
+      // Automatically fire 7 targeting energy beams from the orbiting sigils!
+      this.apocalypseBeamTimer -= dt;
+      if (this.apocalypseBeamTimer <= 0 && this.enemies.length > 0) {
+        this.apocalypseBeamTimer = 0.92;
+        this.audio.playApocalypseBeam();
+        const beamColors = [0xf5be58, 0xf52855, 0xc47bff, 0xff6238, 0x7ef2ff, 0xf5be58, 0xe6294b];
+        for (let si = 0; si < sigils.length; si++) {
+          const target = this.enemies[si % this.enemies.length];
+          if (!target) continue;
+          const origin = new THREE.Vector3();
+          sigils[si].getWorldPosition(origin);
+          const end = new THREE.Vector3(target.pos.x, target.rig.bodyPivot.position.y + 1.4, target.pos.z);
+          const delta = new THREE.Vector3().subVectors(end, origin);
+          const len = Math.max(0.5, delta.length());
+          const bGeo = new THREE.CylinderGeometry(0.085, 0.12, len, 6);
+          const bMat = new THREE.MeshBasicMaterial({ color: beamColors[si % beamColors.length], transparent: true, opacity: 0.94, blending: THREE.AdditiveBlending, toneMapped: false });
+          const beam = new THREE.Mesh(bGeo, bMat);
+          beam.position.copy(origin).addScaledVector(delta, 0.5);
+          beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.clone().normalize());
+          this.scene.add(beam);
+          this.apocalypseBeams.push({ mesh: beam, life: 0.24, maxLife: 0.24 });
+          this.damageEnemy(target, this.stats.baseDamage * 0.58, 12, si === 0, 'sorrow');
+          this.spawnBurst(end.x, end.y, end.z, beamColors[si % beamColors.length], 4, 4.8);
+        }
+      }
+      if (this.apocalypseTime <= 0) {
+        this.apocalypseActive = false;
+        this.stats.maxHp = Math.max(100, this.stats.maxHp - this.apocalypseBonusHp);
+        this.stats.maxSorrow = Math.max(50, this.stats.maxSorrow - this.apocalypseBonusSorrow);
+        this.hp = Math.min(this.hp, this.stats.maxHp);
+        this.sorrow = Math.min(this.sorrow, this.stats.maxSorrow);
+        this.apocalypseBonusHp = 0;
+        this.apocalypseBonusSorrow = 0;
+        this.applyFormVisuals();
+      }
+    }
+    // Fade & dispose active Apocalypse beams
+    for (let bi = this.apocalypseBeams.length - 1; bi >= 0; bi--) {
+      const b = this.apocalypseBeams[bi];
+      b.life -= dt;
+      if (b.life <= 0) {
+        this.scene.remove(b.mesh);
+        b.mesh.geometry.dispose();
+        (b.mesh.material as THREE.Material).dispose();
+        this.apocalypseBeams.splice(bi, 1);
+      } else {
+        (b.mesh.material as THREE.MeshBasicMaterial).opacity = b.life / b.maxLife;
+        b.mesh.scale.set(b.life / b.maxLife, 1, b.life / b.maxLife);
+      }
+    }
+
+    if (this.parryWindow > 0) this.parryWindow = Math.max(0, this.parryWindow - dt);
+    if (this.parryFlash > 0) this.parryFlash = Math.max(0, this.parryFlash - dt * 2.4);
+    if (this.guardBreakTimer > 0) this.guardBreakTimer = Math.max(0, this.guardBreakTimer - dt);
+
+    // Delayed Soulsborne damage drain ghost bars
+    if (this.hpGhost > this.hp) {
+      if (this.hpGhostDelay > 0) this.hpGhostDelay -= dt;
+      else this.hpGhost = Math.max(this.hp, this.hpGhost - this.stats.maxHp * 0.48 * dt);
+    } else {
+      this.hpGhost = this.hp;
+    }
+    if (this.staminaGhost > this.stamina) {
+      if (this.staminaGhostDelay > 0) this.staminaGhostDelay -= dt;
+      else this.staminaGhost = Math.max(this.stamina, this.staminaGhost - this.stats.maxStamina * 0.65 * dt);
+    } else {
+      this.staminaGhost = this.stamina;
+    }
+    const activeBoss = this.enemies.find((e) => e.kind === 'boss') || null;
+    if (activeBoss) {
+      if (this.bossHpGhost === 0 || activeBoss.hp > this.bossHpGhost) {
+        this.bossHpGhost = activeBoss.hp;
+        this.lastBossHp = activeBoss.hp;
+      } else {
+        if (activeBoss.hp < this.lastBossHp) this.bossHpGhostDelay = 0.45;
+        this.lastBossHp = activeBoss.hp;
+        if (this.bossHpGhostDelay > 0) this.bossHpGhostDelay -= dt;
+        else this.bossHpGhost = Math.max(activeBoss.hp, this.bossHpGhost - activeBoss.maxHp * 0.34 * dt);
+      }
+    }
+
+    this.isBlocking =
+      this.blockHeld && this.guardBreakTimer <= 0 && this.dodgeTimer <= 0.04 && this.attackTimer <= 0.04;
+
+    if (this.isBlocking) {
+      this.stamina = Math.min(this.stats.maxStamina, this.stamina + this.stats.staminaRegen * 0.25 * dt);
+    }
+
+    if (this.keys.has('KeyQ')) this.camYaw += dt * 2.2;
+    if (this.keys.has('KeyE')) this.camYaw -= dt * 2.2;
+
+    // Comfortable, accurate cursor-driven camera look with central deadzone (zero jitter)
+    if (
+      this.cursorActive &&
+      !this.draggingCamera &&
+      document.pointerLockElement !== this.renderer.domElement &&
+      this.bossIntroTimer <= 0
+    ) {
+      const dz = 0.14;
+      const nx =
+        Math.abs(this.cursorNormX) <= dz
+          ? 0
+          : Math.sign(this.cursorNormX) * ((Math.abs(this.cursorNormX) - dz) / (1 - dz));
+      const ny =
+        Math.abs(this.cursorNormY) <= dz
+          ? 0
+          : Math.sign(this.cursorNormY) * ((Math.abs(this.cursorNormY) - dz) / (1 - dz));
+      const targetYawOffset = -nx * 0.52;
+      const targetPitchOffset = ny * 0.18;
+      this.cursorYawOffset = THREE.MathUtils.damp(this.cursorYawOffset, targetYawOffset, 7.2, dt);
+      this.cursorPitchOffset = THREE.MathUtils.damp(this.cursorPitchOffset, targetPitchOffset, 7.2, dt);
+      // Smooth continuous turn near screen edges
+      if (Math.abs(this.cursorNormX) > 0.72) {
+        const edgeStrength = (Math.abs(this.cursorNormX) - 0.72) / 0.28;
+        this.camYaw -= Math.sign(this.cursorNormX) * edgeStrength * edgeStrength * 1.55 * dt;
+      }
+    } else {
+      this.cursorYawOffset = THREE.MathUtils.damp(this.cursorYawOffset, 0, 5.2, dt);
+      this.cursorPitchOffset = THREE.MathUtils.damp(this.cursorPitchOffset, 0, 5.2, dt);
+    }
+
+    let moveMag = 0;
+    this.isSprinting = false;
+    if (this.dodgeTimer > 0) {
+      this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
+      this.playerPos.addScaledVector(this.dodgeDir, 17.8 * dt);
+      if (this.dodgeTimer === 0) this.dodgeKind = 'none';
+      moveMag = 1;
+    } else if (this.attackTimer > 0) {
+      this.attackTimer = Math.max(0, this.attackTimer - dt);
+      const progress = 1 - this.attackTimer / Math.max(0.01, this.attackDuration);
+      if (!this.attackHitApplied && progress >= 0.34) {
+        this.attackHitApplied = true;
+        this.resolveAttackHit();
+      }
+      if (
+        this.attackTimer === 0 &&
+        (this.attackKind === 'ruin_shatter' ||
+          this.attackKind === 'cataclysm_leap' ||
+          this.attackKind === 'sovereign_wrath')
+      ) {
+        this.landingSquash = 1.0;
+      }
+      this.playerPos.addScaledVector(this.playerVel, dt);
+      this.playerVel.multiplyScalar(Math.exp(-9 * dt));
+    } else if (this.guardBreakTimer <= 0) {
+      const move = this.getInputDirection();
+      if (move.lengthSq() > 0.001) {
+        const canSprint = this.sprintHeld && !this.isBlocking && this.stamina > 2;
+        this.isSprinting = canSprint;
+        if (canSprint) {
+          const drain = this.apocalypseActive ? 10 : 20;
+          this.stamina = Math.max(0, this.stamina - drain * dt);
+          this.staminaGhostDelay = 0.28;
+          this.sprintDustAccum += dt;
+          if (this.sprintDustAccum >= 0.11) {
+            this.sprintDustAccum = 0;
+            this.spawnBurst(
+              this.playerPos.x - Math.sin(this.playerYaw) * 0.45,
+              0.18,
+              this.playerPos.z - Math.cos(this.playerYaw) * 0.45,
+              this.apocalypseActive ? 0xf52855 : 0x7c7268,
+              3,
+              2.6,
+            );
+          }
+        }
+        if (this.playerSlowTimer > 0) this.playerSlowTimer = Math.max(0, this.playerSlowTimer - dt);
+        const blockSlow = this.isBlocking ? 0.56 : 1.0;
+        const trapSlow = this.playerSlowTimer > 0 ? 0.45 : 1.0;
+        const sprintMult = this.isSprinting ? 1.58 : 1.0;
+        const spd =
+          this.stats.moveSpeed *
+          blockSlow *
+          trapSlow *
+          sprintMult *
+          (this.apocalypseActive ? 1.42 : this.form === 'sorrow' ? 1.08 : 0.96);
+        // Smooth organic acceleration & inertia (faster ramp when sprinting)
+        const targetVx = move.x * spd;
+        const targetVz = move.z * spd;
+        const accel = this.isSprinting ? 9.5 : 10.5;
+        this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, accel, dt);
+        this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, accel, dt);
+        const targetYaw = Math.atan2(move.x, move.z);
+        let diff = targetYaw - this.playerYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const turnResponsiveness = this.isSprinting ? 10.0 : 12.0;
+        this.playerYaw += diff * Math.min(1, dt * turnResponsiveness);
+        // Organic turn banking roll into corners
+        const bankScale = this.isSprinting ? 0.34 : 0.24;
+        this.playerRig.bodyPivot.rotation.z = THREE.MathUtils.damp(
+          this.playerRig.bodyPivot.rotation.z,
+          THREE.MathUtils.clamp(-diff * bankScale, -0.24, 0.24),
+          10,
+          dt,
+        );
+        moveMag = Math.min(1.35, Math.hypot(this.playerVel.x, this.playerVel.z) / Math.max(1, this.stats.moveSpeed));
+      } else {
+        this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, 0, 10.5, dt);
+        this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, 0, 10.5, dt);
+        this.playerRig.bodyPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.bodyPivot.rotation.z, 0, 8, dt);
+        moveMag = Math.min(1.35, Math.hypot(this.playerVel.x, this.playerVel.z) / Math.max(1, this.stats.moveSpeed));
+      }
+      this.playerPos.addScaledVector(this.playerVel, dt);
+    }
+
+    // Jump gravity, Sovereign wing flight (Space ascend, C dive-slam, Shift swoop!) & landing
+    if (this.isFlying) {
+      const ascend = this.keys.has('Space');
+      const dive = this.keys.has('KeyC');
+      const targetVy = ascend ? 8.8 : dive ? -16.5 : Math.sin(this.elapsed * 3.1) * 0.65;
+      this.playerVy = THREE.MathUtils.damp(this.playerVy, targetVy, 8.5, dt);
+      this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.playerVy * dt, 0, 12.5);
+      // Fast airborne glide boost
+      if (this.sprintHeld) {
+        this.playerPos.x += this.playerVel.x * 0.48 * dt;
+        this.playerPos.z += this.playerVel.z * 0.48 * dt;
+      }
+      this.wingFlapAccum += dt;
+      if (this.wingFlapAccum >= (ascend ? 0.34 : 0.62)) {
+        this.wingFlapAccum = 0;
+        this.audio.playWingFlap();
+        this.spawnBurst(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 4, 3.2);
+      }
+      if (this.playerPos.y <= 0) {
+        this.playerPos.y = 0;
+        const wasDiveSlam = dive && this.playerVy < -8;
+        this.isFlying = false;
+        this.isGrounded = true;
+        this.playerVy = 0;
+        this.landingSquash = 1.0;
+        if (wasDiveSlam) {
+          this.shakeStrength = Math.max(this.shakeStrength, 0.55);
+          this.audio.playShockwave();
+          this.spawnShockwave(this.playerPos.x, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 0.8, 6.2, 0.48);
+          for (const e of this.enemies) {
+            if (e.pos.distanceTo(this.playerPos) <= 6.2 + e.radius) {
+              this.damageEnemy(e, this.stats.baseDamage * 1.9, 55, true, 'crit');
+            }
+          }
+          this.combatLogEvent = 'WING SLAM!';
+        } else {
+          this.audio.playFootstep(false);
+        }
+      }
+    } else if (!this.isGrounded || this.playerVy !== 0 || this.playerPos.y > 0) {
+      this.playerVy -= 30.5 * dt;
+      this.playerPos.y += this.playerVy * dt;
+      if (this.playerPos.y <= 0) {
+        this.playerPos.y = 0;
+        if (!this.isGrounded) {
+          this.isGrounded = true;
+          this.landingSquash = 0.9;
+          this.audio.playFootstep(false);
+          this.spawnBurst(this.playerPos.x, 0.14, this.playerPos.z, 0x857b70, 9, 3.2);
+        }
+        this.playerVy = 0;
+      }
+    }
+
+    this.clampToJourney(this.playerPos, 1.35);
+
+    // Doors/passages are now entered ONLY when clicked directly or by pressing V near them (no auto-walk traversal!)
+
+    // Deferred Sanctum Boss Reveal: player must walk deep down the long processional aisle before the Demon King appears
+    if (
+      this.currentZoneId === this.layout.bossZoneId &&
+      !this.bossDefeated &&
+      !this.bossAggroed &&
+      this.playerPos.z < -4
+    ) {
+      if (!this.bossSpawned) {
+        this.spawnBoss();
+      }
+      const boss = this.enemies.find((e) => e.kind === 'boss');
+      if (boss) this.awakenBoss(boss);
+    }
+
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.animatePlayerPose(dt, moveMag);
+
+    // Update 3D lock-on ring marker around the auto-aimed enemy when using ranged weapons
+    if (this.weapon.isRanged && this.rangedAutoAim && !this.battleEnded) {
+      const t = this.getActiveRangedTarget();
+      if (t) {
+        this.targetMarkerGroup.visible = true;
+        this.targetMarkerGroup.position.set(t.pos.x, 0.04, t.pos.z);
+        this.targetMarkerGroup.rotation.y += dt * 1.9;
+        const sc = Math.max(0.85, t.radius * 0.92);
+        this.targetMarkerGroup.scale.setScalar(sc);
+      } else {
+        this.targetMarkerGroup.visible = false;
+      }
+    } else {
+      this.targetMarkerGroup.visible = false;
+    }
+
+    if (this.slashArcMesh && this.slashArcTimer > 0) {
+      this.slashArcTimer = Math.max(0, this.slashArcTimer - dt);
+      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = (this.slashArcTimer / 0.24) * 0.92;
+    }
+
+    for (let i = this.dmgNumbers.length - 1; i >= 0; i--) {
+      const dn = this.dmgNumbers[i];
+      dn.life -= rawDt;
+      dn.worldPos.y += rawDt * 1.6;
+      if (dn.life <= 0) this.dmgNumbers.splice(i, 1);
+    }
+
+    this.updateEnemies(dt);
+    this.updatePullTethersAndHazards(dt);
+    this.updateProjectiles(dt);
+    this.updateRemnants(dt);
+    this.updateParticles(dt);
+    this.updateShockwaves(dt);
+    this.updateCamera(rawDt);
+
+    this.hudEmitAccum += rawDt;
+    if (this.hudEmitAccum >= 0.055) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
+    }
+  }
+
+  private animatePlayerPose(dt: number, moveMag: number): void {
+    const r = this.playerRig;
+    const isMoving = moveMag > 0.08;
+    const clampedMag = Math.min(1.4, moveMag);
+    const cadence = this.isSprinting ? 15.8 : isMoving ? 10.6 : 2.05;
+    this.walkPhase += dt * cadence;
+    if (this.landingSquash > 0) this.landingSquash = Math.max(0, this.landingSquash - dt * 4.5);
+
+    // Synced grounded footstep audio & ash puffs on actual stride zero-crossings
+    if (isMoving && this.dodgeTimer <= 0 && this.attackTimer <= 0) {
+      const sSign = Math.sin(this.walkPhase) >= 0 ? 1 : -1;
+      if (sSign !== this.lastStrideSign) {
+        this.lastStrideSign = sSign;
+        this.audio.playFootstep(this.isSprinting);
+        if (this.isSprinting) {
+          this.spawnBurst(
+            this.playerPos.x + Math.cos(this.playerYaw) * sSign * 0.28,
+            0.08,
+            this.playerPos.z - Math.sin(this.playerYaw) * sSign * 0.28,
+            this.apocalypseActive ? 0xf52855 : 0x857b70,
+            2,
+            2.1,
+          );
+        }
+      }
+    }
+
+    r.cloakPanels.forEach((panel, idx) => {
+      const wave =
+        Math.sin(this.elapsed * (this.isSprinting ? 7.6 : 4.1) + idx * 0.85) *
+        (0.065 + clampedMag * 0.13);
+      const targetX =
+        0.18 +
+        clampedMag * 0.44 +
+        wave +
+        (this.isSprinting ? 0.34 : 0) +
+        (this.dodgeTimer > 0 ? 0.25 : 0);
+      panel.rotation.x = THREE.MathUtils.damp(panel.rotation.x, targetX, 11, dt);
+      panel.rotation.z = THREE.MathUtils.damp(
+        panel.rotation.z,
+        Math.sin(this.elapsed * 3.1 + idx * 1.1) * (0.04 + clampedMag * 0.06),
+        8,
+        dt,
+      );
+    });
+
+    // Flowing jet-black hair strands stream organically behind motion
+    r.hairStrands.forEach((strand, idx) => {
+      const hairTarget =
+        0.14 +
+        clampedMag * 0.36 +
+        Math.sin(this.elapsed * (this.isSprinting ? 6.8 : 3.6) + idx * 0.72) *
+          (0.05 + clampedMag * 0.085) +
+        (this.isSprinting ? 0.28 : 0);
+      strand.rotation.x = THREE.MathUtils.damp(strand.rotation.x, hairTarget, 12, dt);
+    });
+
+    // Sculpted Sovereign Wings spread during Flight, Jumps & The Mourning Apocalypse!
+    if (r.apocalypseWings.length === 2) {
+      const showWings = this.apocalypseActive || this.isFlying || !this.isGrounded;
+      r.apocalypseWings[0].visible = showWings;
+      r.apocalypseWings[1].visible = showWings;
+      if (showWings) {
+        const wingSpeed = this.isFlying ? 8.8 : this.apocalypseActive ? (this.isSprinting ? 6.2 : 4.4) : 5.2;
+        const wingAmp = this.isFlying ? 0.56 : 0.32;
+        const flap = 0.24 + Math.sin(this.elapsed * wingSpeed) * wingAmp;
+        const wScale = this.apocalypseActive ? 1.12 : this.isFlying ? 1.0 : 0.78;
+        r.apocalypseWings[0].scale.setScalar(wScale);
+        r.apocalypseWings[1].scale.setScalar(wScale);
+        r.apocalypseWings[0].rotation.y = flap;
+        r.apocalypseWings[1].rotation.y = -flap;
+      }
+    }
+
+    // Update spectral guard/parry ward visibility & color
+    const showWard = this.isBlocking || this.parryFlash > 0.04;
+    r.guardWard.visible = showWard;
+    if (showWard) {
+      const wardHex = this.parryFlash > 0.08 ? 0xf5be58 : this.form === 'sorrow' ? 0xb47bff : 0xe6294b;
+      r.guardWardMat.color.setHex(wardHex);
+      r.guardWardMat.opacity = this.parryFlash > 0.08 ? 0.95 : 0.62;
+      r.guardWard.scale.setScalar(this.parryFlash > 0.08 ? 1.25 + this.parryFlash * 0.25 : 1.0);
+      r.guardWard.rotation.z += dt * (this.parryFlash > 0.08 ? 6.5 : 1.2);
+      const coreMesh = r.guardWard.children.find((c) => c.userData.isCore) as THREE.Mesh | undefined;
+      if (coreMesh) {
+        const cm = coreMesh.material as THREE.MeshBasicMaterial;
+        cm.color.setHex(wardHex);
+        cm.opacity = this.parryFlash > 0.08 ? 0.35 : 0.14;
+      }
+    }
+
+    // Combat Roll (360-degree tucked somersault)
+    if (this.dodgeTimer > 0) {
+      const p = 1 - this.dodgeTimer / Math.max(0.01, this.dodgeDuration);
+      r.bodyPivot.rotation.x = p * Math.PI * 2;
+      r.bodyPivot.position.y = Math.sin(p * Math.PI) * 0.32 - 0.18;
+      r.bodyPivot.position.x = THREE.MathUtils.damp(r.bodyPivot.position.x, 0, 14, dt);
+      r.leftLeg.rotation.x = -0.9;
+      r.rightLeg.rotation.x = -0.9;
+      r.leftArm.rotation.set(-0.9, 0, -0.35);
+      r.rightArm.rotation.set(-0.9, 0, 0.35);
+      return;
+    }
+
+    // Smooth forward posture lean (deeper during sprint!)
+    const targetLean = this.guardBreakTimer > 0
+      ? -0.32
+      : this.isSprinting
+      ? 0.3
+      : Math.min(1, clampedMag) * 0.11;
+    r.bodyPivot.rotation.x = THREE.MathUtils.damp(r.bodyPivot.rotation.x, targetLean, 10, dt);
+
+    // Guard / Block Stance
+    if (this.isBlocking) {
+      r.bodyPivot.rotation.y = THREE.MathUtils.damp(r.bodyPivot.rotation.y, -0.38, 14, dt);
+      r.bodyPivot.position.x = THREE.MathUtils.damp(r.bodyPivot.position.x, 0, 12, dt);
+      r.rightArm.rotation.set(-1.35, -0.55, -0.92);
+      r.leftArm.rotation.set(-1.18, 0.35, 0.42);
+      r.leftLeg.rotation.x = Math.sin(this.walkPhase) * 0.32 * clampedMag;
+      r.rightLeg.rotation.x = -Math.sin(this.walkPhase) * 0.32 * clampedMag;
+      r.bodyPivot.position.y = -0.08 + Math.abs(Math.sin(this.walkPhase)) * 0.045 * clampedMag;
+      return;
+    }
+
+    if (this.attackTimer > 0 && this.attackKind !== 'none') {
+      const p = 1 - this.attackTimer / Math.max(0.01, this.attackDuration);
+      const swing = Math.sin(p * Math.PI);
+      r.bodyPivot.position.x = THREE.MathUtils.damp(r.bodyPivot.position.x, 0, 12, dt);
+
+      if (this.attackKind === 'heavy') {
+        // Coiled overhead rend with deep forward commit
+        const lift = p < 0.35 ? -2.65 * (p / 0.35) : -2.65 + ((p - 0.35) / 0.65) * 3.85;
+        r.rightArm.rotation.set(lift, -0.35 + p * 0.55, -0.22);
+        r.leftArm.rotation.set(lift * 0.55, 0.3, 0.42);
+        r.bodyPivot.rotation.y = Math.sin(p * Math.PI) * 0.72;
+        r.bodyPivot.rotation.x = THREE.MathUtils.damp(r.bodyPivot.rotation.x, -0.24 + p * 0.62, 16, dt);
+        r.bodyPivot.position.y = Math.sin(p * Math.PI) * 0.24;
+      } else if (this.attackKind === 'drain') {
+        // Sorrow Skill 1 (Soul Drain): levitating siphon arch with outstretched arms drawing power inward
+        const gather = Math.sin(p * Math.PI);
+        r.leftArm.rotation.set(-1.55 - gather * 0.35, -0.55 + p * 0.85, -1.15 + p * 0.65);
+        r.rightArm.rotation.set(-1.55 - gather * 0.35, 0.55 - p * 0.85, 1.15 - p * 0.65);
+        r.bodyPivot.rotation.x = -0.28 * gather;
+        r.bodyPivot.rotation.y = Math.sin(p * Math.PI * 2) * 0.22;
+        r.bodyPivot.position.y = 0.42 * gather;
+        r.leftLeg.rotation.x = 0.22 * gather;
+        r.rightLeg.rotation.x = -0.18 * gather;
+      } else if (this.attackKind === 'wailing_chains') {
+        // Sorrow Skill 2 (Wailing Chains): crossed-chest whip cast snapping both arms wide
+        const snap = Math.min(1, p * 2.2);
+        const whip = p < 0.3 ? -p / 0.3 : (p - 0.3) / 0.7;
+        r.leftArm.rotation.set(-1.45, -0.9 + whip * 1.4, -0.25 - snap * 1.1);
+        r.rightArm.rotation.set(-1.45, 0.9 - whip * 1.4, 0.25 + snap * 1.1);
+        r.bodyPivot.rotation.x = p < 0.3 ? -0.24 : 0.32 * swing;
+        r.bodyPivot.rotation.y = 0;
+        r.bodyPivot.position.y = 0.16 * swing;
+      } else if (this.attackKind === 'ruin_shatter') {
+        // Destruction Skill 1 (Ruin Shatter): leaping crown-raise slam detonating the stone floor
+        const slam = p < 0.42 ? -2.75 * (p / 0.42) : -2.75 + ((p - 0.42) / 0.58) * 3.9;
+        r.rightArm.rotation.set(slam, 0.18, -0.22);
+        r.leftArm.rotation.set(slam * 0.85, -0.18, 0.22);
+        r.bodyPivot.rotation.x = p < 0.42 ? -0.35 * (p / 0.42) : 0.48 * Math.sin(((p - 0.42) / 0.58) * Math.PI);
+        r.bodyPivot.position.y = p < 0.5 ? Math.sin(p * Math.PI * 1.6) * 1.05 : Math.max(0, (1 - p) * 0.28);
+        r.leftLeg.rotation.x = p < 0.5 ? -0.45 : 0.55;
+        r.rightLeg.rotation.x = p < 0.5 ? 0.35 : -0.45;
+      } else if (this.attackKind === 'cataclysm_leap') {
+        // Destruction Skill 2 (Cataclysm Leap): soaring aerial arc + spinning meteor cleave
+        r.bodyPivot.position.y = Math.sin(p * Math.PI) * 2.15;
+        r.bodyPivot.rotation.y = p * Math.PI * 2;
+        r.bodyPivot.rotation.x = -0.3 + p * 0.85;
+        r.rightArm.rotation.set(-2.4 + p * 3.4, 0, -0.35);
+        r.leftArm.rotation.set(-1.7 + p * 1.8, 0, 0.55);
+        r.leftLeg.rotation.x = -0.65 * swing;
+        r.rightLeg.rotation.x = 0.5 * swing;
+      } else if (this.attackKind === 'form_switch') {
+        // Form Switch Flourish: sleek 360-degree mantle & stance spin
+        r.bodyPivot.rotation.y = p * Math.PI * 2;
+        r.bodyPivot.position.y = 0.26 * swing;
+        r.rightArm.rotation.set(-0.95 - 0.65 * swing, 0.8 * swing, 0.9 * swing);
+        r.leftArm.rotation.set(-0.95, -0.6 * swing, -0.85 * swing);
+      } else if (this.attackKind === 'flask') {
+        // Vitality Flask: lift flask with left hand while lowering greatsword in guard
+        const drink = Math.sin(p * Math.PI);
+        r.leftArm.rotation.set(-2.15 * drink, 0.55 * drink, 0.25 * drink);
+        r.rightArm.rotation.set(0.32, 0.18, 0.38);
+        r.bodyPivot.rotation.x = -0.18 * drink;
+        r.bodyPivot.position.y = 0.04 * drink;
+      } else if (this.attackKind === 'tempest') {
+        // Sorrow Skill 3 (Phantom Tempest): floating whirlwind spin releasing spectral blades
+        r.bodyPivot.rotation.y = p * Math.PI * 4;
+        r.bodyPivot.position.y = 0.65 * swing;
+        r.leftArm.rotation.set(-1.55, 0, -1.25 * swing);
+        r.rightArm.rotation.set(-1.55, 0, 1.25 * swing);
+      } else if (this.attackKind === 'veil_step') {
+        // Sorrow Skill 4 (Veil Step): sleek forward phantom blink lunge
+        r.bodyPivot.rotation.x = 0.36 * swing;
+        r.bodyPivot.position.y = 0.35 * swing;
+        r.rightArm.rotation.set(-0.4, 0.3, 0.9 * swing);
+        r.leftArm.rotation.set(-0.8, -0.4, -0.8 * swing);
+      } else if (this.attackKind === 'hellfire') {
+        // Destruction Skill 3 (Hellfire Barrage): recoil palm thrust launching scorching meteors
+        r.rightArm.rotation.set(-1.62, 0.15, -0.2);
+        r.leftArm.rotation.set(-1.62, -0.15, 0.2);
+        r.bodyPivot.rotation.x = -0.24 * swing;
+        r.bodyPivot.position.y = 0.18 * swing;
+      } else if (this.attackKind === 'sovereign_wrath') {
+        // Destruction Skill 4 (Sovereign Wrath): dramatic ascension roar & apocalyptic ground drop
+        const rise = p < 0.45 ? p / 0.45 : 1 - (p - 0.45) / 0.55;
+        r.bodyPivot.position.y = rise * 2.2;
+        r.rightArm.rotation.set(-2.55 * rise, 0.2, 0.72 * rise);
+        r.leftArm.rotation.set(-2.55 * rise, -0.2, -0.72 * rise);
+        r.bodyPivot.rotation.x = p < 0.45 ? -0.3 * rise : 0.45 * (1 - rise);
+      } else if (this.attackKind === 'ranged_bow') {
+        // Draw & loose recurve longbow with smooth torso twist
+        const draw = p < 0.55 ? p / 0.55 : 1 - (p - 0.55) / 0.45;
+        r.leftArm.rotation.set(-1.55, 0.28, -0.1);
+        r.rightArm.rotation.set(-1.42, -0.45 - draw * 0.42, 0.18);
+        r.bodyPivot.rotation.y = -0.38 * draw;
+      } else if (this.attackKind === 'ranged_crossbow') {
+        // Two-handed leveled arbalest snap recoil
+        const kick = p < 0.35 ? p / 0.35 : 0;
+        r.rightArm.rotation.set(-1.52 - kick * 0.2, -0.12, 0);
+        r.leftArm.rotation.set(-1.48 - kick * 0.16, 0.25, 0);
+        r.bodyPivot.rotation.x = -0.12 * kick;
+      } else if (this.attackKind === 'ranged_staff') {
+        // Elevated catalytic scepter sweep
+        const pulse = Math.sin(p * Math.PI);
+        r.rightArm.rotation.set(-2.0 + pulse * 0.65, 0.18, -0.16);
+        r.leftArm.rotation.set(-0.95 * pulse, -0.35, -0.28);
+        r.bodyPivot.position.y = 0.22 * pulse;
+      } else if (this.attackKind === 'ranged_deadeye') {
+        // Gunslinger twin-draw fan sweep auto-locking targets in 360° arc
+        const fan = Math.sin(p * Math.PI * 2);
+        const aim = Math.sin(p * Math.PI);
+        r.rightArm.rotation.set(-1.55 + Math.cos(p * Math.PI * 4) * 0.12, -0.45 + fan * 0.65, 0.14);
+        r.leftArm.rotation.set(-1.52 - Math.cos(p * Math.PI * 4) * 0.12, 0.45 + fan * 0.65, -0.14);
+        r.bodyPivot.rotation.y = fan * 0.52;
+        r.bodyPivot.rotation.x = -0.1 * aim;
+        r.bodyPivot.position.y = 0.16 * aim;
+      } else if (this.attackKind === 'weapon_cyclone') {
+        // High-speed 720° pulling cyclone whirling weapon outward
+        r.bodyPivot.rotation.y = p * Math.PI * 4;
+        r.bodyPivot.rotation.x = 0.18 * swing;
+        r.bodyPivot.position.y = Math.sin(p * Math.PI) * 0.42;
+        r.rightArm.rotation.set(-1.35, 0.55, 1.18);
+        r.leftArm.rotation.set(-1.25, -0.48, -1.05);
+      } else if (this.attackKind === 'weapon_slam') {
+        // Sky-high aerial rise followed by meteoric ground-shattering weapon crater slam
+        const air = p < 0.46 ? Math.sin((p / 0.46) * (Math.PI / 2)) : Math.max(0, 1 - (p - 0.46) / 0.34);
+        r.bodyPivot.position.y = air * 2.15;
+        if (p < 0.48) {
+          const raise = p / 0.48;
+          r.rightArm.rotation.set(-2.78 * raise, 0.12, -0.22);
+          r.leftArm.rotation.set(-2.52 * raise, -0.12, 0.22);
+          r.bodyPivot.rotation.x = -0.34 * raise;
+        } else {
+          const drop = Math.min(1, (p - 0.48) / 0.26);
+          r.rightArm.rotation.set(-2.78 + drop * 3.85, 0.06, -0.12);
+          r.leftArm.rotation.set(-2.52 + drop * 3.5, -0.06, 0.12);
+          r.bodyPivot.rotation.x = -0.34 + drop * 0.88;
+        }
+      } else if (this.attackKind === 'weapon_transform') {
+        // Clockwork / Arsenal metamorphosis: crouch-charge, unfurl arms wide, resonant surge
+        const flare = Math.sin(p * Math.PI);
+        r.bodyPivot.position.y = flare * 0.65;
+        r.bodyPivot.rotation.y = p * Math.PI * 2;
+        r.bodyPivot.rotation.x = -0.22 * flare;
+        r.rightArm.rotation.set(-1.65 - flare * 0.35, -0.45, 0.85 + flare * 0.4);
+        r.leftArm.rotation.set(-1.65 - flare * 0.35, 0.45, -0.85 - flare * 0.4);
+      } else if (this.attackKind === 'weapon_lunge') {
+        // Razor-fast blink-pierce dash with deep horizontal skewering extension
+        const dash = Math.sin(p * Math.PI);
+        r.bodyPivot.rotation.x = 0.52 * dash;
+        r.bodyPivot.rotation.y = -0.38 * dash;
+        r.bodyPivot.position.y = 0.28 * dash;
+        r.rightArm.rotation.set(-1.62, -0.18, 0.32 * dash);
+        r.leftArm.rotation.set(-0.65, 0.55, -0.62);
+      } else if (this.attackKind === 'weapon_nova') {
+        // Levitating sovereign channel bursting arms outward for elemental/siphon nova
+        const swell = p < 0.42 ? p / 0.42 : 1 - (p - 0.42) / 0.58;
+        r.bodyPivot.position.y = swell * 1.15;
+        r.bodyPivot.rotation.x = p < 0.42 ? -0.28 * swell : 0.24 * (1 - p);
+        r.rightArm.rotation.set(-1.85 + (1 - swell) * 0.6, 0.25, 1.15 * swell);
+        r.leftArm.rotation.set(-1.85 + (1 - swell) * 0.6, -0.25, -1.15 * swell);
+      } else if (this.attackKind === 'crimson_lance') {
+        // Ruin [1] (Crimson Lance): piercing forward sniper-lunge thrust
+        const jab = Math.sin(p * Math.PI);
+        r.rightArm.rotation.set(-1.58, -0.05, 0.08);
+        r.leftArm.rotation.set(-1.28, 0.25, -0.2);
+        r.bodyPivot.rotation.x = 0.4 * jab;
+        r.bodyPivot.rotation.y = -0.25 * jab;
+        r.bodyPivot.position.y = 0.14 * jab;
+      } else if (this.attackKind === 'execute') {
+        // 4 Brutal Multi-Beat Execution Animations matching executionStyle
+        const prevStyle = (this.executionStyle + 3) % 4;
+        if (prevStyle === 0) {
+          // IMPALE & REND: skewer forward, pause, rip violently across
+          const thrust = p < 0.45 ? p / 0.45 : 1 - (p - 0.45) / 0.55;
+          const rip = p > 0.52 ? Math.sin(((p - 0.52) / 0.48) * Math.PI) : 0;
+          r.rightArm.rotation.set(-1.55 + rip * 0.85, -0.25 - rip * 1.45, 0.15 + rip * 0.9);
+          r.leftArm.rotation.set(-1.15, 0.45, -0.35);
+          r.bodyPivot.rotation.x = 0.42 * thrust - rip * 0.25;
+          r.bodyPivot.rotation.y = rip * 1.4;
+          r.bodyPivot.position.y = 0.18 * swing;
+        } else if (prevStyle === 1) {
+          // GUILLOTINE CLEAVE: soar high overhead and crash violently straight down
+          const lift = p < 0.45 ? p / 0.45 : 1 - (p - 0.45) / 0.55;
+          r.bodyPivot.position.y = p < 0.52 ? Math.sin(p * Math.PI * 1.8) * 1.6 : 0;
+          r.rightArm.rotation.set(p < 0.48 ? -2.75 * lift : -2.75 + ((p - 0.48) / 0.52) * 3.9, 0.08, -0.18);
+          r.leftArm.rotation.set(p < 0.48 ? -2.45 * lift : -2.45 + ((p - 0.48) / 0.52) * 3.4, -0.08, 0.18);
+          r.bodyPivot.rotation.x = p < 0.48 ? -0.35 * lift : 0.56 * (1 - p);
+        } else if (prevStyle === 2) {
+          // WHIRLWIND HARVEST: furious multi-revolution execution blender spin
+          r.bodyPivot.rotation.y = p * Math.PI * 6;
+          r.bodyPivot.position.y = Math.sin(p * Math.PI) * 0.82;
+          r.rightArm.rotation.set(-1.45, 0.65, 1.05);
+          r.leftArm.rotation.set(-1.45, -0.65, -1.05);
+          r.bodyPivot.rotation.x = 0.22 * swing;
+        } else {
+          // SOUL CRUSH: levitating twin-palm violet siphon & shattering slam
+          const rise = p < 0.55 ? p / 0.55 : 1 - (p - 0.55) / 0.45;
+          r.bodyPivot.position.y = rise * 1.15;
+          r.rightArm.rotation.set(-1.68, 0.38 - rise * 0.5, 0.95 - rise * 0.65);
+          r.leftArm.rotation.set(-1.68, -0.38 + rise * 0.5, -0.95 + rise * 0.65);
+          r.bodyPivot.rotation.x = p < 0.55 ? -0.28 * rise : 0.44 * (1 - rise);
+        }
+      } else {
+        // Weapon-specific organic melee combo choreography
+        const wid = this.weapon.id;
+        const step = this.comboStep % 4;
+        if (wid === 'nightmare_claws' || wid === 'ashfangs' || wid === 'hollow_fists' || wid === 'iron_tonfa') {
+          // Savage dual-claw / fist / tonfa cross-shred combo
+          const dir = step % 2 === 0 ? 1 : -1;
+          if (step === 3) {
+            r.rightArm.rotation.set(-1.95 + swing * 2.1, -0.5, 0.45);
+            r.leftArm.rotation.set(-1.95 + swing * 2.1, 0.5, -0.45);
+            r.bodyPivot.rotation.x = 0.34 * swing;
+            r.bodyPivot.position.y = Math.sin(p * Math.PI) * 0.42;
+          } else {
+            r.rightArm.rotation.set(-1.45 + swing * 1.4, dir * (1.2 - p * 2.4), 0.38);
+            r.leftArm.rotation.set(-1.45 + swing * 1.4, -dir * (1.2 - p * 2.4), -0.38);
+            r.bodyPivot.rotation.y = dir * (p * 1.25 - 0.62);
+            r.bodyPivot.rotation.x = 0.22 * swing;
+          }
+        } else if (wid === 'blood_scythe') {
+          // Wide sinister reaping scythe sweeps & full circular harvest finisher
+          const dir = step % 2 === 0 ? 1 : -1;
+          r.bodyPivot.rotation.y = step === 3 ? p * Math.PI * 2.5 : dir * (p * 1.85 - 0.92);
+          r.rightArm.rotation.set(-1.35 + swing * 0.55, dir * (1.75 - p * 3.5), 0.55 * dir);
+          r.leftArm.rotation.set(-1.12, -dir * 0.85, -0.35 * dir);
+          r.bodyPivot.position.y = Math.sin(p * Math.PI) * (step === 3 ? 0.52 : 0.16);
+          r.bodyPivot.rotation.x = 0.22 * swing;
+        } else if (wid === 'eclipse_trident') {
+          // Precision deep lunging trident thrusts & sweeping skewer
+          const thrust = Math.sin(p * Math.PI);
+          r.rightArm.rotation.set(-1.55 + thrust * 0.2, 0.12 * (step % 2 === 0 ? 1 : -1), 0.08);
+          r.leftArm.rotation.set(-1.3, 0.35, -0.22);
+          r.bodyPivot.rotation.x = 0.36 * thrust;
+          r.bodyPivot.rotation.y = (step % 2 === 0 ? -0.25 : 0.25) * thrust;
+          r.bodyPivot.position.y = step === 3 ? 0.36 * thrust : 0.06 * thrust;
+        } else if (wid === 'seraph_fan' || wid === 'void_kusarigama' || wid === 'blight_censer') {
+          // Sweeping acrobatic gale / whip / chain arcs
+          const dir = step % 2 === 0 ? 1 : -1;
+          r.bodyPivot.rotation.y = step === 3 ? p * Math.PI * 2 : dir * (p * 1.55 - 0.78);
+          r.rightArm.rotation.set(-1.25 + Math.cos(p * Math.PI) * 0.7, dir * (1.6 - p * 3.1), 0.62 * dir);
+          r.leftArm.rotation.set(-0.95, -dir * 0.55, -0.55 * dir);
+          r.bodyPivot.position.y = Math.sin(p * Math.PI) * (step === 3 ? 0.52 : 0.2);
+          r.bodyPivot.rotation.x = 0.14 * swing;
+        } else if (step === 3) {
+          r.bodyPivot.rotation.y = p * Math.PI * 2;
+          r.bodyPivot.rotation.x = -0.18 + swing * 0.5;
+          r.rightArm.rotation.set(-1.55 + swing * 1.05, 1.45 - p * 2.9, 0.58);
+          r.leftArm.rotation.set(-1.05, -0.5, -0.65 * swing);
+          r.bodyPivot.position.y = Math.sin(p * Math.PI) * 0.58;
+          r.leftLeg.rotation.x = -0.35 * swing;
+          r.rightLeg.rotation.x = 0.42 * swing;
+        } else if (step === 2) {
+          // Rising uppercut slash with strong knee drive
+          const rise = Math.sin(p * Math.PI);
+          r.rightArm.rotation.set(0.65 - p * 2.85, -0.45 + p * 0.9, 0.28);
+          r.leftArm.rotation.set(-0.75 * rise, 0.45, -0.35);
+          r.bodyPivot.rotation.x = 0.16 - rise * 0.34;
+          r.bodyPivot.rotation.y = -0.35 + p * 0.72;
+          r.bodyPivot.position.y = 0.22 * rise;
+        } else {
+          const dir = step === 0 ? 1 : -1;
+          r.rightArm.rotation.set(-1.55 + swing * 1.32, dir * (1.42 - p * 2.84), 0.42 * dir);
+          r.leftArm.rotation.set(-0.62 * swing, dir * -0.48, -0.38 * dir);
+          r.bodyPivot.rotation.y = dir * (p * 0.98 - 0.49);
+          r.bodyPivot.rotation.x = 0.14 * swing;
+        }
+      }
+      return;
+    }
+
+    // Dynamic airborne jump pose
+    if (!this.isGrounded) {
+      const ascending = this.playerVy > 0;
+      r.bodyPivot.rotation.x = THREE.MathUtils.damp(r.bodyPivot.rotation.x, ascending ? 0.12 : 0.28, 12, dt);
+      r.bodyPivot.position.y = THREE.MathUtils.damp(r.bodyPivot.position.y, 0.08, 12, dt);
+      r.leftLeg.rotation.x = THREE.MathUtils.damp(r.leftLeg.rotation.x, ascending ? -0.78 : -0.42, 12, dt);
+      r.rightLeg.rotation.x = THREE.MathUtils.damp(r.rightLeg.rotation.x, ascending ? 0.56 : 0.34, 12, dt);
+      r.leftArm.rotation.set(ascending ? -1.15 : -0.65, 0, -0.48);
+      r.rightArm.rotation.set(ascending ? -1.25 : -0.72, 0, 0.52);
+      return;
+    }
+
+    // Stagger / guard-break reeling recoil pose
+    if (this.guardBreakTimer > 0) {
+      const shudder = Math.sin(this.elapsed * 22) * 0.08;
+      r.bodyPivot.position.y = THREE.MathUtils.damp(r.bodyPivot.position.y, -0.18, 12, dt);
+      r.bodyPivot.rotation.y = THREE.MathUtils.damp(r.bodyPivot.rotation.y, shudder, 12, dt);
+      r.rightArm.rotation.set(-0.4, 0.3, 0.85);
+      r.leftArm.rotation.set(-0.5, -0.25, -0.78);
+      return;
+    }
+
+    // Organic double-harmonic breathing, figure-8 hip sway, weapon-archetype stance & sprint pump
+    const breathe = Math.sin(this.elapsed * 2.05) * 0.026 + Math.sin(this.elapsed * 4.1) * 0.009;
+    const idleShift = Math.sin(this.elapsed * 0.95) * 0.022;
+    const stride = Math.sin(this.walkPhase);
+    const hipWeight = Math.min(1, clampedMag);
+    const squashDip = -Math.sin(this.landingSquash * Math.PI) * 0.24;
+    const hipSwayX =
+      Math.cos(this.walkPhase) * (this.isSprinting ? 0.048 : 0.03) * hipWeight +
+      idleShift * (1 - hipWeight);
+    const hipBob =
+      Math.abs(Math.sin(this.walkPhase)) * (this.isSprinting ? 0.14 : 0.092) * hipWeight +
+      breathe * (1 - hipWeight) +
+      squashDip;
+    const legAmp = this.isSprinting ? 0.96 : 0.68;
+    const armAmp = this.isSprinting ? 0.92 : 0.56;
+    const targetTorsoTwist =
+      stride * (this.isSprinting ? 0.28 : 0.19) * hipWeight +
+      Math.sin(this.elapsed * 0.65) * 0.03 * (1 - hipWeight);
+
+    // Weapon-archetype ready STANCES — every weapon class has a distinct badass silhouette & guard!
+    const wid = this.weapon.id;
+    const isHeavyWep = wid === 'cataclysm_maul' || wid === 'ruinbreaker' || wid === 'grave_anchor' || wid === 'griefbringer' || wid === 'blight_censer' || wid === 'blood_scythe';
+    const isPolearmWep = wid === 'eclipse_halberd' || wid === 'plague_halberd' || wid === 'eclipse_trident';
+    const isWhipWep = wid === 'thorn_whip' || wid === 'void_kusarigama';
+    const isAgileWep = wid === 'ashfangs' || wid === 'hollow_fists' || wid === 'soul_katana' || wid === 'nightmare_claws' || wid === 'seraph_fan' || wid === 'iron_tonfa';
+    const isSummonWep = this.weapon.rangedStyle === 'summon_swords';
+    const isSpellswordWep = this.weapon.rangedStyle === 'spellsword';
+    const isRangedWep = Boolean(this.weapon.isRanged);
+    const isFirearm = this.weapon.rangedStyle === 'shotgun' || this.weapon.rangedStyle === 'railgun' || this.weapon.rangedStyle === 'cannon' || this.weapon.rangedStyle === 'crossbow' || this.weapon.rangedStyle === 'repeater';
+    const rArmBaseX = isSummonWep
+      ? -1.48
+      : isSpellswordWep
+      ? -0.32
+      : isFirearm
+      ? -1.12
+      : isRangedWep
+      ? -0.78
+      : isPolearmWep
+      ? -0.58
+      : isWhipWep
+      ? 0.42
+      : isHeavyWep
+      ? this.isSprinting ? 0.72 : -0.45
+      : isAgileWep
+      ? this.isSprinting ? 0.62 : 0.28
+      : 0.22;
+    const lArmBaseX = isSummonWep
+      ? -1.24
+      : isSpellswordWep
+      ? -0.72
+      : isFirearm ? -1.04 : isRangedWep ? -0.92 : isPolearmWep ? -0.48 : isAgileWep ? -0.35 : isHeavyWep ? -0.22 : 0.05;
+    const rArmBaseZ = isSummonWep ? 0.54 : isSpellswordWep ? 0.34 : isHeavyWep ? 0.42 : isPolearmWep ? 0.14 : isWhipWep ? 0.56 : isAgileWep ? 0.12 : 0.16;
+
+    r.bodyPivot.position.x = THREE.MathUtils.damp(r.bodyPivot.position.x, hipSwayX, 12, dt);
+    r.bodyPivot.position.y = THREE.MathUtils.damp(r.bodyPivot.position.y, hipBob, 14, dt);
+    r.bodyPivot.rotation.y = THREE.MathUtils.damp(r.bodyPivot.rotation.y, targetTorsoTwist, 10, dt);
+    r.bodyPivot.rotation.x = THREE.MathUtils.damp(
+      r.bodyPivot.rotation.x,
+      this.isFlying ? 0.36 : this.isSprinting ? 0.24 * hipWeight : 0.08 * hipWeight,
+      9,
+      dt,
+    );
+
+    r.leftLeg.rotation.x = THREE.MathUtils.damp(
+      r.leftLeg.rotation.x,
+      this.isFlying ? -0.38 : stride * legAmp * hipWeight,
+      14,
+      dt,
+    );
+    r.rightLeg.rotation.x = THREE.MathUtils.damp(
+      r.rightLeg.rotation.x,
+      this.isFlying ? -0.22 : -stride * legAmp * hipWeight,
+      14,
+      dt,
+    );
+    r.leftArm.rotation.set(
+      THREE.MathUtils.damp(
+        r.leftArm.rotation.x,
+        lArmBaseX * (1 - hipWeight * 0.4) - stride * armAmp * hipWeight + breathe * 1.4 - (this.isSprinting ? 0.26 : 0),
+        13,
+        dt,
+      ),
+      0,
+      isRangedWep ? 0.18 : -0.06 - Math.abs(breathe) * 1.3,
+    );
+    r.rightArm.rotation.set(
+      THREE.MathUtils.damp(
+        r.rightArm.rotation.x,
+        rArmBaseX + stride * (this.isSprinting ? 0.56 : 0.3) * hipWeight + breathe * 1.25,
+        13,
+        dt,
+      ),
+      isAgileWep ? -0.18 : 0,
+      rArmBaseZ + Math.abs(breathe),
+    );
+    r.auraRing.rotation.z += dt * (this.apocalypseActive ? 2.8 : this.isSprinting ? 1.45 : 0.78);
+    // Spin mechanical weapons like Chrono-Shredder clockwork saw!
+    r.weaponMount.traverse((o) => {
+      if (o.userData.spinSaw) {
+        o.rotation.x += dt * (this.attackTimer > 0 ? 28.0 : 9.5);
+      }
+    });
+  }
+
+  private updateEnemies(dt: number): void {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.slowTimer && e.slowTimer > 0) {
+        e.slowTimer = Math.max(0, e.slowTimer - dt);
+      }
+      const isSlowed = !!(e.slowTimer && e.slowTimer > 0);
+      if (e.hitFlash > 0) {
+        e.hitFlash -= dt;
+        e.rig.bodyMat.emissive.setHex(0xffffff);
+        e.rig.bodyMat.emissiveIntensity = e.hitFlash * 5.0;
+      } else if (isSlowed) {
+        e.rig.bodyMat.emissive.setHex(0x4cb8ff);
+        e.rig.bodyMat.emissiveIntensity = 0.55;
+      } else {
+        e.rig.bodyMat.emissiveIntensity = 0;
+      }
+
+      if (e.rig.bossHalo) {
+        e.rig.bossHalo.rotation.z += dt * (e.bossPhase === 3 ? 2.6 : 0.9);
+      }
+
+      // Wing flap animation for bosses, obsidian gargoyles & pale valkyries
+      if (e.rig.wings && e.rig.wings.length === 2) {
+        const flapSpeed =
+          e.kind === 'gargoyle' || e.kind === 'valkyrie' ? 6.2 : e.bossPhase >= 3 ? 5.2 : 3.2;
+        const flap =
+          Math.sin(this.elapsed * flapSpeed + e.id) *
+          (e.kind === 'gargoyle' || e.kind === 'valkyrie' ? 0.38 : 0.28);
+        e.rig.wings[0].rotation.y = flap;
+        e.rig.wings[1].rotation.y = -flap;
+      }
+
+      // Whip tail wag for infernal hounds & gargoyles
+      if (e.rig.tail) {
+        e.rig.tail.rotation.y = Math.sin(this.elapsed * (e.kind === 'gargoyle' ? 5.5 : 9.5) + e.id) * 0.34;
+      }
+
+      if (e.rig.hpBarGroup.visible) {
+        e.rig.hpBarGroup.lookAt(this.camera.position);
+        const ratio = Math.max(0.01, e.hp / e.maxHp);
+        e.rig.hpBarFill.scale.x = ratio;
+        e.rig.hpBarFill.position.x =
+          -(1 - ratio) *
+          (e.kind === 'behemoth'
+            ? 0.96
+            : e.kind === 'warden' || e.kind === 'juggernaut' || e.kind === 'executioner'
+            ? 0.82
+            : 0.57);
+      }
+
+      // Winged bosses & flying creatures ALWAYS fly airborne during combat!
+      const isWingedBoss = e.kind === 'boss' && Boolean(e.rig.wings && e.rig.wings.length === 2);
+      const isHovering =
+        isWingedBoss ||
+        e.kind === 'wraith' ||
+        e.kind === 'gargoyle' ||
+        e.kind === 'valkyrie' ||
+        e.kind === 'seraph_moth';
+      const baseHoverY = isWingedBoss
+        ? 3.35 + Math.sin(this.elapsed * 2.8 + e.id) * 0.46
+        : e.kind === 'valkyrie' || e.kind === 'seraph_moth'
+        ? 4.15 + Math.sin(this.elapsed * 3.4 + e.id) * 0.38
+        : e.kind === 'gargoyle'
+        ? 3.15 + Math.sin(this.elapsed * 3.9 + e.id) * 0.34
+        : e.kind === 'wraith'
+        ? 2.45 + Math.sin(this.elapsed * 2.8 + e.id) * 0.28
+        : Math.sin(this.elapsed * 1.9 + e.id) * 0.025;
+
+      if (e.staggerTimer > 0) {
+        e.staggerTimer -= dt;
+        e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, 0.32, 12, dt);
+        e.rig.root.position.copy(e.pos);
+        continue;
+      }
+
+      _v2.subVectors(this.playerPos, e.pos).setY(0);
+      const dist = _v2.length();
+
+      // Proximity aggro: enemies breathe/hover organically while holding garrison
+      if (!e.aggro) {
+        const wakeDist =
+          e.kind === 'archer' ||
+          e.kind === 'exorcist' ||
+          e.kind === 'wraith' ||
+          e.kind === 'necromancer' ||
+          e.kind === 'pyromancer'
+            ? 27
+            : e.kind === 'boss'
+            ? 32
+            : 22;
+        if (dist < wakeDist) {
+          if (e.kind === 'boss') this.awakenBoss(e);
+          else e.aggro = true;
+        } else {
+          // Organic idle breathing & subtle sentry weight shift before aggro
+          e.rig.bodyPivot.position.y = baseHoverY;
+          e.rig.bodyPivot.rotation.z = Math.sin(this.elapsed * 1.25 + e.id) * 0.028;
+          e.rig.bodyPivot.rotation.x = Math.sin(this.elapsed * 1.7 + e.id) * 0.022;
+          e.rig.rightArm.rotation.x = Math.sin(this.elapsed * 1.5 + e.id) * 0.04;
+          e.rig.leftArm.rotation.x = -Math.sin(this.elapsed * 1.5 + e.id) * 0.04;
+          e.rig.root.position.copy(e.pos);
+          continue;
+        }
+      }
+
+      // Smooth organic yaw turning (never snaps robotically!)
+      const targetYaw = Math.atan2(_v2.x, _v2.z);
+      let yawDiff = targetYaw - e.yaw;
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      const turnRate = e.kind === 'juggernaut' || e.kind === 'behemoth' ? 3.9 : e.kind === 'boss' ? 5.5 : 8.5;
+      e.yaw += yawDiff * Math.min(1, dt * turnRate);
+      e.rig.root.rotation.y = e.yaw;
+
+      if (e.attackCooldown > 0) e.attackCooldown -= dt;
+      if (e.bossSkillCd && e.bossSkillCd > 0) e.bossSkillCd -= dt;
+      if (e.enemySkillCd && e.enemySkillCd > 0) e.enemySkillCd -= dt;
+
+      // Active Parabolic Boss Sky-Leap Arc (melee bosses soar across the arena & slam down!)
+      if (e.kind === 'boss' && e.bossLeapTimer && e.bossLeapTimer > 0 && e.bossLeapStart && e.bossLeapTarget) {
+        const dur = e.bossLeapDuration ?? 0.78;
+        e.bossLeapTimer = Math.max(0, e.bossLeapTimer - dt);
+        const t = 1 - e.bossLeapTimer / dur;
+        e.pos.lerpVectors(e.bossLeapStart, e.bossLeapTarget, t);
+        this.clampToJourney(e.pos, e.radius + 0.5);
+        const arcH = Math.sin(t * Math.PI) * 7.8;
+        e.rig.root.position.copy(e.pos);
+        e.rig.bodyPivot.position.y = (isWingedBoss ? baseHoverY : 0) + arcH;
+        // Dramatic airborne dive pose: weapon raised overhead then crashing down
+        const raise = t < 0.55 ? t / 0.55 : 1 - (t - 0.55) / 0.45;
+        e.rig.rightArm.rotation.x = -2.45 * raise - 0.35 * (1 - raise);
+        e.rig.leftArm.rotation.x = -1.65 * raise;
+        e.rig.bodyPivot.rotation.x = t < 0.55 ? -0.35 * raise : 0.62 * (t - 0.55) / 0.45;
+        if (Math.random() < 0.55) {
+          this.spawnBurst(e.pos.x, e.rig.bodyPivot.position.y + 1.0, e.pos.z, this.region.bossAccent, 2, 2.8);
+        }
+        if (e.bossLeapTimer <= 0) {
+          // Explosive landing impact!
+          e.rig.bodyPivot.rotation.x = 0.25;
+          e.attackCooldown = Math.min(e.attackCooldown, 0.75);
+          this.spawnShockwave(e.pos.x, e.pos.z, this.region.bossAccent, 0.8, 8.6, 0.52);
+          this.spawnShockwave(e.pos.x, e.pos.z, 0xf5be58, 0.5, 5.2, 0.36);
+          this.spawnBurst(e.pos.x, 0.9, e.pos.z, this.region.bossAccent, 26, 11.5);
+          this.audio.playShockwave();
+          this.shakeStrength = Math.max(this.shakeStrength, 0.68);
+          if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) < 7.2) {
+            this.damagePlayer(e.damage * 1.18);
+          }
+        }
+        continue;
+      }
+
+      // Proactive Long-Range Boss Leaps & Signature Skills BEFORE reaching melee range!
+      if (
+        e.kind === 'boss' &&
+        e.state === 'chase' &&
+        (e.bossSkillCd ?? 0) <= 0 &&
+        dist > e.attackRange * 0.82 &&
+        dist < 29.0
+      ) {
+        e.bossSkillCd = e.bossPhase >= 3 ? 2.65 : 3.55;
+        e.bossAttackPattern = (e.bossAttackPattern + 1) % 3;
+        if (e.bossAttackPattern === 0 || (dist > 9.5 && Math.random() < 0.58)) {
+          // Launch parabolic sky-leap onto the player!
+          const landAng = Math.atan2(this.playerPos.x - e.pos.x, this.playerPos.z - e.pos.z);
+          const leapDist = Math.min(dist - 1.6, 20.0);
+          e.bossLeapStart = e.pos.clone();
+          e.bossLeapTarget = new THREE.Vector3(
+            e.pos.x + Math.sin(landAng) * leapDist,
+            0,
+            e.pos.z + Math.cos(landAng) * leapDist,
+          );
+          this.clampToJourney(e.bossLeapTarget, e.radius + 0.6);
+          e.bossLeapDuration = 0.72 + Math.min(0.28, leapDist * 0.012);
+          e.bossLeapTimer = e.bossLeapDuration;
+          this.spawnShockwave(e.pos.x, e.pos.z, this.region.bossAccent, 0.6, 4.4, 0.3);
+          this.spawnBurst(e.pos.x, 1.0, e.pos.z, this.region.bossAccent, 16, 7.2);
+          this.spawnDelayedHazard(
+            e.bossLeapTarget.x,
+            e.bossLeapTarget.z,
+            5.8,
+            e.damage * 0.35,
+            e.bossLeapDuration,
+            this.region.bossAccent,
+          );
+          continue;
+        } else {
+          // Fire signature kingdom boss ability from mid/long range!
+          this.executeBossSignatureAttack(e, targetYaw, dist);
+          this.spawnShockwave(e.pos.x, e.pos.z, this.region.bossAccent, 0.5, 4.8, 0.34);
+        }
+      }
+
+      // Distinct Enemy Abilities: Teleporters, Active Shield-Blockers & Bull-Rush Chargers!
+      const isTeleporter = e.kind === 'void_arachnid' || e.kind === 'mirror_stalker' || e.kind === 'assassin' || e.kind === 'wraith';
+      if (isTeleporter) {
+        e.teleportCd = (e.teleportCd ?? 4.8) - dt;
+        if (e.teleportCd <= 0 && dist > 3.5 && dist < 18 && e.state === 'chase') {
+          e.teleportCd = 5.4 + Math.random() * 2.2;
+          this.spawnBurst(e.pos.x, 1.2, e.pos.z, 0xa86eff, 14, 5.8);
+          const behindAng = this.playerYaw + Math.PI + (Math.random() - 0.5) * 1.2;
+          e.pos.set(this.playerPos.x + Math.sin(behindAng) * 3.2, 0, this.playerPos.z + Math.cos(behindAng) * 3.2);
+          this.clampToJourney(e.pos, e.radius + 0.5);
+          this.spawnBurst(e.pos.x, 1.2, e.pos.z, 0xa86eff, 14, 6.4);
+          this.audio.playTeleport();
+        }
+      }
+      const isShielder = e.kind === 'gilded_colossus' || e.kind === 'juggernaut' || e.kind === 'chain_knight' || e.kind === 'penitent_templar' || e.kind === 'sovereign_guard' || e.kind === 'knight';
+      if (isShielder) {
+        e.shieldTimer = (e.shieldTimer ?? 1.8) - dt;
+        if (e.shieldTimer <= 0) {
+          e.shieldActive = !e.shieldActive;
+          e.shieldTimer = e.shieldActive ? 3.2 : 2.6;
+        }
+        if (e.rig.shieldGuard) {
+          e.rig.shieldGuard.scale.setScalar(e.shieldActive ? 1.12 : 0.92);
+        }
+      }
+      const isCharger = e.kind === 'cinder_scarab' || e.kind === 'imperial_manticore' || e.kind === 'slag_brute';
+      if (isCharger && e.state === 'chase') {
+        if (e.chargeTimer && e.chargeTimer > 0) {
+          e.chargeTimer -= dt;
+          e.pos.x += (e.chargeDirX ?? 0) * e.speed * 2.65 * dt;
+          e.pos.z += (e.chargeDirZ ?? 0) * e.speed * 2.65 * dt;
+          if (Math.random() < 0.35) this.spawnBurst(e.pos.x, 0.35, e.pos.z, 0xff5a26, 2, 2.4);
+          if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) < e.radius + 1.15) {
+            this.damagePlayer(e.damage * 1.15);
+            e.chargeTimer = 0;
+            e.attackCooldown = 1.8;
+          }
+          this.clampToJourney(e.pos, e.radius + 0.4);
+          e.rig.root.position.copy(e.pos);
+          continue;
+        } else if (dist > 6.5 && dist < 15.5 && e.attackCooldown <= 0) {
+          e.chargeTimer = 0.68;
+          e.chargeDirX = _v2.x / Math.max(0.01, dist);
+          e.chargeDirZ = _v2.z / Math.max(0.01, dist);
+          e.attackCooldown = 2.95;
+          this.spawnShockwave(e.pos.x, e.pos.z, 0xff5228, 0.5, 2.6, 0.25);
+        }
+      }
+      // Enemy ground snare/trap creators (slows + damages player when sprung!)
+      const isTrapper =
+        e.kind === 'briar_maw' ||
+        e.kind === 'rot_monk' ||
+        e.kind === 'necromancer' ||
+        e.kind === 'imperial_cantor' ||
+        e.kind === 'exorcist';
+      if (isTrapper && e.state === 'chase') {
+        e.trapCd = (e.trapCd ?? 3.8 + Math.random() * 2.2) - dt;
+        if (e.trapCd <= 0 && dist < 19) {
+          e.trapCd = 6.2 + Math.random() * 2.4;
+          this.spawnDelayedHazard(
+            this.playerPos.x + (Math.random() - 0.5) * 2.2,
+            this.playerPos.z + (Math.random() - 0.5) * 2.2,
+            2.9,
+            e.damage * 0.72,
+            0.95,
+            e.kind === 'briar_maw' || e.kind === 'rot_monk' ? 0x3ed97a : 0x9b5bff,
+            false,
+            true,
+          );
+        }
+      }
+      // Burrowing pop-up ambush enemies emerge explosively beside the player!
+      const isBurrower = e.kind === 'ash_maggot' || e.kind === 'spore_stalker';
+      if (isBurrower && e.state === 'chase') {
+        if (e.burrowTimer && e.burrowTimer > 0) {
+          e.burrowTimer -= dt;
+          e.rig.root.visible = false;
+          if (e.burrowTimer <= 0) {
+            e.rig.root.visible = true;
+            const ambAng = Math.random() * Math.PI * 2;
+            e.pos.set(this.playerPos.x + Math.sin(ambAng) * 2.8, 0, this.playerPos.z + Math.cos(ambAng) * 2.8);
+            this.clampToJourney(e.pos, e.radius + 0.5);
+            this.spawnShockwave(e.pos.x, e.pos.z, 0xc87a3b, 0.4, 3.8, 0.34);
+            this.spawnBurst(e.pos.x, 0.5, e.pos.z, 0x8a5d32, 18, 7.6);
+            if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) < 3.6) {
+              this.damagePlayer(e.damage * 0.95);
+              this.playerSlowTimer = Math.max(this.playerSlowTimer, 1.4);
+            }
+          }
+          continue;
+        }
+        e.burrowCd = (e.burrowCd ?? 4.6 + Math.random() * 2.8) - dt;
+        if (e.burrowCd <= 0 && dist > 4.2 && dist < 17) {
+          e.burrowCd = 7.4 + Math.random() * 2.6;
+          e.burrowTimer = 0.95;
+          this.spawnBurst(e.pos.x, 0.3, e.pos.z, 0x8a5d32, 14, 5.2);
+          continue;
+        }
+      }
+
+      // Unique Combat Skill Dispatch for EVERY Non-Boss Enemy (all 35 kingdom creatures!)
+      if (e.kind !== 'boss' && e.state === 'chase' && (e.enemySkillCd ?? 0) <= 0 && dist < 21) {
+        const nx = _v2.x / Math.max(0.01, dist);
+        const nz = _v2.z / Math.max(0.01, dist);
+        switch (e.kind) {
+          case 'thrall':
+            // Frenzied leaping lunge
+            e.enemySkillCd = 4.2 + Math.random() * 1.5;
+            e.vel.x += nx * 16.5;
+            e.vel.z += nz * 16.5;
+            this.spawnBurst(e.pos.x, 0.9, e.pos.z, 0xc85232, 8, 4.2);
+            break;
+          case 'infantry':
+            // Spear-wall phalanx burst thrust
+            e.enemySkillCd = 4.6 + Math.random() * 1.5;
+            e.vel.x += nx * 14.0;
+            e.vel.z += nz * 14.0;
+            this.spawnShockwave(e.pos.x + nx * 1.6, e.pos.z + nz * 1.6, 0xd8a86b, 0.4, 3.2, 0.25);
+            if (dist < 4.5) this.damagePlayer(e.damage * 0.9);
+            break;
+          case 'warden':
+            // Ashfall shockwave stomp
+            if (dist < 10.5) {
+              e.enemySkillCd = 5.4 + Math.random() * 1.6;
+              this.spawnShockwave(e.pos.x, e.pos.z, 0xe84a27, 0.6, 6.2, 0.42);
+              this.audio.playShockwave();
+              if (dist < 5.6) this.damagePlayer(e.damage * 1.05);
+            }
+            break;
+          case 'hound':
+            // Pack pounce jump
+            if (dist > 3.2 && dist < 13) {
+              e.enemySkillCd = 3.8 + Math.random() * 1.4;
+              e.vel.x += nx * 21.0;
+              e.vel.z += nz * 21.0;
+              this.spawnBurst(e.pos.x, 0.5, e.pos.z, 0x74d4c8, 10, 4.8);
+            }
+            break;
+          case 'archer':
+            // 3-arrow fan volley
+            e.enemySkillCd = 4.4 + Math.random() * 1.4;
+            for (let p = -1; p <= 1; p++) {
+              this.fireProjectile(e.pos, targetYaw + p * 0.18, e.damage * 0.72, 0x9ef0b8, 17.5);
+            }
+            break;
+          case 'plague_bearer':
+            // Toxic miasma nova (slows + deals area damage)
+            if (dist < 12) {
+              e.enemySkillCd = 5.2 + Math.random() * 1.6;
+              this.spawnShockwave(e.pos.x, e.pos.z, 0x5ed45e, 0.5, 6.4, 0.48);
+              this.spawnBurst(e.pos.x, 1.2, e.pos.z, 0x4db854, 16, 6.0);
+              if (dist < 6.0) {
+                this.damagePlayer(e.damage * 0.85);
+                this.playerSlowTimer = Math.max(this.playerSlowTimer, 2.2);
+              }
+            }
+            break;
+          case 'berserker':
+            // Whirlwind rush spin
+            e.enemySkillCd = 4.5 + Math.random() * 1.4;
+            e.vel.x += nx * 18.5;
+            e.vel.z += nz * 18.5;
+            this.spawnShockwave(e.pos.x, e.pos.z, 0xff4224, 0.5, 4.8, 0.32);
+            break;
+          case 'pyromancer':
+            // Delayed flame pillar under player
+            e.enemySkillCd = 4.8 + Math.random() * 1.4;
+            this.spawnDelayedHazard(this.playerPos.x, this.playerPos.z, 3.2, e.damage * 0.95, 0.88, 0xff5a18);
+            break;
+          case 'executioner':
+            // Guillotine jump-slam toward player
+            if (dist > 3.5 && dist < 14) {
+              e.enemySkillCd = 5.4 + Math.random() * 1.6;
+              e.vel.x += nx * 20.0;
+              e.vel.z += nz * 20.0;
+              this.spawnDelayedHazard(
+                this.playerPos.x,
+                this.playerPos.z,
+                4.0,
+                e.damage * 1.15,
+                0.78,
+                0xe6294b,
+              );
+            }
+            break;
+          case 'chain_knight':
+            // Hook-chain pull toward knight!
+            if (dist > 4.0 && dist < 14.5) {
+              e.enemySkillCd = 5.5 + Math.random() * 1.6;
+              this.spawnShockwave(e.pos.x, e.pos.z, 0xf0c264, 11.0, 1.0, 0.44);
+              this.audio.playWailingChains();
+              this.playerVel.x -= nx * 15.5;
+              this.playerVel.z -= nz * 15.5;
+              this.damagePlayer(e.damage * 0.6);
+            }
+            break;
+          case 'subjugator':
+            // Golden snare ring beneath player
+            e.enemySkillCd = 5.0 + Math.random() * 1.5;
+            this.spawnDelayedHazard(this.playerPos.x, this.playerPos.z, 3.4, e.damage * 0.78, 0.85, 0xf5be58, false, true);
+            break;
+          case 'iron_arbiter':
+            // Twin radiant judgment bolts
+            e.enemySkillCd = 4.1 + Math.random() * 1.3;
+            this.fireProjectile(e.pos, targetYaw - 0.14, e.damage * 0.78, 0xf5be58, 16.5);
+            this.fireProjectile(e.pos, targetYaw + 0.14, e.damage * 0.78, 0xf5be58, 16.5);
+            break;
+          case 'juggernaut':
+            // Fortress quake stomp
+            if (dist < 11) {
+              e.enemySkillCd = 5.8 + Math.random() * 1.6;
+              this.spawnShockwave(e.pos.x, e.pos.z, 0xd4a45a, 0.8, 7.2, 0.5);
+              this.audio.playShockwave();
+              if (dist < 6.4) this.damagePlayer(e.damage * 1.15);
+            }
+            break;
+          case 'gilded_colossus':
+            // Triple vault tremor hazards
+            e.enemySkillCd = 6.0 + Math.random() * 1.6;
+            for (let k = 0; k < 3; k++) {
+              const ang = (k / 3) * Math.PI * 2 + Math.random();
+              this.spawnDelayedHazard(
+                this.playerPos.x + Math.cos(ang) * (k === 0 ? 0 : 4.2),
+                this.playerPos.z + Math.sin(ang) * (k === 0 ? 0 : 4.2),
+                3.2,
+                e.damage * 0.9,
+                0.82 + k * 0.16,
+                0xf5be58,
+              );
+            }
+            break;
+          case 'valkyrie':
+            // Sky-lance dive bomb toward player
+            if (dist > 3.5 && dist < 17) {
+              e.enemySkillCd = 4.8 + Math.random() * 1.4;
+              e.vel.x += nx * 22.0;
+              e.vel.z += nz * 22.0;
+              this.spawnDelayedHazard(this.playerPos.x, this.playerPos.z, 3.6, e.damage * 1.05, 0.72, 0xf0e0a2);
+            }
+            break;
+          case 'penitent_templar':
+            // Radiant smite dash
+            e.enemySkillCd = 4.8 + Math.random() * 1.4;
+            e.vel.x += nx * 19.0;
+            e.vel.z += nz * 19.0;
+            this.spawnShockwave(e.pos.x, e.pos.z, 0xfff0b8, 0.5, 4.6, 0.34);
+            break;
+          case 'seraph_moth':
+            // Radiant pollen spiral (6 glowing orbs)
+            e.enemySkillCd = 4.9 + Math.random() * 1.4;
+            for (let k = 0; k < 6; k++) {
+              this.fireProjectile(e.pos, targetYaw + (k / 6) * Math.PI * 2, e.damage * 0.62, 0xffeeb8, 10.5);
+            }
+            break;
+          case 'behemoth':
+            // Cataclysm leap-quake!
+            if (dist < 16) {
+              e.enemySkillCd = 6.2 + Math.random() * 1.6;
+              e.vel.x += nx * 18.0;
+              e.vel.z += nz * 18.0;
+              this.spawnDelayedHazard(this.playerPos.x, this.playerPos.z, 5.2, e.damage * 1.25, 0.85, 0xa86eff);
+              this.spawnShockwave(e.pos.x, e.pos.z, 0x7b3fff, 0.8, 7.6, 0.52);
+            }
+            break;
+          case 'knight':
+            // Vanguard lunge cleave
+            e.enemySkillCd = 4.5 + Math.random() * 1.3;
+            e.vel.x += nx * 17.5;
+            e.vel.z += nz * 17.5;
+            this.spawnBurst(e.pos.x, 1.4, e.pos.z, 0xf5be58, 10, 5.2);
+            break;
+          case 'gargoyle':
+            // Stone-drop dive bomb
+            if (dist < 15) {
+              e.enemySkillCd = 5.0 + Math.random() * 1.4;
+              e.vel.x += nx * 19.5;
+              e.vel.z += nz * 19.5;
+              this.spawnDelayedHazard(this.playerPos.x, this.playerPos.z, 3.8, e.damage * 1.0, 0.78, 0xc8a86b);
+            }
+            break;
+          case 'sovereign_guard':
+            // Imperial crescent wave
+            e.enemySkillCd = 4.6 + Math.random() * 1.4;
+            for (let p = -1; p <= 1; p++) {
+              this.fireProjectile(e.pos, targetYaw + p * 0.22, e.damage * 0.78, 0xf5be58, 14.5);
+            }
+            this.spawnShockwave(e.pos.x, e.pos.z, 0xf5be58, 0.5, 4.4, 0.34);
+            break;
+          case 'imperial_cantor':
+            // Resonant choir wave + pull
+            e.enemySkillCd = 5.2 + Math.random() * 1.5;
+            this.spawnShockwave(e.pos.x, e.pos.z, 0xe8b8ff, 9.2, 0.8, 0.44);
+            for (let k = 0; k < 4; k++) {
+              this.fireProjectile(e.pos, targetYaw + (k - 1.5) * 0.3, e.damage * 0.68, 0xd8a8ff, 12.0);
+            }
+            break;
+          case 'imperial_manticore':
+            // Tail venom barrage
+            e.enemySkillCd = 4.6 + Math.random() * 1.4;
+            for (let p = -2; p <= 2; p++) {
+              this.fireProjectile(e.pos, targetYaw + p * 0.16, e.damage * 0.72, 0x8eff48, 15.0);
+            }
+            break;
+          case 'assassin':
+          case 'mirror_stalker':
+            // Shadow blink-strike wave
+            e.enemySkillCd = 4.6 + Math.random() * 1.4;
+            this.fireProjectile(e.pos, targetYaw, e.damage * 0.74, 0xa86eff, 17.5);
+            break;
+          case 'wraith':
+            // Soul-shriek ring
+            e.enemySkillCd = 5.0 + Math.random() * 1.5;
+            for (let k = 0; k < 5; k++) {
+              this.fireProjectile(e.pos, targetYaw + (k / 5) * Math.PI * 2, e.damage * 0.62, 0x7fd4ff, 10.5);
+            }
+            break;
+          case 'void_arachnid':
+            // Web-snare bolt
+            e.enemySkillCd = 4.8 + Math.random() * 1.5;
+            this.spawnDelayedHazard(this.playerPos.x, this.playerPos.z, 3.3, e.damage * 0.65, 0.76, 0x9b5bff, false, true);
+            break;
+          case 'briar_maw':
+            // Thorn lash pull
+            e.enemySkillCd = 5.2 + Math.random() * 1.5;
+            this.spawnDelayedHazard(this.playerPos.x, this.playerPos.z, 3.5, e.damage * 0.78, 0.85, 0x3ed97a, true);
+            break;
+          case 'slag_brute':
+            // Molten ground rupture
+            if (dist < 11) {
+              e.enemySkillCd = 5.4 + Math.random() * 1.5;
+              this.spawnShockwave(e.pos.x, e.pos.z, 0xff5a26, 0.6, 5.8, 0.44);
+              if (dist < 5.2) this.damagePlayer(e.damage * 0.95);
+            }
+            break;
+          case 'cinder_scarab':
+            // Ember trail burst
+            e.enemySkillCd = 4.5 + Math.random() * 1.3;
+            for (let k = -1; k <= 1; k++) {
+              this.fireProjectile(e.pos, targetYaw + k * 0.35, e.damage * 0.65, 0xff6a18, 12.5);
+            }
+            break;
+          case 'ash_maggot':
+          case 'spore_stalker':
+            // Spore/ash spit bolt when above ground
+            e.enemySkillCd = 4.2 + Math.random() * 1.4;
+            this.fireProjectile(
+              e.pos,
+              targetYaw,
+              e.damage * 0.72,
+              e.kind === 'ash_maggot' ? 0xe87a38 : 0x5ed45e,
+              13.5,
+            );
+            break;
+          case 'rot_monk':
+          case 'exorcist':
+          case 'necromancer':
+            // Cursed orb trio
+            e.enemySkillCd = 5.0 + Math.random() * 1.5;
+            for (let p = -1; p <= 1; p++) {
+              this.fireProjectile(
+                e.pos,
+                targetYaw + p * 0.24,
+                e.damage * 0.68,
+                e.kind === 'rot_monk' ? 0x62d95e : e.kind === 'exorcist' ? 0xffe088 : 0xa86eff,
+                13.0,
+              );
+            }
+            break;
+        }
+      }
+
+      if (e.state === 'chase') {
+        const isRanged =
+          e.kind === 'exorcist' ||
+          e.kind === 'archer' ||
+          e.kind === 'wraith' ||
+          e.kind === 'necromancer' ||
+          e.kind === 'pyromancer' ||
+          e.kind === 'iron_arbiter' ||
+          e.kind === 'rot_monk' ||
+          e.kind === 'imperial_cantor' ||
+          e.kind === 'seraph_moth';
+        const dir = _v2.clone().normalize();
+        const perpX = -dir.z;
+        const perpZ = dir.x;
+
+        if (isRanged) {
+          const desiredMin = e.kind === 'archer' ? 8.5 : 6.8;
+          const desiredMax = e.kind === 'archer' ? 14.5 : 12.2;
+          const spdMult = isSlowed ? 0.48 : 1.0;
+          if (dist > desiredMax) {
+            e.pos.addScaledVector(dir, e.speed * spdMult * dt);
+            e.walkPhase += dt * 7.5 * spdMult;
+          } else if (dist < desiredMin) {
+            e.pos.addScaledVector(dir, -e.speed * 0.72 * spdMult * dt);
+            e.walkPhase += dt * 6.5 * spdMult;
+          }
+          // Spectral/ranged strafing drift so enemies feel alive & evasive
+          const strafeSign = e.id % 2 === 0 ? 1 : -1;
+          const strafeSpd = (e.kind === 'wraith' ? 2.4 : 1.15) * spdMult;
+          e.pos.x += perpX * Math.sin(this.elapsed * 1.4 + e.id) * strafeSign * strafeSpd * dt;
+          e.pos.z += perpZ * Math.sin(this.elapsed * 1.4 + e.id) * strafeSign * strafeSpd * dt;
+
+          if (e.attackCooldown <= 0 && dist < 21) {
+            e.state = 'windup';
+            e.stateTimer = e.kind === 'archer' ? 0.52 : e.kind === 'wraith' ? 0.62 : 0.78;
+          }
+        } else {
+          const spdMult = isSlowed ? 0.48 : 1.0;
+          if (dist > e.attackRange * 0.85) {
+            // Subtle flanking weave for agile hunters/assassins
+            const weave =
+              e.kind === 'assassin' || e.kind === 'hound'
+                ? Math.sin(this.elapsed * 3.1 + e.id) * 0.42
+                : e.kind === 'gargoyle'
+                ? Math.sin(this.elapsed * 2.2 + e.id) * 0.28
+                : 0;
+            e.pos.x += (dir.x + perpX * weave) * e.speed * spdMult * dt;
+            e.pos.z += (dir.z + perpZ * weave) * e.speed * spdMult * dt;
+            e.walkPhase +=
+              dt *
+              (e.kind === 'hound' || e.kind === 'assassin'
+                ? 13.5
+                : e.kind === 'thrall'
+                ? 11.2
+                : e.kind === 'juggernaut'
+                ? 5.6
+                : 8.2);
+          }
+          if (dist <= e.attackRange && e.attackCooldown <= 0) {
+            e.state = 'windup';
+            e.stateTimer =
+              e.kind === 'boss'
+                ? 0.68
+                : e.kind === 'warden' || e.kind === 'juggernaut'
+                ? 0.76
+                : e.kind === 'hound' || e.kind === 'assassin'
+                ? 0.34
+                : e.kind === 'gargoyle'
+                ? 0.54
+                : e.kind === 'thrall'
+                ? 0.4
+                : 0.56;
+            e.bossAttackPattern = (e.bossAttackPattern + 1) % 3;
+
+            if (
+              e.kind === 'boss' ||
+              e.kind === 'berserker' ||
+              e.kind === 'warden' ||
+              e.kind === 'juggernaut' ||
+              e.kind === 'executioner' ||
+              e.kind === 'behemoth' ||
+              e.kind === 'valkyrie' ||
+              e.kind === 'gargoyle'
+            ) {
+              const rSize =
+                e.kind === 'boss' && e.bossAttackPattern === 1
+                  ? 6.4
+                  : e.kind === 'behemoth'
+                  ? 6.8
+                  : e.kind === 'warden' || e.kind === 'juggernaut' || e.kind === 'executioner'
+                  ? 5.4
+                  : e.kind === 'valkyrie' || e.kind === 'gargoyle'
+                  ? 3.8
+                  : 3.9;
+              const ringColor =
+                e.kind === 'juggernaut'
+                  ? 0xd4a45a
+                  : e.kind === 'behemoth' || e.kind === 'gargoyle'
+                  ? 0xff5a26
+                  : e.kind === 'valkyrie'
+                  ? 0xf0e0a2
+                  : e.kind === 'boss'
+                  ? this.region.bossAccent
+                  : 0xe84026;
+              const ring = new THREE.Mesh(
+                new THREE.RingGeometry(rSize * 0.78, rSize, 28),
+                new THREE.MeshBasicMaterial({
+                  color: ringColor,
+                  transparent: true,
+                  opacity: 0.56,
+                  side: THREE.DoubleSide,
+                  depthWrite: false,
+                  toneMapped: false,
+                }),
+              );
+              ring.rotation.x = -Math.PI / 2;
+              ring.position.set(
+                e.kind === 'valkyrie' || e.kind === 'gargoyle' ? this.playerPos.x : e.pos.x,
+                0.08,
+                e.kind === 'valkyrie' || e.kind === 'gargoyle' ? this.playerPos.z : e.pos.z,
+              );
+              this.scene.add(ring);
+              e.telegraphRing = ring;
+            }
+          }
+        }
+
+        if (e.kind === 'hound') {
+          const stride = Math.sin(e.walkPhase) * 0.74;
+          e.rig.leftArm.rotation.x = stride;
+          e.rig.rightArm.rotation.x = -stride;
+          e.rig.leftLeg.rotation.x = -stride;
+          e.rig.rightLeg.rotation.x = stride;
+          e.rig.bodyPivot.position.y = Math.abs(Math.sin(e.walkPhase)) * 0.2;
+          e.rig.bodyPivot.rotation.x = Math.cos(e.walkPhase) * 0.14;
+        } else if (e.kind === 'behemoth') {
+          // Thunderous heavy stomp stride with deep shoulder roll
+          const stomp = Math.sin(e.walkPhase * 0.75);
+          e.rig.leftLeg.rotation.x = stomp * 0.42;
+          e.rig.rightLeg.rotation.x = -stomp * 0.42;
+          e.rig.leftArm.rotation.x = -stomp * 0.34;
+          e.rig.rightArm.rotation.x = stomp * 0.34;
+          e.rig.bodyPivot.position.y = Math.abs(stomp) * 0.15;
+          e.rig.bodyPivot.rotation.z = stomp * 0.085;
+          e.rig.bodyPivot.rotation.x = 0.09;
+        } else if (e.kind === 'valkyrie') {
+          e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, baseHoverY, 6, dt);
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, 0.3, 9, dt);
+          e.rig.bodyPivot.rotation.z = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.z, yawDiff * 0.3, 8, dt);
+          e.rig.rightArm.rotation.x = -1.25 + Math.sin(this.elapsed * 3.8 + e.id) * 0.12;
+          e.rig.leftArm.rotation.x = -0.35;
+        } else if (isHovering) {
+          e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, baseHoverY, 6, dt);
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, 0.2, 8, dt);
+          e.rig.rightArm.rotation.x = -0.35 + Math.sin(this.elapsed * 3.5 + e.id) * 0.14;
+          e.rig.leftArm.rotation.x = -0.25 - Math.sin(this.elapsed * 3.5 + e.id) * 0.14;
+        } else {
+          const legSwing = Math.sin(e.walkPhase) * (e.kind === 'assassin' ? 0.68 : 0.48);
+          e.rig.leftLeg.rotation.x = legSwing;
+          e.rig.rightLeg.rotation.x = -legSwing;
+          e.rig.rightArm.rotation.x =
+            e.kind === 'archer'
+              ? -0.62
+              : e.kind === 'pyromancer' || e.kind === 'necromancer'
+              ? -0.82 + Math.sin(this.elapsed * 2.6 + e.id) * 0.12
+              : -0.15 + legSwing * 0.34;
+          e.rig.leftArm.rotation.x =
+            e.kind === 'pyromancer' || e.kind === 'necromancer'
+              ? -0.78 - Math.sin(this.elapsed * 2.6 + e.id) * 0.12
+              : -legSwing * 0.48;
+          e.rig.bodyPivot.position.y = Math.abs(Math.sin(e.walkPhase)) * 0.095;
+          e.rig.bodyPivot.rotation.y = Math.sin(e.walkPhase) * (e.kind === 'berserker' || e.kind === 'executioner' ? 0.16 : 0.1);
+          e.rig.bodyPivot.rotation.z = Math.cos(e.walkPhase) * 0.045;
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(
+            e.rig.bodyPivot.rotation.x,
+            e.kind === 'assassin' ? 0.28 : e.kind === 'berserker' ? 0.14 : 0.04,
+            8,
+            dt,
+          );
+        }
+      } else if (e.state === 'windup') {
+        e.stateTimer -= dt;
+        if (e.kind === 'valkyrie' || e.kind === 'gargoyle') {
+          // Rise slightly higher in sky before diving downward
+          e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, baseHoverY + 1.1, 8, dt);
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, -0.38, 12, dt);
+          if (e.telegraphRing) {
+            e.telegraphRing.position.set(this.playerPos.x, 0.08, this.playerPos.z);
+          }
+        } else if (e.kind === 'hound') {
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, -0.32, 12, dt);
+        } else if (e.kind === 'behemoth') {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, -2.55, 10, dt);
+          e.rig.leftArm.rotation.x = THREE.MathUtils.damp(e.rig.leftArm.rotation.x, -2.45, 10, dt);
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, -0.26, 10, dt);
+          e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, 0.35, 8, dt);
+        } else if (e.kind === 'pyromancer' || e.kind === 'necromancer' || e.kind === 'exorcist') {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, -2.25, 12, dt);
+          e.rig.leftArm.rotation.x = THREE.MathUtils.damp(e.rig.leftArm.rotation.x, -2.25, 12, dt);
+          e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, baseHoverY + 0.32, 10, dt);
+        } else if (e.kind === 'executioner' || e.kind === 'berserker') {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, -1.65, 12, dt);
+          e.rig.bodyPivot.rotation.y = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.y, -0.78, 12, dt);
+        } else if (e.kind === 'boss' && e.bossAttackPattern === 1) {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, -2.65, 10, dt);
+          e.rig.leftArm.rotation.x = THREE.MathUtils.damp(e.rig.leftArm.rotation.x, -2.15, 10, dt);
+          e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, 0.85, 8, dt);
+        } else {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(
+            e.rig.rightArm.rotation.x,
+            e.kind === 'archer' ? -1.35 : -2.15,
+            14,
+            dt,
+          );
+        }
+        if (e.stateTimer <= 0) {
+          e.state = 'attack';
+          e.stateTimer = e.kind === 'valkyrie' || e.kind === 'gargoyle' ? 0.36 : 0.26;
+          if (e.telegraphRing) {
+            this.scene.remove(e.telegraphRing);
+            e.telegraphRing = null;
+          }
+          if (e.kind === 'exorcist') {
+            this.fireProjectile(e.pos, targetYaw, e.damage, 0xe8d08e, 11.5);
+          } else if (e.kind === 'archer') {
+            this.fireProjectile(e.pos, targetYaw, e.damage, 0xe6a844, 16.5);
+          } else if (e.kind === 'wraith') {
+            // Aerial downward triple spectral sorrow orb fan
+            const shotOriginY = e.rig.bodyPivot.position.y + 1.45;
+            [-0.18, 0, 0.18].forEach((spread) => {
+              this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.72, 0x7fd4ff, 11.0, shotOriginY, this.playerPos.y + 1.15);
+            });
+          } else if (e.kind === 'necromancer') {
+            // Five-orb dark curse fan
+            [-0.36, -0.18, 0, 0.18, 0.36].forEach((spread) => {
+              this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.68, 0x9b5bff, 9.8);
+            });
+          } else if (e.kind === 'pyromancer') {
+            // Triple scorching fireball fan
+            [-0.2, 0, 0.2].forEach((spread) => {
+              this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.85, 0xff7a24, 13.5);
+            });
+          } else if (e.kind === 'iron_arbiter') {
+            // Twin heavy repeating crossbow bolts
+            [-0.08, 0.08].forEach((spread) => {
+              this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.82, 0xe3bc68, 17.5);
+            });
+          } else if (e.kind === 'rot_monk') {
+            // Twin blight hymn orbs
+            [-0.14, 0.14].forEach((spread) => {
+              this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.78, 0xb8d48c, 11.2);
+            });
+          } else if (e.kind === 'imperial_cantor') {
+            // Triple golden choir lance bolts
+            [-0.2, 0, 0.2].forEach((spread) => {
+              this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.82, 0xffcf6a, 14.5);
+            });
+          } else if (e.kind === 'valkyrie') {
+            // Swooping aerial dive-bomb lance strike from the sky!
+            e.vel.x += Math.sin(targetYaw) * 21.5;
+            e.vel.z += Math.cos(targetYaw) * 21.5;
+            e.rig.bodyPivot.position.y = 0.45;
+            this.spawnShockwave(e.pos.x, e.pos.z, 0xf0e0a2, 0.6, 5.4, 0.42);
+            this.spawnBurst(e.pos.x, 0.5, e.pos.z, 0xf0e0a2, 12, 5.8);
+            if (dist <= e.attackRange + 1.4) this.damagePlayer(e.damage);
+          } else if (e.kind === 'gargoyle') {
+            // Swooping winged gargoyle dive slam
+            e.vel.x += Math.sin(targetYaw) * 19.5;
+            e.vel.z += Math.cos(targetYaw) * 19.5;
+            e.rig.bodyPivot.position.y = 0.3;
+            this.spawnShockwave(e.pos.x, e.pos.z, 0xff6b38, 0.8, 5.0, 0.42);
+            this.spawnBurst(e.pos.x, 0.4, e.pos.z, 0xff6b38, 12, 5.2);
+            if (dist <= e.attackRange + 1.4) this.damagePlayer(e.damage);
+          } else if (e.kind === 'hound') {
+            // Forward lunge leap
+            e.vel.x += Math.sin(targetYaw) * 14.5;
+            e.vel.z += Math.cos(targetYaw) * 14.5;
+            if (dist <= e.attackRange + 1.2) this.damagePlayer(e.damage);
+          } else if (e.kind === 'assassin') {
+            // Fast flanking shadow lunge
+            e.vel.x += Math.sin(targetYaw) * 18.0;
+            e.vel.z += Math.cos(targetYaw) * 18.0;
+            if (dist <= e.attackRange + 1.0) this.damagePlayer(e.damage);
+          } else if (e.kind === 'knight') {
+            e.vel.x += Math.sin(targetYaw) * 8.5;
+            e.vel.z += Math.cos(targetYaw) * 8.5;
+            if (dist <= e.attackRange + 0.9) this.damagePlayer(e.damage);
+          } else if (
+            e.kind === 'warden' ||
+            e.kind === 'juggernaut' ||
+            e.kind === 'executioner' ||
+            e.kind === 'behemoth'
+          ) {
+            const rad = e.kind === 'behemoth' ? 7.6 : e.kind === 'juggernaut' ? 6.4 : 5.8;
+            const col = e.kind === 'behemoth' ? 0xff5428 : e.kind === 'juggernaut' ? 0xd4a45a : 0xd94e2a;
+            this.spawnShockwave(e.pos.x, e.pos.z, col, 0.9, rad, 0.48);
+            this.audio.playShockwave();
+            if (e.kind === 'behemoth') {
+              this.shakeStrength = Math.max(this.shakeStrength, 0.55);
+            }
+            if (dist < rad - 0.8) this.damagePlayer(e.damage * (e.kind === 'behemoth' ? 1.2 : 1.12));
+          } else if (e.kind === 'boss') {
+            this.executeBossSignatureAttack(e, targetYaw, dist);
+          } else {
+            if (dist <= e.attackRange + 0.9) this.damagePlayer(e.damage);
+            if (e.kind === 'berserker') {
+              this.spawnShockwave(e.pos.x, e.pos.z, 0xe0482a, 0.7, 4.4, 0.36);
+            }
+          }
+        }
+      } else if (e.state === 'attack') {
+        e.stateTimer -= dt;
+        if (e.kind === 'valkyrie' || e.kind === 'gargoyle') {
+          e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, 0.35, 16, dt);
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, 0.55, 14, dt);
+        } else if (e.kind === 'hound') {
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, 0.38, 14, dt);
+        } else if (e.kind === 'behemoth') {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, 0.95, 18, dt);
+          e.rig.leftArm.rotation.x = THREE.MathUtils.damp(e.rig.leftArm.rotation.x, 0.95, 18, dt);
+          e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, 0.34, 16, dt);
+          e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, -0.14, 16, dt);
+        } else if (e.kind === 'executioner' || e.kind === 'berserker') {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, 0.42, 16, dt);
+          e.rig.bodyPivot.rotation.y = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.y, 0.92, 18, dt);
+        } else if (e.kind === 'assassin') {
+          e.rig.bodyPivot.rotation.y += dt * 16.0;
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, 0.52, 18, dt);
+        } else if (e.kind === 'pyromancer' || e.kind === 'necromancer' || e.kind === 'exorcist') {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, -1.42, 14, dt);
+          e.rig.leftArm.rotation.x = THREE.MathUtils.damp(e.rig.leftArm.rotation.x, -1.42, 14, dt);
+        } else {
+          e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, 0.72, 16, dt);
+        }
+        if (e.stateTimer <= 0) {
+          e.state = 'recover';
+          e.stateTimer =
+            e.kind === 'boss'
+              ? 0.5
+              : e.kind === 'warden' || e.kind === 'juggernaut' || e.kind === 'behemoth'
+              ? 0.72
+              : e.kind === 'assassin' || e.kind === 'thrall'
+              ? 0.26
+              : 0.45;
+        }
+      } else {
+        e.stateTimer -= dt;
+        e.rig.rightArm.rotation.x = THREE.MathUtils.damp(e.rig.rightArm.rotation.x, 0, 10, dt);
+        e.rig.leftArm.rotation.x = THREE.MathUtils.damp(e.rig.leftArm.rotation.x, 0, 10, dt);
+        e.rig.bodyPivot.rotation.x = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.x, 0, 10, dt);
+        e.rig.bodyPivot.rotation.y = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.y, 0, 10, dt);
+        e.rig.bodyPivot.rotation.z = THREE.MathUtils.damp(e.rig.bodyPivot.rotation.z, 0, 10, dt);
+        e.rig.bodyPivot.position.y = THREE.MathUtils.damp(e.rig.bodyPivot.position.y, baseHoverY, 10, dt);
+        if (e.stateTimer <= 0) {
+          e.state = 'chase';
+          e.attackCooldown =
+            e.kind === 'boss'
+              ? e.bossPhase >= 2
+                ? 0.72
+                : 1.02
+              : e.kind === 'assassin'
+              ? 0.54 + Math.random() * 0.32
+              : e.kind === 'thrall'
+              ? 0.64 + Math.random() * 0.36
+              : e.kind === 'hound' || e.kind === 'gargoyle'
+              ? 0.78 + Math.random() * 0.38
+              : 0.96 + Math.random() * 0.56;
+        }
+      }
+
+      e.pos.addScaledVector(e.vel, dt);
+      e.vel.multiplyScalar(Math.exp(-8 * dt));
+      for (let j = i + 1; j < this.enemies.length; j++) {
+        const o = this.enemies[j];
+        _v3.subVectors(e.pos, o.pos).setY(0);
+        const d2 = _v3.length();
+        const minD = e.radius + o.radius;
+        if (d2 > 0.001 && d2 < minD) {
+          const push = (minD - d2) * 0.5;
+          _v3.normalize();
+          e.pos.addScaledVector(_v3, push);
+          o.pos.addScaledVector(_v3, -push);
+        }
+      }
+
+      this.clampToJourney(e.pos, 1.4);
+      e.rig.root.position.copy(e.pos);
+    }
+  }
+
+  private spawnDelayedHazard(
+    x: number,
+    z: number,
+    radius: number,
+    damage: number,
+    delay: number,
+    color: number,
+    isPull = false,
+    isSnare = false,
+  ): void {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(radius * (isSnare ? 0.55 : 0.12), radius, 28),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: isSnare ? 0.52 : 0.35,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.09, z);
+    this.scene.add(ring);
+    this.delayedHazards.push({ ring, x, z, radius, damage, timer: delay, maxTimer: delay, color, isPull, isSnare });
+  }
+
+  private executeBossSignatureAttack(e: EnemyEntity, targetYaw: number, dist: number): void {
+    const rid = this.region.id;
+    const pat = e.bossAttackPattern;
+
+    if (rid === 'ashen_throne') {
+      // Vaelor — The Traitor King: Phantom Dash, Traitor Sword-Arc Volley, Ashfall Oathbreakers
+      if (pat === 0) {
+        e.vel.x += Math.sin(targetYaw) * 26.0;
+        e.vel.z += Math.cos(targetYaw) * 26.0;
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xe84a27, 0.8, 6.2, 0.44);
+        this.spawnBurst(e.pos.x, 1.4, e.pos.z, 0xff6e38, 16, 6.5);
+        if (dist <= e.attackRange + 2.2) this.damagePlayer(e.damage * 1.15);
+      } else if (pat === 1) {
+        for (let p = -2; p <= 2; p++) {
+          this.fireProjectile(e.pos, targetYaw + p * 0.19, e.damage * 0.78, 0xff5a26, 15.5);
+        }
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xff7a24, 0.8, 7.2, 0.45);
+      } else {
+        for (let i = 0; i < 3; i++) {
+          const ox = this.playerPos.x + (i === 0 ? 0 : (Math.random() - 0.5) * 7.5);
+          const oz = this.playerPos.z + (i === 0 ? 0 : (Math.random() - 0.5) * 7.5);
+          this.spawnDelayedHazard(ox, oz, 3.6, e.damage * 0.95, 0.85 + i * 0.18, 0xff4a1f);
+        }
+      }
+      return;
+    }
+
+    if (rid === 'weeping_forest') {
+      // Korrath — Lantern Warden: Scythe Cleave, Blinding Lantern Nova, Snare Roots
+      if (pat === 0) {
+        this.spawnShockwave(e.pos.x, e.pos.z, 0x5ed4d4, 0.9, 6.8, 0.48);
+        this.audio.playShockwave();
+        if (dist < 6.0) this.damagePlayer(e.damage * 1.1);
+      } else if (pat === 1) {
+        for (let i = 0; i < 10; i++) {
+          this.fireProjectile(e.pos, targetYaw + (i / 10) * Math.PI * 2, e.damage * 0.7, 0x8ef5ef, 9.2);
+        }
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xa8fff6, 0.7, 9.0, 0.58);
+      } else {
+        for (let i = 0; i < 3; i++) {
+          const ang = (i / 3) * Math.PI * 2 + Math.random();
+          this.spawnDelayedHazard(
+            this.playerPos.x + Math.cos(ang) * (i === 0 ? 0 : 4.2),
+            this.playerPos.z + Math.sin(ang) * (i === 0 ? 0 : 4.2),
+            3.8,
+            e.damage * 0.82,
+            0.95 + i * 0.16,
+            0x4ac8b8,
+            true,
+          );
+        }
+      }
+      return;
+    }
+
+    if (rid === 'crimson_marches') {
+      // Malakor — Volcanic Warlord: Molten Cleaver, Meteor Barrage, Magma Wave
+      if (pat === 0) {
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xff3b18, 1.0, 8.8, 0.56);
+        this.audio.playShockwave();
+        this.shakeStrength = Math.max(this.shakeStrength, 0.55);
+        if (dist < 7.6) this.damagePlayer(e.damage * 1.24);
+      } else if (pat === 1) {
+        for (let i = 0; i < 4; i++) {
+          const ox = this.playerPos.x + (i === 0 ? 0 : (Math.random() - 0.5) * 9.5);
+          const oz = this.playerPos.z + (i === 0 ? 0 : (Math.random() - 0.5) * 9.5);
+          this.spawnDelayedHazard(ox, oz, 3.8, e.damage * 1.05, 0.78 + i * 0.18, 0xff6218);
+        }
+      } else {
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xff7a24, 0.8, 9.6, 0.6);
+        for (let p = -2; p <= 2; p++) {
+          this.fireProjectile(e.pos, targetYaw + p * 0.2, e.damage * 0.84, 0xff3818, 14.5);
+        }
+      }
+      return;
+    }
+
+    if (rid === 'hollow_dominion') {
+      // Aurex — Gilded Tyrant: Gilded Prison Chains (pulls player!), Sovereign Decree, Tax of Bone
+      if (pat === 0) {
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xf5be58, 10.5, 1.2, 0.52);
+        this.audio.playWailingChains();
+        if (dist < 14.0 && dist > 2.2) {
+          _v2.subVectors(e.pos, this.playerPos).setY(0).normalize();
+          this.playerVel.addScaledVector(_v2, 17.5);
+          this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xf5be58, 14, 5.5);
+          this.damagePlayer(e.damage * 0.65);
+        }
+      } else if (pat === 1) {
+        for (let i = 0; i < 8; i++) {
+          this.fireProjectile(e.pos, targetYaw + (i / 8) * Math.PI * 2, e.damage * 0.78, 0xffd56e, 13.0);
+        }
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xffd56e, 0.9, 8.2, 0.5);
+      } else {
+        for (let i = 0; i < 3; i++) {
+          const ox = this.playerPos.x + (i === 0 ? 0 : (Math.random() - 0.5) * 6.5);
+          const oz = this.playerPos.z + (i === 0 ? 0 : (Math.random() - 0.5) * 6.5);
+          this.spawnDelayedHazard(ox, oz, 3.6, e.damage * 0.95, 0.88 + i * 0.2, 0xf5be58);
+        }
+      }
+      return;
+    }
+
+    if (rid === 'pale_kingdom') {
+      // Seraphine — The Radiant Fallen: Diving Lance, Descending Lance Pillars, Feather-Blade Fan
+      if (pat === 0) {
+        e.vel.x += Math.sin(targetYaw) * 24.0;
+        e.vel.z += Math.cos(targetYaw) * 24.0;
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xfff0c2, 0.8, 7.0, 0.46);
+        if (dist <= e.attackRange + 2.0) this.damagePlayer(e.damage * 1.18);
+      } else if (pat === 1) {
+        for (let i = 0; i < 4; i++) {
+          const ox = this.playerPos.x + (i === 0 ? 0 : (Math.random() - 0.5) * 8.5);
+          const oz = this.playerPos.z + (i === 0 ? 0 : (Math.random() - 0.5) * 8.5);
+          this.spawnDelayedHazard(ox, oz, 3.3, e.damage * 0.98, 0.72 + i * 0.16, 0xfff2c6);
+        }
+      } else {
+        for (let p = -3; p <= 3; p++) {
+          this.fireProjectile(e.pos, targetYaw + p * 0.17, e.damage * 0.76, 0xf5e6b2, 16.0);
+        }
+      }
+      return;
+    }
+
+    if (rid === 'obsidian_depths') {
+      // Nyxara — Void Sovereign: Mirror Blink Teleport, Collapsing Void Vortex, Eclipse Mirrors
+      if (pat === 0) {
+        const blinkYaw = targetYaw + Math.PI + (Math.random() - 0.5) * 1.2;
+        this.spawnBurst(e.pos.x, 1.5, e.pos.z, 0x9b5bff, 22, 6.8);
+        e.pos.set(this.playerPos.x + Math.sin(blinkYaw) * 5.2, 0, this.playerPos.z + Math.cos(blinkYaw) * 5.2);
+        this.clampToJourney(e.pos, 1.6);
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xa864ff, 0.8, 6.6, 0.44);
+        this.spawnBurst(e.pos.x, 1.5, e.pos.z, 0xc89eff, 22, 7.2);
+        if (dist <= 6.2) this.damagePlayer(e.damage * 1.12);
+      } else if (pat === 1) {
+        for (let i = 0; i < 10; i++) {
+          this.fireProjectile(e.pos, (i / 10) * Math.PI * 2 + this.elapsed, e.damage * 0.72, 0xb47bff, 12.2);
+        }
+        this.spawnShockwave(e.pos.x, e.pos.z, 0x9b5bff, 11.0, 1.0, 0.56);
+        if (dist < 13.0) {
+          _v2.subVectors(e.pos, this.playerPos).setY(0).normalize();
+          this.playerVel.addScaledVector(_v2, 14.0);
+        }
+      } else {
+        for (let i = 0; i < 4; i++) {
+          const ox = this.playerPos.x + (i === 0 ? 0 : (Math.random() - 0.5) * 8.0);
+          const oz = this.playerPos.z + (i === 0 ? 0 : (Math.random() - 0.5) * 8.0);
+          this.spawnDelayedHazard(ox, oz, 3.6, e.damage * 0.94, 0.82 + i * 0.17, 0xb47bff, true);
+        }
+      }
+      return;
+    }
+
+    // Imperial Citadel — Demon Emperor (Final Boss): Omni-Element Eclipse Escalation!
+    const phaseBoost = e.bossPhase;
+    if (pat === 0) {
+      this.spawnShockwave(e.pos.x, e.pos.z, 0xc8382b, 1.0, 9.2, 0.56);
+      this.spawnShockwave(e.pos.x, e.pos.z, 0xf5be58, 0.6, 6.2, 0.44);
+      this.audio.playShockwave();
+      this.shakeStrength = Math.max(this.shakeStrength, 0.62);
+      if (dist < 7.8) this.damagePlayer(e.damage * 1.25);
+    } else if (pat === 1) {
+      const count = 8 + phaseBoost * 2;
+      for (let i = 0; i < count; i++) {
+        const ang = targetYaw + (i / count) * Math.PI * 2 + phaseBoost * 0.2;
+        const col = i % 2 === 0 ? 0xf5be58 : 0xe6294b;
+        this.fireProjectile(e.pos, ang, e.damage * 0.8, col, 13.8 + phaseBoost * 0.8);
+      }
+    } else {
+      const pillars = 3 + Math.min(3, phaseBoost);
+      for (let i = 0; i < pillars; i++) {
+        const ox = this.playerPos.x + (i === 0 ? 0 : (Math.random() - 0.5) * 10.0);
+        const oz = this.playerPos.z + (i === 0 ? 0 : (Math.random() - 0.5) * 10.0);
+        this.spawnDelayedHazard(ox, oz, 3.7, e.damage * 1.02, 0.75 + i * 0.15, i % 2 === 0 ? 0xf5be58 : 0xe6294b, i === 0);
+      }
+    }
+  }
+
+  private updatePullTethersAndHazards(dt: number): void {
+    // Active pull forces drag non-boss enemies smoothly in front of the player & slam flyers down
+    for (let i = this.activePullTargets.length - 1; i >= 0; i--) {
+      const pt = this.activePullTargets[i];
+      pt.timer -= dt;
+      if (pt.timer <= 0 || pt.enemy.hp <= 0 || !this.enemies.includes(pt.enemy)) {
+        this.activePullTargets.splice(i, 1);
+        continue;
+      }
+      const targetX = this.playerPos.x + Math.sin(this.playerYaw) * 2.4;
+      const targetZ = this.playerPos.z + Math.cos(this.playerYaw) * 2.4;
+      const dx = targetX - pt.enemy.pos.x;
+      const dz = targetZ - pt.enemy.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.6) {
+        const step = Math.min(d, dt * 26.0);
+        pt.enemy.pos.x += (dx / d) * step;
+        pt.enemy.pos.z += (dz / d) * step;
+        this.clampToJourney(pt.enemy.pos, 1.4);
+      }
+      // Pull winged enemies straight to ground height!
+      pt.enemy.rig.bodyPivot.position.y = THREE.MathUtils.damp(pt.enemy.rig.bodyPivot.position.y, 0.05, 16, dt);
+    }
+
+    // Update visible 3D chain tether meshes between player chest and pulled enemy chest
+    for (let i = this.pullTethers.length - 1; i >= 0; i--) {
+      const t = this.pullTethers[i];
+      t.life -= dt;
+      if (t.life <= 0 || t.enemy.hp <= 0 || !this.enemies.includes(t.enemy)) {
+        this.scene.remove(t.mesh);
+        (t.mesh.material as THREE.Material).dispose();
+        this.pullTethers.splice(i, 1);
+        continue;
+      }
+      _v1.set(this.playerPos.x, this.playerPos.y + 1.35, this.playerPos.z);
+      _v2.set(t.enemy.pos.x, t.enemy.rig.bodyPivot.position.y + 1.35, t.enemy.pos.z);
+      const dist = Math.max(0.2, _v1.distanceTo(_v2));
+      t.mesh.position.copy(_v1).lerp(_v2, 0.5);
+      t.mesh.lookAt(_v2);
+      t.mesh.rotateX(Math.PI / 2);
+      t.mesh.scale.set(1, dist, 1);
+      (t.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, (t.life / t.maxLife) * 1.4);
+    }
+
+    // Update delayed boss ground hazard pillars/explosions
+    for (let i = this.delayedHazards.length - 1; i >= 0; i--) {
+      const h = this.delayedHazards[i];
+      h.timer -= dt;
+      const p = 1 - h.timer / Math.max(0.01, h.maxTimer);
+      h.ring.scale.setScalar(0.35 + p * 0.72);
+      (h.ring.material as THREE.MeshBasicMaterial).opacity = 0.28 + p * 0.65;
+      if (h.timer <= 0) {
+        this.spawnShockwave(h.x, h.z, h.color, 0.4, h.radius * 1.25, 0.46);
+        this.spawnBurst(h.x, 1.2, h.z, h.color, 20, 8.2);
+        this.audio.playShockwave();
+        const dist = Math.hypot(this.playerPos.x - h.x, this.playerPos.z - h.z);
+        if (dist <= h.radius) {
+          this.damagePlayer(h.damage);
+          if (h.isSnare) {
+            this.playerSlowTimer = Math.max(this.playerSlowTimer, 2.6);
+            this.combatLogEvent = 'Snared by Trap!';
+          }
+          if (h.isPull) {
+            _v2.set(h.x - this.playerPos.x, 0, h.z - this.playerPos.z);
+            if (_v2.lengthSq() > 0.01) {
+              _v2.normalize();
+              this.playerVel.addScaledVector(_v2, 12.0);
+            }
+          }
+        }
+        this.scene.remove(h.ring);
+        (h.ring.material as THREE.Material).dispose();
+        this.delayedHazards.splice(i, 1);
+      }
+    }
+  }
+
+  private fireProjectile(
+    origin: THREE.Vector3,
+    yaw: number,
+    damage: number,
+    color: number,
+    speed: number,
+    originY = 1.4,
+    targetY?: number,
+  ): void {
+    const mesh = new THREE.Mesh(
+      this.projGeo,
+      new THREE.MeshBasicMaterial({ color, toneMapped: false }),
+    );
+    mesh.position.set(origin.x, originY, origin.z);
+    this.scene.add(mesh);
+    let vy = 0;
+    if (targetY !== undefined) {
+      const horizDist = Math.max(1.5, Math.hypot(this.playerPos.x - origin.x, this.playerPos.z - origin.z));
+      vy = ((targetY - originY) / horizDist) * speed;
+    }
+    this.projectiles.push({
+      mesh,
+      pos: mesh.position,
+      vel: new THREE.Vector3(Math.sin(yaw) * speed, vy, Math.cos(yaw) * speed),
+      damage,
+      life: 2.8,
+      color,
+    });
+  }
+
+  private firePlayerProjectile(
+    yaw: number,
+    damage: number,
+    color: number,
+    speed: number,
+    stagger: number,
+    piercing: boolean,
+    crit: boolean,
+    tone: FloatingDamageNumber['tone'],
+    slowDuration = 0,
+    homing = false,
+  ): void {
+    // Custom 3D Bullet Geometry unique to EVERY ranged weapon style!
+    const style = this.weapon.rangedStyle ?? 'bow';
+    let geo: THREE.BufferGeometry;
+    if (style === 'cannon') {
+      geo = new THREE.SphereGeometry(0.28, 10, 8);
+    } else if (style === 'shotgun') {
+      geo = new THREE.TetrahedronGeometry(0.14, 0);
+    } else if (style === 'railgun') {
+      geo = new THREE.CylinderGeometry(0.055, 0.055, 2.8, 6);
+    } else if (style === 'chakram' || style === 'harp' || style === 'organ') {
+      geo = new THREE.TorusGeometry(style === 'organ' ? 0.56 : 0.32, style === 'organ' ? 0.08 : 0.055, 6, 18);
+    } else if (style === 'spellsword') {
+      // Sweeping crescent energy blade wave
+      geo = new THREE.TorusGeometry(0.92, 0.075, 5, 16, Math.PI * 0.85);
+    } else if (style === 'summon_swords') {
+      // Sleek flying summoned greatsword!
+      geo = new THREE.ConeGeometry(0.12, 1.95, 4);
+    } else if (style === 'prism') {
+      geo = new THREE.OctahedronGeometry(0.28, 0);
+    } else if (style === 'swarm') {
+      geo = new THREE.ConeGeometry(0.18, 0.42, 3);
+    } else if (style === 'orb' || style === 'staff' || style === 'flamethrower') {
+      geo = new THREE.DodecahedronGeometry(style === 'flamethrower' ? 0.24 : 0.2, 0);
+    } else if (style === 'greatbow' || style === 'javelin') {
+      geo = new THREE.CylinderGeometry(0.04, 0.09, 1.85, 6);
+    } else if (style === 'twinblades') {
+      geo = new THREE.OctahedronGeometry(0.2, 0);
+    } else {
+      geo = new THREE.ConeGeometry(piercing ? 0.14 : 0.095, piercing ? 1.05 : 0.72, 5);
+    }
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ color, toneMapped: false }),
+    );
+    if (style === 'chakram' || style === 'harp' || style === 'spellsword') {
+      mesh.rotation.x = Math.PI / 2;
+      mesh.rotation.z = -yaw - (style === 'spellsword' ? Math.PI * 0.42 : 0);
+    } else {
+      mesh.rotation.x = Math.PI / 2;
+      mesh.rotation.z = -yaw;
+    }
+    const startY = this.playerPos.y + 1.45;
+    mesh.position.set(
+      this.playerPos.x + Math.sin(yaw) * 1.1,
+      startY,
+      this.playerPos.z + Math.cos(yaw) * 1.1,
+    );
+    this.scene.add(mesh);
+    // Aim vertically toward auto-aimed target so ranged shots hit flying winged enemies cleanly!
+    let vy = 0;
+    const aimTarget = this.rangedAutoAim ? this.getActiveRangedTarget() : null;
+    if (aimTarget) {
+      const tY = aimTarget.rig.bodyPivot.position.y + 1.45;
+      const hd = Math.max(1.5, Math.hypot(aimTarget.pos.x - mesh.position.x, aimTarget.pos.z - mesh.position.z));
+      vy = THREE.MathUtils.clamp(((tY - startY) / hd) * speed, -speed * 0.6, speed * 0.6);
+    }
+    this.projectiles.push({
+      mesh,
+      pos: mesh.position,
+      vel: new THREE.Vector3(Math.sin(yaw) * speed, vy, Math.cos(yaw) * speed),
+      damage,
+      life: homing ? 2.2 : 1.6,
+      color,
+      fromPlayer: true,
+      stagger,
+      piercing,
+      crit,
+      tone,
+      hitIds: new Set<number>(),
+      slowDuration,
+      homing,
+    });
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      // Homing steering for summoned flying swords & cursed bone-moth swarms!
+      if (p.homing && p.fromPlayer && this.enemies.length > 0) {
+        let nearest: EnemyEntity | null = null;
+        let bestD = 26;
+        for (const e of this.enemies) {
+          if (p.hitIds && p.hitIds.has(e.id)) continue;
+          const d = Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+          if (d < bestD) {
+            bestD = d;
+            nearest = e;
+          }
+        }
+        if (nearest) {
+          const speed = p.vel.length();
+          const tx = nearest.pos.x - p.pos.x;
+          const ty = nearest.rig.bodyPivot.position.y + 1.35 - p.pos.y;
+          const tz = nearest.pos.z - p.pos.z;
+          const len = Math.max(0.01, Math.hypot(tx, ty, tz));
+          p.vel.x = THREE.MathUtils.damp(p.vel.x, (tx / len) * speed, 9.5, dt);
+          p.vel.y = THREE.MathUtils.damp(p.vel.y, (ty / len) * speed, 9.5, dt);
+          p.vel.z = THREE.MathUtils.damp(p.vel.z, (tz / len) * speed, 9.5, dt);
+          p.mesh.rotation.z = -Math.atan2(p.vel.x, p.vel.z);
+        }
+      }
+      p.pos.addScaledVector(p.vel, dt);
+
+      if (p.fromPlayer) {
+        for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+          const e = this.enemies[ei];
+          if (p.hitIds && p.hitIds.has(e.id)) continue;
+          const dx = p.pos.x - e.pos.x;
+          const dz = p.pos.z - e.pos.z;
+          const ey = e.rig.bodyPivot.position.y + 1.4;
+          const dy = Math.abs(p.pos.y - ey);
+          if (dx * dx + dz * dz <= (e.radius + 0.95) * (e.radius + 0.95) && dy <= 2.9) {
+            if (p.hitIds) p.hitIds.add(e.id);
+            if (p.slowDuration && p.slowDuration > 0) {
+              e.slowTimer = Math.max(e.slowTimer ?? 0, p.slowDuration);
+            }
+            this.damageEnemy(e, p.damage, p.stagger ?? 16, !!p.crit, p.tone ?? 'normal');
+            this.spawnBurst(p.pos.x, Math.max(0.5, ey), p.pos.z, p.color, 6, 4.2);
+            this.comboCount += 1;
+            this.comboDisplayTimer = 3.8;
+            this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + 6 * this.stats.sorrowBonus);
+            if (!p.piercing) {
+              p.life = 0;
+              break;
+            }
+          }
+        }
+      } else if (
+        Math.hypot(p.pos.x - this.playerPos.x, p.pos.z - this.playerPos.z) < 1.25 &&
+        Math.abs(p.pos.y - (this.playerPos.y + 1.2)) < 1.55
+      ) {
+        this.damagePlayer(p.damage);
+        p.life = 0;
+      }
+
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private updateRemnants(dt: number): void {
+    for (let i = this.remnants.length - 1; i >= 0; i--) {
+      const r = this.remnants[i];
+      r.life -= dt;
+      r.bobPhase += dt * 3.4;
+      r.mesh.rotation.y += dt * 2.2;
+      r.mesh.position.y = 0.85 + Math.sin(r.bobPhase) * 0.22;
+
+      const d = r.pos.distanceTo(this.playerPos);
+      if (d < 4.8) {
+        _v2.subVectors(this.playerPos, r.pos).setY(0).normalize();
+        r.pos.addScaledVector(_v2, dt * 9.0);
+      }
+      if (d < 1.65) {
+        this.collectRemnant(i);
+        this.audio.playHarvest();
+      } else if (r.life <= 0) {
+        this.scene.remove(r.mesh);
+        this.remnants.splice(i, 1);
+      }
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        this.scene.remove(pt.mesh);
+        this.particles.splice(i, 1);
+        continue;
+      }
+      pt.vel.y -= pt.gravity * dt;
+      pt.mesh.position.addScaledVector(pt.vel, dt);
+      if (pt.mesh.position.y < 0.08) {
+        pt.mesh.position.y = 0.08;
+        pt.vel.set(0, 0, 0);
+      }
+      const t = 1 - pt.life / pt.maxLife;
+      pt.mesh.scale.setScalar(THREE.MathUtils.lerp(pt.scaleStart, pt.scaleEnd, t));
+    }
+  }
+
+  private updateShockwaves(dt: number): void {
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        this.scene.remove(sw.mesh);
+        (sw.mesh.material as THREE.Material).dispose();
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+      const t = 1 - sw.life / sw.maxLife;
+      sw.mesh.scale.setScalar(THREE.MathUtils.lerp(sw.startScale, sw.endScale, 1 - Math.pow(1 - t, 3)));
+      (sw.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.88;
+    }
+  }
+
+  private updateCamera(dt: number): void {
+    // Choreographed Cinematics (Boss Reveal, Execution, Boss Phase Shift, Mourning Apocalypse, Perfect Parry)
+    if (this.cinematicType !== 'none' && this.cinematicTimer > 0) {
+      const p = THREE.MathUtils.clamp(1 - this.cinematicTimer / this.cinematicDuration, 0, 1);
+      if (this.cinematicType === 'boss_intro' || this.cinematicType === 'phase_shift') {
+        const boss = this.enemies.find((e) => e.kind === 'boss');
+        if (boss) {
+          this.bossFocusPos.set(boss.pos.x, 2.5 + boss.rig.root.position.y * 0.55, boss.pos.z);
+        }
+        let orbitAngle = 0;
+        let radius = 10.5;
+        let height = 3.2;
+        let cineFov = 48;
+        let lookY = this.bossFocusPos.y;
+        if (this.cinematicType === 'boss_intro') {
+          if (p < 0.34) {
+            // Beat 1: Low sweeping dolly approach across the throne room floor
+            const bp = p / 0.34;
+            orbitAngle = THREE.MathUtils.lerp(-1.15, -0.35, bp);
+            radius = THREE.MathUtils.lerp(18.5, 11.2, bp);
+            height = THREE.MathUtils.lerp(1.9, 2.7, bp);
+            cineFov = 50;
+          } else if (p < 0.66) {
+            // Beat 2: Dramatic low-angle close-up tilt up boss armor, weapon & halo
+            const bp = (p - 0.34) / 0.32;
+            orbitAngle = THREE.MathUtils.lerp(-0.35, 0.42, bp);
+            radius = THREE.MathUtils.lerp(7.8, 6.9, bp);
+            height = THREE.MathUtils.lerp(1.6, 3.8, bp);
+            lookY = this.bossFocusPos.y + THREE.MathUtils.lerp(-0.4, 1.3, bp);
+            cineFov = 41;
+          } else if (p < 0.86) {
+            // Beat 3: Slam impact recoil pull-back with heavy shake
+            const bp = (p - 0.66) / 0.2;
+            orbitAngle = THREE.MathUtils.lerp(0.42, 0.88, bp);
+            radius = THREE.MathUtils.lerp(7.4, 13.8, bp);
+            height = THREE.MathUtils.lerp(2.4, 4.6, bp);
+            cineFov = 53;
+          } else {
+            // Beat 4: Wide heroic face-off framing Sovereign against the Demon King
+            const bp = (p - 0.86) / 0.14;
+            orbitAngle = THREE.MathUtils.lerp(0.88, 0.08, bp);
+            radius = THREE.MathUtils.lerp(13.8, 12.2, bp);
+            height = THREE.MathUtils.lerp(4.6, 3.6, bp);
+            cineFov = 52;
+          }
+        } else {
+          orbitAngle = THREE.MathUtils.lerp(-0.55, 0.55, p);
+          radius = THREE.MathUtils.lerp(9.0, 11.8, p);
+          height = 3.1;
+          cineFov = 49;
+        }
+        _camDesired.set(
+          this.bossFocusPos.x + Math.sin(orbitAngle) * radius,
+          height,
+          this.bossFocusPos.z + Math.cos(orbitAngle) * radius,
+        );
+        _camLook.set(this.bossFocusPos.x, lookY, this.bossFocusPos.z);
+        this.camera.position.lerp(_camDesired, Math.min(1, dt * 4.8));
+        this.camLookSmooth.lerp(_camLook, Math.min(1, dt * 6.5));
+        this.camera.lookAt(this.camLookSmooth);
+        this.camera.rotation.z += this.camRoll;
+        if (this.shakeStrength > 0.005) {
+          this.camera.position.x += (Math.random() - 0.5) * this.shakeStrength;
+          this.camera.position.y += (Math.random() - 0.5) * this.shakeStrength;
+          this.shakeStrength *= Math.exp(-9 * dt);
+        }
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, cineFov, 5, dt);
+        this.camera.updateProjectionMatrix();
+        return;
+      }
+
+      if (this.cinematicType === 'execution') {
+        const prevStyle = (this.executionStyle + 3) % 4;
+        let sweep = this.playerYaw + Math.PI * 0.35 + (p - 0.5) * 1.45;
+        let rad = 5.2;
+        let h = 2.0;
+        let fov = 42;
+        if (prevStyle === 0) {
+          // IMPALE & REND: tight low push-in then rip pull-back
+          sweep = this.playerYaw + Math.PI * 0.25 + p * 0.9;
+          rad = p < 0.5 ? THREE.MathUtils.lerp(6.0, 3.8, p / 0.5) : THREE.MathUtils.lerp(3.8, 6.8, (p - 0.5) / 0.5);
+          h = THREE.MathUtils.lerp(1.15, 2.3, p);
+          fov = p < 0.55 ? 39 : 46;
+        } else if (prevStyle === 1) {
+          // GUILLOTINE CLEAVE: dramatic high crane rise tracking downward drop
+          sweep = this.playerYaw + Math.PI * 0.55 + (p - 0.5) * 1.1;
+          rad = THREE.MathUtils.lerp(4.8, 7.6, p);
+          h = p < 0.48 ? THREE.MathUtils.lerp(1.6, 5.2, p / 0.48) : THREE.MathUtils.lerp(5.2, 1.4, (p - 0.48) / 0.52);
+          fov = 44;
+        } else if (prevStyle === 2) {
+          // WHIRLWIND HARVEST: full rapid 360 orbit around execution
+          sweep = this.playerYaw + p * Math.PI * 2.2;
+          rad = 5.6 + Math.sin(p * Math.PI) * 1.4;
+          h = 2.1 + Math.sin(p * Math.PI * 2) * 0.65;
+          fov = 47;
+        } else {
+          // SOUL CRUSH: intimate side profile orbit closing in before burst
+          sweep = this.playerYaw + Math.PI * 0.48 - p * 0.72;
+          rad = p < 0.6 ? THREE.MathUtils.lerp(4.6, 3.5, p / 0.6) : THREE.MathUtils.lerp(3.5, 7.2, (p - 0.6) / 0.4);
+          h = THREE.MathUtils.lerp(1.5, 2.8, p);
+          fov = p < 0.6 ? 38 : 50;
+        }
+        _camDesired.set(
+          this.execFocusPos.x + Math.sin(sweep) * rad,
+          h,
+          this.execFocusPos.z + Math.cos(sweep) * rad,
+        );
+        this.camera.position.lerp(_camDesired, Math.min(1, dt * 8.2));
+        this.camLookSmooth.lerp(this.execFocusPos, Math.min(1, dt * 11.0));
+        this.camera.lookAt(this.camLookSmooth);
+        this.camera.rotation.z += this.camRoll;
+        if (this.shakeStrength > 0.005) {
+          this.camera.position.x += (Math.random() - 0.5) * this.shakeStrength;
+          this.camera.position.y += (Math.random() - 0.5) * this.shakeStrength;
+          this.shakeStrength *= Math.exp(-10 * dt);
+        }
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fov, 8, dt);
+        this.camera.updateProjectionMatrix();
+        return;
+      }
+
+      if (this.cinematicType === 'apocalypse') {
+        const sweep = this.playerYaw + Math.PI * 0.8 + p * 1.85;
+        const rad = THREE.MathUtils.lerp(5.2, 8.8, p);
+        _camDesired.set(
+          this.playerPos.x + Math.sin(sweep) * rad,
+          THREE.MathUtils.lerp(1.6, 3.6, p),
+          this.playerPos.z + Math.cos(sweep) * rad,
+        );
+        _camLook.set(this.playerPos.x, 2.0, this.playerPos.z);
+        this.camera.position.lerp(_camDesired, Math.min(1, dt * 5.8));
+        this.camLookSmooth.lerp(_camLook, Math.min(1, dt * 8.5));
+        this.camera.lookAt(this.camLookSmooth);
+        this.camera.rotation.z += this.camRoll;
+        if (this.shakeStrength > 0.005) {
+          this.camera.position.x += (Math.random() - 0.5) * this.shakeStrength;
+          this.camera.position.y += (Math.random() - 0.5) * this.shakeStrength;
+          this.shakeStrength *= Math.exp(-9 * dt);
+        }
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 47 + p * 14, 6, dt);
+        this.camera.updateProjectionMatrix();
+        return;
+      }
+    }
+
+    // Closer heroic over-the-shoulder distance that smoothly follows the player vertically during flight!
+    const effYaw = this.camYaw + this.cursorYawOffset;
+    const effPitch = THREE.MathUtils.clamp(this.camPitch + this.cursorPitchOffset, 0.14, 0.72);
+    const activeDist =
+      this.cinematicType === 'parry'
+        ? 5.9
+        : this.isFlying
+        ? this.camDist + 1.9
+        : this.isSprinting
+        ? this.camDist + 0.65
+        : this.camDist;
+    const bobY = this.isSprinting && !this.isFlying ? Math.sin(this.walkPhase * 2) * 0.065 : 0;
+    const offX = Math.sin(effYaw) * Math.cos(effPitch) * activeDist;
+    const offY = this.playerPos.y + Math.sin(effPitch) * activeDist + (this.cinematicType === 'parry' ? 1.65 : this.isFlying ? 2.65 : 2.15) + bobY;
+    const offZ = Math.cos(effYaw) * Math.cos(effPitch) * activeDist;
+
+    // Slight right shoulder framing
+    const rightX = Math.cos(effYaw) * 0.82;
+    const rightZ = -Math.sin(effYaw) * 0.82;
+
+    _camDesired.set(
+      this.playerPos.x + offX + rightX,
+      offY,
+      this.playerPos.z + offZ + rightZ,
+    );
+    _camLook.set(
+      this.playerPos.x + rightX * 0.45 - Math.sin(effYaw) * 0.85,
+      this.playerPos.y + 1.95 - this.cursorPitchOffset * 0.65 + bobY * 0.4,
+      this.playerPos.z + rightZ * 0.45 - Math.cos(effYaw) * 0.85,
+    );
+
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camDesired.x, 8.2, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camDesired.y, 8.2, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camDesired.z, 8.2, dt);
+
+    if (this.shakeStrength > 0.005) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shakeStrength;
+      this.camera.position.y += (Math.random() - 0.5) * this.shakeStrength;
+      this.shakeStrength *= Math.exp(-12 * dt);
+    }
+
+    this.camLookSmooth.x = THREE.MathUtils.damp(this.camLookSmooth.x, _camLook.x, 9.5, dt);
+    this.camLookSmooth.y = THREE.MathUtils.damp(this.camLookSmooth.y, _camLook.y, 9.5, dt);
+    this.camLookSmooth.z = THREE.MathUtils.damp(this.camLookSmooth.z, _camLook.z, 9.5, dt);
+    this.camera.lookAt(this.camLookSmooth);
+    this.camera.rotation.z += this.camRoll;
+
+    const targetFov =
+      this.cinematicType === 'parry'
+        ? 45
+        : this.apocalypseActive
+        ? 63
+        : this.dodgeTimer > 0
+        ? 60
+        : this.isSprinting
+        ? this.baseFov + 8.0
+        : this.baseFov;
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private emitHud(): void {
+    const boss = this.enemies.find((e) => e.kind === 'boss') || null;
+    const execTarget = this.findExecutableEnemy();
+    const canHarvestCount = this.remnants.filter((r) => r.pos.distanceTo(this.playerPos) < 13).length;
+    const interactable = this.getNearbyInteractable();
+    const interactPrompt = interactable
+      ? interactable.type === 'sanctuary'
+        ? this.litShrines.has(interactable.id)
+          ? `Press V to Rest · ${interactable.name}`
+          : `Press V to Ignite Sanctuary · ${interactable.name}`
+        : `Press V to Claim Relic · ${interactable.name}`
+      : '';
+
+    const currentZone = getZoneById(this.currentZoneId, this.layout);
+    const zoneIndex = currentZone.index;
+    const localProgress = THREE.MathUtils.clamp(
+      (currentZone.zStart - this.playerPos.z) / Math.max(1, currentZone.zStart - currentZone.zEnd),
+      0,
+      1,
+    );
+    const journeyProgress = THREE.MathUtils.clamp(
+      (zoneIndex + localProgress) / Math.max(1, this.layout.zones.length),
+      0,
+      1,
+    );
+
+    const nearbyDoor = this.getNearbyDoor(7.0);
+    const doorPrompt =
+      nearbyDoor && this.doorCooldown <= 0
+        ? `Press V · ${nearbyDoor.label}`
+        : '';
+
+    const minimapEnemies: MinimapEntityDot[] = this.enemies.map((e) => ({
+      x: e.pos.x,
+      z: e.pos.z,
+      kind: e.kind,
+      aggro: e.aggro,
+    }));
+    const activeZoneShrines = this.layout.shrinesByZone[currentZone.id] ?? [];
+    const minimapShrines: MinimapShrineDot[] = activeZoneShrines.map((s) => ({
+      id: s.id,
+      name: s.name,
+      x: s.x,
+      z: s.z,
+      lit: s.type === 'sanctuary' ? this.litShrines.has(s.id) : this.claimedRelics.has(s.id),
+      type: s.type,
+    }));
+    const minimapDoors: MinimapDoorDot[] = getDoorsForZone(currentZone).map((d) => ({
+      id: d.id,
+      label: d.label,
+      targetZoneName: d.targetZoneName,
+      x: d.x,
+      z: d.z,
+      side: d.side,
+      isBossGate: d.isBossGate,
+    }));
+    const shrinesTotal = this.layout.shrines.filter((s) => s.type === 'sanctuary').length;
+    const relicsTotal = this.layout.shrines.filter((s) => s.type === 'relic').length;
+
+    const projected: FloatingDamageNumber[] = [];
+    for (const dn of this.dmgNumbers) {
+      _proj.copy(dn.worldPos).project(this.camera);
+      if (_proj.z >= -1 && _proj.z <= 1) {
+        projected.push({
+          id: dn.id,
+          x: (_proj.x * 0.5 + 0.5) * 100,
+          y: (-_proj.y * 0.5 + 0.5) * 100,
+          value: dn.value,
+          tone: dn.tone,
+          age: 1 - dn.life / dn.maxLife,
+        });
+      }
+    }
+
+    let lockedTargetScreen: HudSnapshot['lockedTargetScreen'] = null;
+    if (this.weapon.isRanged && this.rangedAutoAim && !this.battleEnded) {
+      const t = this.getActiveRangedTarget();
+      if (t) {
+        _proj
+          .set(
+            t.pos.x,
+            t.rig.bodyPivot.position.y + (t.kind === 'boss' ? 2.55 : t.kind === 'behemoth' ? 2.3 : 1.55),
+            t.pos.z,
+          )
+          .project(this.camera);
+        if (_proj.z >= -1 && _proj.z <= 1) {
+          lockedTargetScreen = {
+            x: (_proj.x * 0.5 + 0.5) * 100,
+            y: (-_proj.y * 0.5 + 0.5) * 100,
+            dist: Math.round(Math.hypot(t.pos.x - this.playerPos.x, t.pos.z - this.playerPos.z)),
+            hpPct: Math.max(0, Math.min(100, (t.hp / Math.max(1, t.maxHp)) * 100)),
+            label: t.name,
+            isBoss: t.kind === 'boss',
+          };
+        }
+      }
+    }
+
+    this.callbacks.onHudUpdate({
+      hp: Math.round(this.hp),
+      hpGhost: Math.round(this.hpGhost),
+      maxHp: this.stats.maxHp,
+      sorrow: Math.round(this.sorrow),
+      maxSorrow: this.stats.maxSorrow,
+      stamina: Math.round(this.stamina),
+      staminaGhost: Math.round(this.staminaGhost),
+      maxStamina: this.stats.maxStamina,
+      form: this.form,
+      isBlocking: this.isBlocking,
+      isRolling: this.dodgeTimer > 0 && this.dodgeKind === 'roll',
+      isAirborne: !this.isGrounded,
+      isSprinting: this.isSprinting,
+      parryFlash: this.parryFlash,
+      guardBroken: this.guardBreakTimer > 0,
+      apocalypseActive: this.apocalypseActive,
+      apocalypseTimeLeft: Math.max(0, this.apocalypseTime),
+      apocalypseMaxTime: this.stats.apocalypseDuration,
+      comboCount: this.comboCount,
+      comboTimer: this.comboDisplayTimer,
+      flasks: this.flasks,
+      maxFlasks: this.stats.flaskMax,
+      regionId: this.region.id,
+      stageIndex: zoneIndex,
+      totalStages: this.layout.zones.length,
+      stageName: currentZone.name,
+      portalUnlocked: false,
+      portalDistance: 0,
+      waveIndex: this.waveIndex,
+      totalWaves: this.region.waves.length,
+      enemiesRemaining: this.enemies.length,
+      bossActive: !!boss && this.bossAggroed,
+      bossName: boss ? boss.name : '',
+      bossTitle: this.region.bossTitle,
+      bossHp: boss ? Math.max(0, Math.round(boss.hp)) : 0,
+      bossHpGhost: boss ? Math.max(0, Math.round(this.bossHpGhost)) : 0,
+      bossMaxHp: boss ? boss.maxHp : 1,
+      bossPhaseIndex: boss ? boss.bossPhase : 0,
+      bossPhaseLabel:
+        boss && this.region.isFinalBoss && this.region.phases
+          ? this.region.phases[boss.bossPhase]
+          : this.region.bossTitle,
+      bossIsFinal: !!this.region.isFinalBoss,
+      bossStaggered: !!boss && boss.staggerTimer > 0,
+      sessionEssence: this.sessionEssence,
+      sessionKills: this.sessionKills,
+      sessionExecutions: this.sessionExecutions,
+      canExecute: !!execTarget,
+      canHarvestCount,
+      interactPrompt,
+      drainCooldown: this.drainCooldown,
+      drainMaxCooldown: this.form === 'sorrow' ? 6.0 : 4.2,
+      skill2Cooldown: this.skill2Cooldown,
+      skill2MaxCooldown: this.form === 'sorrow' ? 7.0 : 5.5,
+      skill3Cooldown: this.skill3Cooldown,
+      skill3MaxCooldown: this.skill3MaxCd,
+      skill4Cooldown: this.skill4Cooldown,
+      skill4MaxCooldown: this.skill4MaxCd,
+      heavyCooldown: this.heavyCooldown,
+      heavyMaxCooldown: this.heavyMaxCd,
+      activeWeaponId: this.weapon.id,
+      activeWeaponName: this.weapon.name,
+      activeWeaponCategory: this.weapon.category,
+      activeWeaponRmbName: this.getWeaponRmbLabel(this.weapon),
+      activeWeaponIsRanged: !!this.weapon.isRanged,
+      autoAimEnabled: this.rangedAutoAim,
+      cursorHidden: this.cursorHidden,
+      lockedTargetScreen,
+      muted: this.audio.isMuted(),
+      bannerText: this.bannerText,
+      bannerSubtext: this.bannerSubtext,
+      bannerTone: this.bannerTone,
+      bannerAlpha: this.bannerTimer > 0 ? Math.min(1, this.bannerTimer * 1.4) : 0,
+      combatLogEvent: this.combatLogEvent,
+      playerHitFlash: this.playerHitFlash,
+      lowHpVignette: this.hp / Math.max(1, this.stats.maxHp) < 0.28 ? 0.62 : 0,
+      cinematicBars: this.cinematicBars,
+      damageNumbers: projected,
+      playerX: this.playerPos.x,
+      playerZ: this.playerPos.z,
+      playerYaw: this.playerYaw,
+      currentZoneId: currentZone.id,
+      currentZoneDef: currentZone,
+      visitedZoneIds: Array.from(this.visitedZoneIds),
+      doorPrompt,
+      zoneFadeAlpha: this.zoneFadeAlpha,
+      minimapDoors,
+      journeyZones: this.layout.zones,
+      minimapEnemies,
+      minimapShrines,
+      shrinesLit: this.litShrines.size,
+      shrinesTotal,
+      relicsClaimed: this.claimedRelics.size,
+      relicsTotal,
+      journeyProgress,
+      isFlying: this.isFlying,
+    });
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
+      e.preventDefault();
+    }
+    const wasDown = this.keys.has(e.code);
+    this.keys.add(e.code);
+    if (this.mode !== 'playing' || this.dialogueOpen) return;
+
+    if (e.code === 'Space' && !wasDown) {
+      this.triggerJump();
+    } else if (e.code === 'KeyZ' && !wasDown) {
+      this.triggerRoll();
+    } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'AltLeft') {
+      this.setSprinting(true);
+    } else if (
+      (e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyB') &&
+      !wasDown
+    ) {
+      this.setBlocking(true);
+    } else if (e.code === 'KeyJ') {
+      this.triggerLightAttack();
+    } else if (e.code === 'KeyK') {
+      this.triggerHeavyAttack();
+    } else if (e.code === 'KeyR') {
+      this.triggerSwitchForm();
+    } else if (e.code === 'Tab') {
+      if (this.weapon.isRanged) {
+        this.cycleRangedTarget();
+      } else {
+        this.triggerSwitchForm();
+      }
+    } else if (e.code === 'KeyN' && !wasDown) {
+      this.toggleAutoAim();
+    } else if (e.code === 'Digit1' || e.code === 'KeyF') {
+      this.triggerFormSkill1();
+    } else if (e.code === 'Digit2' || e.code === 'KeyT') {
+      this.triggerFormSkill2();
+    } else if (e.code === 'Digit3' || e.code === 'KeyY') {
+      this.triggerFormSkill3();
+    } else if (e.code === 'Digit4' || e.code === 'KeyU') {
+      this.triggerFormSkill4();
+    } else if (e.code === 'KeyV') {
+      this.triggerExecuteOrHarvest();
+    } else if (e.code === 'KeyG') {
+      this.triggerApocalypse();
+    } else if (e.code === 'KeyX') {
+      this.triggerFlask();
+    } else if (e.code === 'KeyH' && !wasDown) {
+      this.toggleCursorVisibility();
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+    if (
+      (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'AltLeft') &&
+      !this.keys.has('ShiftLeft') &&
+      !this.keys.has('ShiftRight') &&
+      !this.keys.has('AltLeft')
+    ) {
+      this.setSprinting(false);
+    }
+    if (
+      (e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyB') &&
+      !this.keys.has('ControlLeft') &&
+      !this.keys.has('ControlRight') &&
+      !this.keys.has('KeyB')
+    ) {
+      this.setBlocking(false);
+    }
+  };
+
+  private onPointerDown = (e: PointerEvent) => {
+    if (this.mode !== 'playing' || this.dialogueOpen) return;
+    if (e.button === 0) {
+      this.draggingCamera = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.triggerLightAttack();
+    } else if (e.button === 2) {
+      this.triggerHeavyAttack();
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    if (this.mode !== 'playing' || this.dialogueOpen) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      this.cursorNormX = THREE.MathUtils.clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
+      this.cursorNormY = THREE.MathUtils.clamp(((e.clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
+      this.cursorActive = true;
+    }
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this.camYaw -= e.movementX * 0.0042;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * 0.0034, 0.14, 0.74);
+      return;
+    }
+    // Integrated cursor mode: when hidden [H], moving the mouse directly turns camera smoothly without holding LMB!
+    if (this.cursorHidden) {
+      if (this.lastPointerX < 0 || this.lastPointerY < 0) {
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+        return;
+      }
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.camYaw -= dx * 0.0052;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0038, 0.14, 0.74);
+      return;
+    }
+    if (!this.draggingCamera) return;
+    const dx = e.clientX - this.lastPointerX;
+    const dy = e.clientY - this.lastPointerY;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.camYaw -= dx * 0.005;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.004, 0.16, 0.72);
+  };
+
+  private onPointerUp = () => {
+    this.draggingCamera = false;
+  };
+
+  private onContextMenu = (e: MouseEvent) => {
+    if (this.mode === 'playing') e.preventDefault();
+  };
+
+  private onResize = () => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    if (this.composer) this.composer.setSize(w, h);
+    if (this.bloomPass) this.bloomPass.resolution.set(Math.max(1, w / 2), Math.max(1, h / 2));
+  };
+
+  private bindEvents(): void {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('resize', this.onResize);
+    const el = this.renderer.domElement;
+    el.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    el.addEventListener('contextmenu', this.onContextMenu);
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.destroyed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      if (this.destroyed) return;
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+      this.lastTime = now;
+
+      this.stepSimulation(dt);
+      if (this.composer && !this.isSoftwareGl) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+
+      if (this.isSoftwareGl) {
+        this.afterDraw(tick);
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
+    };
+    tick();
+  }
+
+  public dispose(): void {
+    this.destroyed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    const el = this.renderer.domElement;
+    el.removeEventListener('pointerdown', this.onPointerDown);
+    el.removeEventListener('contextmenu', this.onContextMenu);
+    el.removeEventListener('webglcontextlost', this.handleContextLost);
+    el.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    this.clearEntities();
+    this.audio.dispose();
+    this.bloodDecalTex.dispose();
+    this.renderer.dispose();
+    if (el.parentElement) el.parentElement.removeChild(el);
+  }
+}

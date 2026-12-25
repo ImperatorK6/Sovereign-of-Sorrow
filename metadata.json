@@ -1,0 +1,6 @@
+{
+  "name": "Sovereign of Sorrow",
+  "description": "A gothic third-person dark fantasy action RPG where a betrayed Demon King reclaims his throne through sorrow, destruction, essence harvesting, and conquest.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
