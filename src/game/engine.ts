@@ -1417,6 +1417,14 @@ export class SovereignEngine {
     if (id === 'eclipse_bow' || id === 'spine_greatbow' || id === 'obsidian_arbalest' || id === 'blood_crossbow') return 'Sky Rain';
     if (id === 'abyssal_scepter' || id === 'storm_orb' || id === 'requiem_harp' || id === 'cinder_brazier' || id === 'seraph_fan' || id === 'blight_censer') return 'Nova';
     if (id === 'thronepiercer' || id === 'starfall_lance' || id === 'seraph_rapier' || id === 'eclipse_trident') return 'Skewersurge';
+    if (id === 'mourning_edge') return 'Sorrow Arc';
+    if (id === 'dusk_claymore') return 'Dusk Wave';
+    if (id === 'phantom_chakram') return 'Ricochet';
+    if (id === 'ashen_handcannon') return 'Shellburst';
+    if (id === 'iron_glaive') return 'Tempest';
+    if (id === 'eclipse_twinaxes') return 'Rend Spin';
+    if (id === 'solar_javelin') return 'Sunfall';
+    if (id === 'astral_blades') return 'Starfall';
     return w.isRanged ? 'Art Volley' : 'Blade Art';
   }
 
@@ -1729,6 +1737,109 @@ export class SovereignEngine {
         }
       }
       this.combatLogEvent = `${this.weapon.name} · Targeted Nova`;
+      return;
+    }
+
+    if (wid === 'mourning_edge' || wid === 'dusk_claymore') {
+      // Twin sweeping sorrow/dusk blade-wave crescents piercing forward!
+      this.attackKind = 'weapon_lunge';
+      this.attackDuration = 0.5;
+      this.attackTimer = 0.5;
+      this.attackHitApplied = true;
+      const aimYaw = this.findRangedAimYaw();
+      this.playerYaw = aimYaw;
+      this.audio.playWeaponAttack(wid, true);
+      this.triggerSlashArc(0.35, 1.85);
+      [-0.22, 0, 0.22].forEach((o, idx) =>
+        this.firePlayerProjectile(
+          aimYaw + o,
+          this.stats.baseDamage * (idx === 1 ? 1.75 : 1.25) * apocMult,
+          wid === 'mourning_edge' ? 0xb47bff : 0xff7b42,
+          34,
+          26,
+          true,
+          true,
+          'sorrow',
+          0,
+          true,
+        ),
+      );
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 6.4, 0.36);
+      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Crescent Wave`;
+      return;
+    }
+
+    if (wid === 'phantom_chakram' || wid === 'astral_blades') {
+      // 6-blade / chakram homing orbital volley spinning out toward nearby foes!
+      this.attackKind = 'weapon_cyclone';
+      this.attackDuration = 0.48;
+      this.attackTimer = 0.48;
+      this.attackHitApplied = true;
+      const aimYaw = this.findRangedAimYaw();
+      this.audio.playRangedShot(wid === 'phantom_chakram' ? 'chakram' : 'spellsword');
+      for (let i = 0; i < 6; i++) {
+        this.firePlayerProjectile(
+          aimYaw + (i / 6) * Math.PI * 2,
+          this.stats.baseDamage * 1.18 * apocMult,
+          projColor,
+          38,
+          24,
+          false,
+          i % 2 === 0,
+          'crit',
+          0,
+          true,
+        );
+      }
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.6, 8.2, 0.42);
+      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · 6 Homing Blades`;
+      return;
+    }
+
+    if (wid === 'ashen_handcannon' || wid === 'solar_javelin') {
+      // High-impact explosive cannon shell / blazing targeted sunfall lance!
+      this.attackKind = wid === 'solar_javelin' ? 'weapon_slam' : 'ranged_deadeye';
+      this.attackDuration = 0.54;
+      this.attackTimer = 0.54;
+      this.attackHitApplied = true;
+      const targetPt = this.getAbilityTargetPoint(22);
+      this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
+      this.audio.playRangedShot(wid === 'solar_javelin' ? 'railgun' : 'cannon');
+      this.audio.playShockwave();
+      this.spawnShockwave(targetPt.x, targetPt.z, wid === 'solar_javelin' ? 0xf5be58 : 0xff5a26, 0.8, 10.6, 0.48);
+      this.spawnBurst(targetPt.x, 1.3, targetPt.z, wid === 'solar_javelin' ? 0xffe488 : 0xff6e2a, 34, 11.4);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 9.8 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.55 * apocMult, 92, true, 'execute');
+        }
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.64);
+      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Blast Impact`;
+      return;
+    }
+
+    if (wid === 'iron_glaive' || wid === 'eclipse_twinaxes') {
+      // Advancing whirlwind cleave tearing through surrounding foes!
+      this.attackKind = 'weapon_cyclone';
+      this.attackDuration = 0.54;
+      this.attackTimer = 0.54;
+      this.attackHitApplied = true;
+      const fwdX = Math.sin(this.playerYaw);
+      const fwdZ = Math.cos(this.playerYaw);
+      this.playerVel.x = fwdX * 16;
+      this.playerVel.z = fwdZ * 16;
+      this.audio.playWeaponAttack(wid, true);
+      this.audio.playShockwave();
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.7, 9.6, 0.46);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 9.6 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.25 * apocMult, 78, true, 'crit');
+        }
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.48);
+      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Cleaving Vortex`;
       return;
     }
 
