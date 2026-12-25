@@ -1,4 +1,4 @@
-import { EnemyKind, JourneyZoneDef, RegionDef, RegionId, ZoneDoorDef, ZoneWalkSegment } from './types';
+import { EnemyKind, JourneyZoneDef, RegionDef, RegionId, ZoneBossConfig, ZoneDoorDef, ZoneWalkSegment } from './types';
 
 export interface JourneySpawn {
   kind: Exclude<EnemyKind, 'boss'>;
@@ -20,6 +20,7 @@ export interface JourneyLayout {
   zones: JourneyZoneDef[];
   shrinesByZone: Record<string, JourneyShrineSpec[]>;
   spawnsByZone: Record<string, JourneySpawn[]>;
+  bossesByZone: Record<string, ZoneBossConfig>;
   shrines: JourneyShrineSpec[];
   bossZoneId: string;
   bossSpawn: { x: number; z: number };
@@ -60,6 +61,7 @@ interface RawZoneBlueprint {
   relicName?: string;
   relicPos?: [number, number];
   sanctuaryPos?: [number, number];
+  boss?: ZoneBossConfig;
 }
 
 /**
@@ -169,7 +171,7 @@ function getKingdomBlueprints(region: RegionDef): RawZoneBlueprint[] {
       ];
 
     case 'weeping_forest':
-      // Kingdom of Pestilence Border — 4 Rebuilt Zones (Organic serpentine swamps & twin groves)
+      // Kingdom of Pestilence Border — 5 Rebuilt Zones (Twin boss chambers: Lantern Chapel & Sunken Plague Cistern)
       return [
         {
           id: 'wf_switchback',
@@ -236,15 +238,49 @@ function getKingdomBlueprints(region: RegionDef): RawZoneBlueprint[] {
           relicPos: [34, 2],
         },
         {
-          id: 'sanctum',
+          id: 'wf_chapel',
           name: 'Lantern Chapel',
-          subtitle: 'Zone IV · Silver Stake Altar',
+          subtitle: 'Zone IV · Warden Korrath’s Sanctum',
           kind: 'sanctum',
           zStart: 54,
           zEnd: -54,
           halfWidth: 54,
           isCircular: true,
           enemyCount: 0,
+          doorLabelToNext: 'Cistern Stairs to Vyra',
+          boss: {
+            bossKey: 'korrath',
+            name: 'Warden Korrath',
+            title: 'Inquisitor of the Silver Stake',
+            hp: Math.round(region.bossHp * 0.68),
+            damage: Math.round(region.bossDamage * 0.9),
+            scale: 1.36,
+            color: 0x2d3a36,
+            accent: 0x5ec2d4,
+            isFinalSanctumBoss: false,
+          },
+        },
+        {
+          id: 'sanctum',
+          name: 'Sunken Plague Cistern',
+          subtitle: 'Zone V · Seat of Vyra the Blighted',
+          kind: 'sanctum',
+          zStart: 54,
+          zEnd: -54,
+          halfWidth: 54,
+          isCircular: true,
+          enemyCount: 0,
+          boss: {
+            bossKey: 'vyra',
+            name: 'Vyra the Blighted',
+            title: 'Sovereign of Pestilence',
+            hp: region.bossHp,
+            damage: region.bossDamage,
+            scale: 1.46,
+            color: 0x26382b,
+            accent: 0x84d957,
+            isFinalSanctumBoss: true,
+          },
         },
       ];
 
@@ -530,20 +566,54 @@ function getKingdomBlueprints(region: RegionDef): RawZoneBlueprint[] {
             { xMin: -46, xMax: 46, zMin: -18, zMax: 18 },
           ],
           enemyCount: 19,
-          doorLabelToNext: 'Doors to Pale Sanctum',
+          doorLabelToNext: 'Doors to Sanctum of Ash',
           relicName: 'Cracked Solar Halo',
           relicPos: [-36, 0],
         },
         {
-          id: 'sanctum',
-          name: 'Pale Sanctum',
-          subtitle: 'Zone V · Seat of Seraphine',
+          id: 'pk_ash_sanctum',
+          name: 'Sanctum of Ash',
+          subtitle: 'Zone V · Seat of Arch-Inquisitor Seraphine',
           kind: 'sanctum',
           zStart: 56,
           zEnd: -56,
           halfWidth: 56,
           isCircular: true,
           enemyCount: 0,
+          doorLabelToNext: 'Bridge to Cathedral of Entropy',
+          boss: {
+            bossKey: 'seraphine',
+            name: 'Arch-Inquisitor Seraphine',
+            title: 'Voice of the Pale Crusade',
+            hp: Math.round(region.bossHp * 0.72),
+            damage: Math.round(region.bossDamage * 0.92),
+            scale: 1.44,
+            color: 0x4b4844,
+            accent: 0xd8c9a8,
+            isFinalSanctumBoss: false,
+          },
+        },
+        {
+          id: 'sanctum',
+          name: 'Cathedral of Entropy',
+          subtitle: 'Zone VI · Seat of Morvath the Entropic',
+          kind: 'sanctum',
+          zStart: 56,
+          zEnd: -56,
+          halfWidth: 56,
+          isCircular: true,
+          enemyCount: 0,
+          boss: {
+            bossKey: 'morvath',
+            name: 'Morvath the Entropic',
+            title: 'Demon King of Ruin',
+            hp: region.bossHp,
+            damage: region.bossDamage,
+            scale: 1.56,
+            color: 0x38333a,
+            accent: 0xc2aa76,
+            isFinalSanctumBoss: true,
+          },
         },
       ];
 
@@ -846,23 +916,124 @@ function scatterSpawnsInZone(
   return spawns;
 }
 
+function getDefaultBossForRegion(region: RegionDef): ZoneBossConfig {
+  switch (region.id) {
+    case 'ashen_throne':
+      return {
+        bossKey: 'vaelor',
+        name: region.bossName,
+        title: region.bossTitle,
+        hp: region.bossHp,
+        damage: region.bossDamage,
+        scale: region.bossScale,
+        color: region.bossColor,
+        accent: region.bossAccent,
+        isFinalSanctumBoss: true,
+      };
+    case 'weeping_forest':
+      return {
+        bossKey: 'vyra',
+        name: 'Vyra the Blighted',
+        title: 'Sovereign of Pestilence',
+        hp: region.bossHp,
+        damage: region.bossDamage,
+        scale: region.bossScale,
+        color: region.bossColor,
+        accent: region.bossAccent,
+        isFinalSanctumBoss: true,
+      };
+    case 'crimson_marches':
+      return {
+        bossKey: 'malakor',
+        name: region.bossName,
+        title: region.bossTitle,
+        hp: region.bossHp,
+        damage: region.bossDamage,
+        scale: region.bossScale,
+        color: region.bossColor,
+        accent: region.bossAccent,
+        isFinalSanctumBoss: true,
+      };
+    case 'hollow_dominion':
+      return {
+        bossKey: 'aurex',
+        name: region.bossName,
+        title: region.bossTitle,
+        hp: region.bossHp,
+        damage: region.bossDamage,
+        scale: region.bossScale,
+        color: region.bossColor,
+        accent: region.bossAccent,
+        isFinalSanctumBoss: true,
+      };
+    case 'pale_kingdom':
+      return {
+        bossKey: 'morvath',
+        name: 'Morvath the Entropic',
+        title: 'Demon King of Ruin',
+        hp: region.bossHp,
+        damage: region.bossDamage,
+        scale: region.bossScale,
+        color: region.bossColor,
+        accent: region.bossAccent,
+        isFinalSanctumBoss: true,
+      };
+    case 'obsidian_depths':
+      return {
+        bossKey: 'nyxara',
+        name: region.bossName,
+        title: region.bossTitle,
+        hp: region.bossHp,
+        damage: region.bossDamage,
+        scale: region.bossScale,
+        color: region.bossColor,
+        accent: region.bossAccent,
+        isFinalSanctumBoss: true,
+      };
+    default:
+      return {
+        bossKey: 'emperor',
+        name: region.bossName,
+        title: region.bossTitle,
+        hp: region.bossHp,
+        damage: region.bossDamage,
+        scale: region.bossScale,
+        color: region.bossColor,
+        accent: region.bossAccent,
+        isFinalSanctumBoss: true,
+        isFinalBoss: region.isFinalBoss,
+        phases: region.phases,
+      };
+  }
+}
+
 export function buildJourneyLayout(region: RegionDef): JourneyLayout {
   const blueprints = getKingdomBlueprints(region);
   const roster = KINGDOM_EXCLUSIVE_ROSTERS[region.id] ?? KINGDOM_EXCLUSIVE_ROSTERS.ashen_throne;
   const lvl = region.recommendedLevel;
+  const fallbackBoss = getDefaultBossForRegion(region);
 
-  const zones: JourneyZoneDef[] = blueprints.map((bp, index) => ({
-    id: bp.id,
-    index,
-    name: bp.name,
-    subtitle: bp.subtitle,
-    zStart: bp.zStart,
-    zEnd: bp.zEnd,
-    halfWidth: bp.halfWidth,
-    kind: bp.kind,
-    isCircular: bp.isCircular,
-    segments: bp.segments,
-  }));
+  const zones: JourneyZoneDef[] = blueprints.map((bp, index) => {
+    const resolvedBoss = bp.boss ?? (bp.kind === 'sanctum' ? fallbackBoss : undefined);
+    return {
+      id: bp.id,
+      index,
+      name: bp.name,
+      subtitle: bp.subtitle,
+      zStart: bp.zStart,
+      zEnd: bp.zEnd,
+      halfWidth: bp.halfWidth,
+      kind: bp.kind,
+      isCircular: bp.isCircular,
+      segments: bp.segments,
+      boss: resolvedBoss,
+    };
+  });
+
+  const bossesByZone: Record<string, ZoneBossConfig> = {};
+  zones.forEach((z) => {
+    if (z.boss) bossesByZone[z.id] = z.boss;
+  });
 
   for (let i = 0; i < zones.length - 1; i++) {
     const cur = zones[i];
@@ -938,6 +1109,7 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
     zones,
     shrinesByZone,
     spawnsByZone,
+    bossesByZone,
     shrines,
     bossZoneId: sanctumZone.id,
     bossSpawn: { x: 0, z: sanctumZone.zEnd + 14 },
@@ -1034,6 +1206,12 @@ export function clampPointToZone(
       return {
         x: Math.max(-8.4 + pad, Math.min(8.4 - pad, x)),
         z: Math.max(-maxR, Math.min(zone.zStart - wallPad, z)),
+      };
+    }
+    if (zone.northDoor && z < zone.zEnd + 12 && Math.abs(x) < 8.4) {
+      return {
+        x: Math.max(-8.4 + pad, Math.min(8.4 - pad, x)),
+        z: Math.max(zone.zEnd + wallPad, Math.min(maxR, z)),
       };
     }
     const dist = Math.hypot(x, z);

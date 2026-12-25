@@ -37,6 +37,9 @@ import {
   RegionDef,
   WeaponDef,
   WeaponForm,
+  WeaponId,
+  ZoneBossConfig,
+  ZoneBossKey,
   ZoneDoorDef,
 } from './types';
 
@@ -233,7 +236,8 @@ interface SavedEnemyState {
 interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onBattleEnd: (result: BattleResult) => void;
-  onBossEncounter?: (regionId: RegionDef['id']) => void;
+  onBossEncounter?: (regionId: RegionDef['id'], bossKey?: ZoneBossKey) => void;
+  onMidBossDefeated?: (regionId: RegionDef['id'], bossKey: ZoneBossKey) => void;
   onZoneEnter?: (zoneId: string, regionId: RegionDef['id']) => void;
   onCheckpointSave?: (
     checkpoint: NonNullable<PlayerSave['lastSanctuary']>,
@@ -268,8 +272,10 @@ export class SovereignEngine {
   private visitedZoneIds = new Set<string>(['forest']);
   private initializedZones = new Set<string>();
   private savedZoneEnemies = new Map<string, SavedEnemyState[]>();
-  private bossAggroed = false;
-  private bossDefeated = false;
+  private spawnedBossZones = new Set<string>();
+  private aggroedBossZones = new Set<string>();
+  private defeatedBossZones = new Set<string>();
+  private activeZoneBoss: ZoneBossConfig | null = null;
   private doorCooldown = 0;
   private zoneFadeAlpha = 0;
   private transitionPhase: 'none' | 'out' | 'in' = 'none';
@@ -444,7 +450,6 @@ export class SovereignEngine {
 
   // Wave / Combat State
   private waveIndex = 0;
-  private bossSpawned = false;
   private enemies: EnemyEntity[] = [];
   private nextEnemyId = 1;
   private projectiles: Projectile[] = [];
@@ -516,7 +521,7 @@ export class SovereignEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.94;
+    this.renderer.toneMappingExposure = 0.8;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -536,28 +541,29 @@ export class SovereignEngine {
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.12;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(this.baseFov, w / Math.max(1, h), 0.55, 260);
 
-    // Post-processing Bloom on GPU only — calibrated high threshold so only bright focal embers subtly shimmer without eye glare
+    // Post-processing Bloom on GPU only — high threshold & gentle radius so ONLY small glowing objects shimmer without surface glare
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, w / 2), Math.max(1, h / 2)),
-        0.24,
-        0.34,
-        0.98,
+        0.26,
+        0.18,
+        0.9,
       );
       this.composer.addPass(this.bloomPass);
     }
 
-    // Balanced warm/cool 3-point lighting rig with rich gothic shadow depth
-    this.hemiLight = new THREE.HemisphereLight(this.region.hemiSky, this.region.hemiGround, 0.58);
+    // Balanced warm/cool 3-point lighting rig with dark readable floors & shadow contrast
+    this.hemiLight = new THREE.HemisphereLight(this.region.hemiSky, this.region.hemiGround, 0.36);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(this.region.keyLightColor, this.region.keyLightIntensity * 0.74);
+    this.keyLight = new THREE.DirectionalLight(this.region.keyLightColor, Math.min(1.22, this.region.keyLightIntensity * 0.54));
     this.keyLight.position.set(14, 24, 15);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(1024, 1024);
@@ -573,7 +579,7 @@ export class SovereignEngine {
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0xb47bff, 0.62);
+    this.rimLight = new THREE.DirectionalLight(0xb47bff, 0.34);
     this.rimLight.position.set(-14, 12, -22);
     this.scene.add(this.rimLight);
 
@@ -581,7 +587,7 @@ export class SovereignEngine {
 
     // Detailed Sovereign Rig + subtle aura lantern light for PBR armor & stone depth
     this.playerRig = buildSovereignRig(this.save.weapon, this.maxAnisotropy);
-    this.playerLight = new THREE.PointLight(0xb47bff, 4.8, 14, 1.8);
+    this.playerLight = new THREE.PointLight(0xb47bff, 2.6, 13, 1.9);
     this.playerLight.position.set(0, 2.2, 0.9);
     this.playerRig.root.add(this.playerLight);
     this.scene.add(this.playerRig.root);
@@ -595,7 +601,6 @@ export class SovereignEngine {
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      toneMapped: false,
     });
     this.slashArcMesh = new THREE.Mesh(arcGeo, arcMat);
     this.slashArcMesh.rotation.x = -Math.PI / 2;
@@ -609,10 +614,9 @@ export class SovereignEngine {
       new THREE.MeshBasicMaterial({
         color: 0x5ec2d4,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.78,
         side: THREE.DoubleSide,
         depthWrite: false,
-        toneMapped: false,
       }),
     );
     lockRing.rotation.x = -Math.PI / 2;
@@ -622,7 +626,7 @@ export class SovereignEngine {
       const a = (i / 4) * Math.PI * 2;
       const tick = new THREE.Mesh(
         new THREE.ConeGeometry(0.14, 0.34, 4),
-        new THREE.MeshBasicMaterial({ color: 0xf5be58, toneMapped: false }),
+        new THREE.MeshBasicMaterial({ color: 0xf5be58 }),
       );
       tick.position.set(Math.cos(a) * 1.56, 0.14, Math.sin(a) * 1.56);
       tick.rotation.z = Math.PI * 0.5;
@@ -733,7 +737,7 @@ export class SovereignEngine {
     this.scene.background = new THREE.Color(this.region.skyColor);
     this.scene.fog = new THREE.FogExp2(this.region.fogColor, this.region.fogDensity * 0.72);
     this.keyLight.color.setHex(this.region.keyLightColor);
-    this.keyLight.intensity = this.region.keyLightIntensity * 0.74;
+    this.keyLight.intensity = Math.min(1.22, this.region.keyLightIntensity * 0.54);
     this.hemiLight.color.setHex(this.region.hemiSky);
     this.hemiLight.groundColor.setHex(this.region.hemiGround);
     this.rimLight.color.setHex(this.region.brazierColor);
@@ -763,8 +767,8 @@ export class SovereignEngine {
       if (this.litShrines.has(sv.id)) {
         (sv.flame.material as THREE.MeshBasicMaterial).opacity = 0.85;
         sv.flame.scale.setScalar(1.32);
-        (sv.ring.material as THREE.MeshBasicMaterial).opacity = 0.52;
-        sv.light.intensity = 10.5;
+        (sv.ring.material as THREE.MeshBasicMaterial).opacity = 0.44;
+        sv.light.intensity = 4.8;
       } else if (this.claimedRelics.has(sv.id)) {
         sv.flame.visible = false;
         sv.ring.visible = false;
@@ -819,6 +823,21 @@ export class SovereignEngine {
 
   private beginDoorTransition(door: ZoneDoorDef): void {
     if (this.transitionPhase !== 'none' || this.doorCooldown > 0 || this.battleEnded) return;
+    const zoneBoss = this.layout.bossesByZone[this.currentZoneId];
+    if (door.side === 'north' && zoneBoss && !this.defeatedBossZones.has(this.currentZoneId)) {
+      if (!this.spawnedBossZones.has(this.currentZoneId)) {
+        this.spawnBossForZone(zoneBoss, this.currentZoneId);
+      }
+      const boss = this.enemies.find((e) => e.kind === 'boss');
+      if (boss && !this.aggroedBossZones.has(this.currentZoneId)) {
+        this.awakenBoss(boss);
+      }
+      this.doorCooldown = 0.45;
+      this.combatLogEvent = `Passage Sealed · Defeat ${zoneBoss.name}!`;
+      this.showBanner('PASSAGE SEALED', `Vanquish ${zoneBoss.name} to unseal ${door.targetZoneName}`, 'destruction', 2.4);
+      this.emitHud();
+      return;
+    }
     this.pendingTransitionDoor = door;
     this.transitionPhase = 'out';
     this.audio.playRoll();
@@ -832,6 +851,7 @@ export class SovereignEngine {
     this.targetMarkerGroup.visible = false;
 
     this.currentZoneId = door.targetZoneId;
+    this.activeZoneBoss = this.layout.bossesByZone[this.currentZoneId] ?? null;
     this.visitedZoneIds.add(this.currentZoneId);
     this.loadActiveZone(this.currentZoneId, false);
     this.spawnEnemiesForZone(this.currentZoneId);
@@ -910,7 +930,11 @@ export class SovereignEngine {
       this.loadActiveZone('sanctum', true);
     } else if (mode === 'playing') {
       this.audio.unlock();
-      this.audio.setMusicMode(this.bossAggroed && this.currentZoneId === this.layout.bossZoneId ? 'boss' : 'explore');
+      this.audio.setMusicMode(
+        this.aggroedBossZones.has(this.currentZoneId) && !this.defeatedBossZones.has(this.currentZoneId)
+          ? 'boss'
+          : 'explore',
+      );
     }
   }
 
@@ -961,9 +985,10 @@ export class SovereignEngine {
     this.skill4Cooldown = 0;
     this.heavyCooldown = 0;
     this.waveIndex = 0;
-    this.bossSpawned = false;
-    this.bossAggroed = false;
-    this.bossDefeated = false;
+    this.spawnedBossZones.clear();
+    this.aggroedBossZones.clear();
+    this.defeatedBossZones.clear();
+    this.activeZoneBoss = null;
     this.dialogueOpen = false;
     this.litShrines = new Set<string>(save.litSanctuaryIds ?? []);
     this.claimedRelics.clear();
@@ -1003,6 +1028,7 @@ export class SovereignEngine {
       cp.regionId === this.region.id &&
       this.layout.zones.some((z) => z.id === cp.zoneId);
     this.currentZoneId = resumeAtSanctuary ? cp.zoneId : this.layout.startZoneId;
+    this.activeZoneBoss = this.layout.bossesByZone[this.currentZoneId] ?? null;
     this.visitedZoneIds = new Set<string>([this.currentZoneId]);
     this.loadActiveZone(this.currentZoneId, false);
 
@@ -1322,33 +1348,36 @@ export class SovereignEngine {
       });
     }
 
-    // Do not spawn the Sanctum boss immediately on zone entry — the player must walk deep into the throne room
-    if (zoneId === this.layout.bossZoneId && !this.bossDefeated && this.bossSpawned) {
-      this.spawnBoss();
+    // Do not spawn any Sanctum boss immediately on zone entry — the player must advance into the chamber
+    const zoneBoss = this.layout.bossesByZone[zoneId];
+    this.activeZoneBoss = zoneBoss ?? null;
+    if (zoneBoss && !this.defeatedBossZones.has(zoneId) && this.spawnedBossZones.has(zoneId)) {
+      this.spawnBossForZone(zoneBoss, zoneId);
     }
   }
 
-  private spawnBoss(): void {
-    this.bossSpawned = true;
+  private spawnBossForZone(zoneBoss: ZoneBossConfig, zoneId = this.currentZoneId): void {
+    this.spawnedBossZones.add(zoneId);
+    this.activeZoneBoss = zoneBoss;
     const scaleMult = 1 + this.save.newGamePlus * 0.5;
-    const rig = buildEnemyRig('boss', this.region);
+    const rig = buildEnemyRig('boss', this.region, zoneBoss.bossKey);
     const { x, z } = this.layout.bossSpawn;
     this.bossRevealHeight = 1.0;
     rig.root.position.set(x, 4.2, z);
     this.scene.add(rig.root);
 
-    const maxHp = Math.round(this.region.bossHp * scaleMult * 1.48 * 2.5);
+    const maxHp = Math.round(zoneBoss.hp * scaleMult * 1.48 * 2.5);
     this.enemies.push({
       id: this.nextEnemyId++,
       kind: 'boss',
-      name: this.region.bossName,
+      name: zoneBoss.name,
       rig,
       pos: new THREE.Vector3(x, 0, z),
       vel: new THREE.Vector3(),
       yaw: 0,
       hp: maxHp,
       maxHp,
-      damage: Math.round(this.region.bossDamage * scaleMult * 1.42),
+      damage: Math.round(zoneBoss.damage * scaleMult * 1.42),
       speed: 5.15,
       poise: 420,
       maxPoise: 420,
@@ -1362,8 +1391,8 @@ export class SovereignEngine {
       bossPhase: 0,
       bossAttackPattern: 0,
       radius: 1.6,
-      essenceValue: this.region.essenceReward,
-      xpValue: 180 + this.region.recommendedLevel * 40,
+      essenceValue: zoneBoss.isFinalSanctumBoss ? this.region.essenceReward : Math.round(this.region.essenceReward * 0.45),
+      xpValue: (zoneBoss.isFinalSanctumBoss ? 180 : 120) + this.region.recommendedLevel * 40,
       walkPhase: 0,
       telegraphRing: null,
       aggro: false,
@@ -1394,8 +1423,8 @@ export class SovereignEngine {
   }
 
   private awakenBoss(boss: EnemyEntity): void {
-    if (this.bossAggroed) return;
-    this.bossAggroed = true;
+    if (this.aggroedBossZones.has(this.currentZoneId)) return;
+    this.aggroedBossZones.add(this.currentZoneId);
     boss.aggro = true;
     this.bossIntroBeat = 0;
     this.bossRevealHeight = 1.0;
@@ -1404,17 +1433,17 @@ export class SovereignEngine {
     this.triggerCinematic('boss_intro', 5.2, 0.56, 0.025);
     this.audio.playBossRoar();
     this.audio.setMusicMode('boss');
-    this.spawnShockwave(boss.pos.x, boss.pos.z, this.region.bossAccent, 2.0, 22, 1.25);
+    const accent = this.activeZoneBoss?.accent ?? this.region.bossAccent;
+    this.spawnShockwave(boss.pos.x, boss.pos.z, accent, 2.0, 22, 1.25);
     this.spawnShockwave(boss.pos.x, boss.pos.z, 0xf5be58, 1.2, 15.0, 0.92);
-    this.spawnBurst(boss.pos.x, 3.2, boss.pos.z, this.region.bossAccent, 56, 13.5);
-    this.showBanner(
-      this.region.bossName,
-      this.region.isFinalBoss ? this.region.phases![0] : this.region.bossTitle,
-      'gold',
-      5.0,
-    );
+    this.spawnBurst(boss.pos.x, 3.2, boss.pos.z, accent, 56, 13.5);
+    const titleSub =
+      this.activeZoneBoss?.isFinalBoss && this.activeZoneBoss.phases
+        ? this.activeZoneBoss.phases[0]
+        : this.activeZoneBoss?.title ?? this.region.bossTitle;
+    this.showBanner(boss.name, titleSub, 'gold', 5.0);
     this.shakeStrength = 0.88;
-    this.callbacks.onBossEncounter?.(this.region.id);
+    this.callbacks.onBossEncounter?.(this.region.id, this.activeZoneBoss?.bossKey);
   }
 
   private applyFormVisuals(): void {
@@ -1425,12 +1454,12 @@ export class SovereignEngine {
     // Unmasked Sovereign always keeps iconic glowing crimson eyes!
     this.playerRig.eyeMat.color.setHex(0xe6294b);
     this.playerRig.eyeMat.emissive.setHex(0xc81f3d);
-    this.playerRig.eyeMat.emissiveIntensity = isApoc ? 2.1 : 1.45;
+    this.playerRig.eyeMat.emissiveIntensity = isApoc ? 1.5 : 1.0;
     this.playerRig.bladeGlowMat.color.setHex(hex);
     this.playerRig.bladeGlowMat.emissive.setHex(emissiveHex);
-    this.playerRig.bladeGlowMat.emissiveIntensity = isApoc ? 1.8 : 1.25;
+    this.playerRig.bladeGlowMat.emissiveIntensity = isApoc ? 1.2 : 0.72;
     this.playerRig.auraMat.color.setHex(hex);
-    this.playerRig.auraMat.opacity = isApoc ? 0.45 : 0.2;
+    this.playerRig.auraMat.opacity = isApoc ? 0.34 : 0.16;
     this.playerRig.apocalypseHalo.visible = isApoc;
     this.playerRig.apocalypseMask.visible = isApoc;
     for (const sg of this.playerRig.apocalypseSigils) {
@@ -1442,7 +1471,7 @@ export class SovereignEngine {
     this.playerRig.guardWardMat.color.setHex(hex);
     if (this.playerLight) {
       this.playerLight.color.setHex(hex);
-      this.playerLight.intensity = isApoc ? 8.5 : 4.8;
+      this.playerLight.intensity = isApoc ? 4.2 : 2.6;
     }
     if (this.slashArcMesh) {
       (this.slashArcMesh.material as THREE.MeshBasicMaterial).color.setHex(hex);
@@ -1650,622 +1679,989 @@ export class SovereignEngine {
     const projColor =
       this.weapon.projectileColor ?? (this.form === 'sorrow' ? 0xb47bff : 0xe6294b);
     const apocMult = this.apocalypseActive ? 1.85 : 1.0;
-
-    // UNIQUE RMB ABILITIES FOR EVERY WEAPON!
-    if (wid === 'tarot_of_ash' || wid === 'phantom_deck') {
-      const isVoid = wid === 'phantom_deck';
-      this.attackKind = 'ranged_deadeye';
-      this.attackDuration = 0.42;
-      this.attackTimer = 0.42;
-      this.attackHitApplied = true;
-      const aimYaw = this.findRangedAimYaw();
-      this.playerYaw = aimYaw;
-      const count = isVoid ? 10 : 7;
-      for (let i = 0; i < count; i++) {
-        const ang = isVoid
-          ? aimYaw + (i / count) * Math.PI * 2
-          : aimYaw + (i - (count - 1) * 0.5) * 0.14;
-        this.firePlayerProjectile(
-          ang,
-          this.stats.baseDamage * (isVoid ? 1.05 : 1.18) * apocMult,
-          projColor,
-          isVoid ? 36 : 46,
-          26,
-          !isVoid,
-          true,
-          isVoid ? 'sorrow' : 'crit',
-          isVoid ? 2.8 : 0,
-          isVoid,
-        );
-      }
-      const tp = this.getAbilityTargetPoint(14);
-      this.spawnVfxObject('sigil', tp.x, 0.08, tp.z, projColor, 0.85, 3.8);
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.6, 8.2, 0.42);
-      this.audio.playRangedShot('cards');
-      this.shakeStrength = Math.max(this.shakeStrength, 0.36);
-      this.combatLogEvent = isVoid ? 'Royal Flush · Homing Arcana!' : 'Fate Draw · 7-Card Fan!';
-      return;
-    }
-
-    if (wid === 'gilded_kunai_fan') {
-      this.attackKind = 'weapon_cyclone';
-      this.attackDuration = 0.36;
-      this.attackTimer = 0.36;
-      this.attackHitApplied = true;
-      for (let i = 0; i < 12; i++) {
-        const ang = (i / 12) * Math.PI * 2 + this.playerYaw;
-        this.firePlayerProjectile(ang, this.stats.baseDamage * 0.92 * apocMult, projColor, 46, 18, true, true, 'crit');
-      }
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.4, 9.2, 0.35);
-      this.audio.playRangedShot('twinblades');
-      this.combatLogEvent = 'Blade Tempest · 360° Kunai!';
-      return;
-    }
-
-    if (wid === 'requiem_warbell') {
-      this.attackKind = 'weapon_slam';
-      this.attackDuration = 0.56;
-      this.attackTimer = 0.56;
-      this.attackHitApplied = true;
-      this.audio.playShockwave();
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.9, 13.5, 0.62);
-      this.spawnVfxObject('ring', this.playerPos.x, 1.8, this.playerPos.z, 0xf5be58, 0.78, 3.6);
-      this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0xffe066, 0.95, 5.2);
-      this.spawnBurst(this.playerPos.x, 1.4, this.playerPos.z, 0xf5be58, 36, 11.2);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 12.6 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.85 * apocMult, 140, true, 'execute');
-        }
-      }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.78);
-      this.combatLogEvent = 'Last Toll · Cathedral Shockwave!';
-      return;
-    }
-
-    if (wid === 'astral_grimoire') {
-      this.attackKind = 'weapon_nova';
-      this.attackDuration = 0.48;
-      this.attackTimer = 0.48;
-      this.attackHitApplied = true;
-      const tp = this.getAbilityTargetPoint(19);
-      this.playerYaw = Math.atan2(tp.x - this.playerPos.x, tp.z - this.playerPos.z);
-      this.spawnVfxObject('sigil', tp.x, 0.08, tp.z, 0xffe066, 0.95, 4.6);
-      this.spawnVfxObject('pillar', tp.x, 0, tp.z, 0xffe066, 0.75, 2.2);
-      for (let k = 0; k < 4; k++) {
-        const a = (k / 4) * Math.PI * 2;
-        this.spawnVfxObject('bolt', tp.x + Math.cos(a) * 3.2, 0, tp.z + Math.sin(a) * 3.2, 0xffe066, 0.6, 1.7);
-      }
-      this.spawnShockwave(tp.x, tp.z, 0xffe066, 0.6, 11.2, 0.52);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - tp.x, e.pos.z - tp.z) <= 10.2 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.65 * apocMult, 88, true, 'shock');
-        }
-      }
-      this.audio.playAbilitySfx('destruction', 4);
-      this.shakeStrength = Math.max(this.shakeStrength, 0.62);
-      this.combatLogEvent = 'Forbidden Chapter · Lightning Judgment!';
-      return;
-    }
-
-    if (wid === 'mirror_parasol') {
-      this.attackKind = 'weapon_cyclone';
-      this.attackDuration = 0.48;
-      this.attackTimer = 0.48;
-      this.attackHitApplied = true;
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd8ff, 0.6, 10.8, 0.46);
-      this.spawnVfxObject('ring', this.playerPos.x, 1.4, this.playerPos.z, 0x7fd8ff, 0.68, 2.9);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 10.0 + e.radius) {
-          if (e.kind !== 'boss') this.activePullTargets.push({ enemy: e, timer: 0.32 });
-          e.slowTimer = Math.max(e.slowTimer ?? 0, 3.6);
-          this.damageEnemy(e, this.stats.baseDamage * 2.2 * apocMult, 58, true, 'ice');
-        }
-      }
-      this.audio.playSorrowDrain();
-      this.combatLogEvent = 'Silver Petal · Frost Cyclone!';
-      return;
-    }
-
-    if (wid === 'chain_chakram_twin') {
-      this.attackKind = 'weapon_cyclone';
-      this.attackDuration = 0.44;
-      this.attackTimer = 0.44;
-      this.attackHitApplied = true;
-      const aimYaw = this.findRangedAimYaw();
-      this.playerYaw = aimYaw;
-      [-0.45, -0.15, 0.15, 0.45].forEach((off) => {
-        this.firePlayerProjectile(aimYaw + off, this.stats.baseDamage * 1.15 * apocMult, projColor, 36, 30, true, true, 'burn');
-      });
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 7.6, 0.36);
-      this.audio.playRangedShot('chakram');
-      this.combatLogEvent = 'Orbit Rend · Twin Boomerangs!';
-      return;
-    }
-
-    if (wid === 'executioner_halberd') {
-      this.attackKind = 'weapon_slam';
-      this.attackDuration = 0.48;
-      this.attackTimer = 0.48;
-      this.attackHitApplied = true;
-      const aimYaw = this.findRangedAimYaw();
-      this.playerYaw = aimYaw;
-      this.playerPos.x += Math.sin(aimYaw) * 5.2;
-      this.playerPos.z += Math.cos(aimYaw) * 5.2;
-      this.clampToJourney(this.playerPos, 1.5);
-      this.firePlayerProjectile(aimYaw, this.stats.baseDamage * 1.8 * apocMult, 0xd92638, 34, 65, true, true, 'execute');
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xd92638, 0.6, 9.6, 0.44);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 8.8 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.55 * apocMult, 92, true, 'execute');
-        }
-      }
-      this.audio.playWeaponAttack(wid, true);
-      this.combatLogEvent = 'Guillotine Arc · Guard Break!';
-      return;
-    }
-
-    if (wid === 'soul_flintlock') {
-      // DEADEYE: Auto-locks & blasts every enemy within 28m with twin homing shots!
-      this.attackKind = 'ranged_deadeye';
-      this.attackDuration = 0.52;
-      this.attackTimer = 0.52;
-      this.attackHitApplied = true;
-      const targets = this.enemies
-        .filter((e) => Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 28)
-        .slice(0, 8);
-      if (targets.length > 0) {
-        for (const t of targets) {
-          const y = Math.atan2(t.pos.x - this.playerPos.x, t.pos.z - this.playerPos.z);
-          this.firePlayerProjectile(y - 0.05, this.stats.baseDamage * 1.15 * apocMult, projColor, 48, 22, false, true, 'crit', 0, true);
-          this.firePlayerProjectile(y + 0.05, this.stats.baseDamage * 0.95 * apocMult, 0xffd268, 46, 18, false, true, 'crit', 0, true);
-        }
-        this.playerYaw = Math.atan2(targets[0].pos.x - this.playerPos.x, targets[0].pos.z - this.playerPos.z);
-      } else {
-        const y = this.findRangedAimYaw();
-        [-0.14, 0, 0.14].forEach((o) =>
-          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.15 * apocMult, projColor, 48, 20, true, true, 'crit'),
-        );
-      }
-      this.audio.playRangedShot('pistols');
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 6.2, 0.34);
-      this.shakeStrength = Math.max(this.shakeStrength, 0.3);
-      this.combatLogEvent = `Deadeye · ${Math.max(1, targets.length)} Targets Locked`;
-      return;
-    }
-
-    if (wid === 'organ_pipe_cannon') {
-      // CATHEDRAL CRESCENDO: Massive 360° booming sonic shockwave knocking back & staggering all nearby foes!
-      this.attackKind = 'weapon_nova';
-      this.attackDuration = 0.62;
-      this.attackTimer = 0.62;
-      this.attackHitApplied = true;
-      this.audio.playRangedShot('organ');
-      this.audio.playShockwave();
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.8, 14.5, 0.56);
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.6, 10.5, 0.42);
-      this.spawnBurst(this.playerPos.x, 1.4, this.playerPos.z, projColor, 34, 10.5);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        const d = Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z);
-        if (d <= 14.2 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.15 * apocMult, 95, true, 'crit');
-          const push = new THREE.Vector3(e.pos.x - this.playerPos.x, 0, e.pos.z - this.playerPos.z).normalize();
-          e.vel.addScaledVector(push, e.kind === 'boss' ? 6 : 16);
-        }
-      }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.62);
-      this.combatLogEvent = 'Cathedral Crescendo · Sonic Knockback';
-      return;
-    }
-
-    if (wid === 'clockwork_saw') {
-      // OVERDRIVE SHRED-SAW: Transforms into a spinning turbine leap tearing through enemies!
-      this.attackKind = 'weapon_transform';
-      this.attackDuration = 0.58;
-      this.attackTimer = 0.58;
-      this.attackHitApplied = true;
-      const fwdX = Math.sin(this.playerYaw);
-      const fwdZ = Math.cos(this.playerYaw);
-      this.playerVel.x = fwdX * 22;
-      this.playerVel.z = fwdZ * 22;
-      this.audio.playWeaponAttack(wid, true);
-      this.audio.playShockwave();
-      this.spawnShockwave(this.playerPos.x + fwdX * 2.5, this.playerPos.z + fwdZ * 2.5, 0xffaa33, 0.6, 8.2, 0.42);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 8.5 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.35 * apocMult, 88, true, 'execute');
-          e.shieldActive = false;
-        }
-      }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.5);
-      this.combatLogEvent = 'Overdrive Saw · Armor Shred';
-      return;
-    }
-
-    if (wid === 'parasite_symbiote') {
-      // SANGUINE BLOOM: Unleashes living crimson tendrils & siphons 14% max HP!
-      this.attackKind = 'weapon_nova';
-      this.attackDuration = 0.54;
-      this.attackTimer = 0.54;
-      this.attackHitApplied = true;
-      this.audio.playAbilitySfx('sorrow', 1);
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.6, 11.4, 0.52);
-      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xff2848, 36, 9.2);
+    const rmbLabel = this.getWeaponRmbLabel(this.weapon);
+    const radialHit = (
+      cx: number,
+      cz: number,
+      radius: number,
+      dmgMult: number,
+      stagger: number,
+      tone: FloatingDamageNumber['tone'],
+      breakShield = true,
+      pullForce = 0,
+      pushForce = 0,
+      slowSec = 0,
+    ): number => {
       let hits = 0;
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 11.2 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 1.95 * apocMult, 48, false, 'sorrow');
+        const dx = e.pos.x - cx;
+        const dz = e.pos.z - cz;
+        const d = Math.hypot(dx, dz);
+        if (d <= radius + e.radius) {
+          if (breakShield && e.shieldActive) {
+            e.shieldActive = false;
+            e.shieldTimer = 4.2;
+          }
+          if (slowSec > 0) e.slowTimer = Math.max(e.slowTimer ?? 0, slowSec);
+          if (pullForce > 0 && d > 0.25) {
+            e.vel.addScaledVector(new THREE.Vector3(-dx / d, 0, -dz / d), e.kind === 'boss' ? pullForce * 0.35 : pullForce);
+          }
+          if (pushForce > 0 && d > 0.25) {
+            e.vel.addScaledVector(new THREE.Vector3(dx / d, 0, dz / d), e.kind === 'boss' ? pushForce * 0.35 : pushForce);
+          }
+          this.damageEnemy(e, this.stats.baseDamage * dmgMult * apocMult, stagger, true, tone);
           hits++;
         }
       }
-      const heal = Math.round(this.stats.maxHp * (hits > 0 ? 0.14 : 0.06));
+      return hits;
+    };
+    const dashForward = (dist: number, pad = 1.45) => {
+      const y = this.findRangedAimYaw();
+      this.playerYaw = y;
+      this.playerPos.x += Math.sin(y) * dist;
+      this.playerPos.z += Math.cos(y) * dist;
+      this.clampToJourney(this.playerPos, pad);
+      return y;
+    };
+    const healSelf = (pct: number) => {
+      const heal = Math.max(8, Math.round(this.stats.maxHp * pct));
       this.hp = Math.min(this.stats.maxHp, this.hp + heal);
       this.spawnDamageNumber(this.playerPos, `+${heal}`, 'sorrow');
-      this.combatLogEvent = `Sanguine Bloom · +${heal} HP`;
-      return;
-    }
+      return heal;
+    };
 
-    if (wid === 'ribcage_flail' || wid === 'chain_whip' || wid === 'thorn_whip' || wid === 'void_kusarigama') {
-      // MARROW CYCLONE / LASH PULL: Spinning chain vortex pulls enemies inward & shatters shields!
-      this.attackKind = 'weapon_cyclone';
-      this.attackDuration = 0.56;
-      this.attackTimer = 0.56;
-      this.attackHitApplied = true;
-      this.audio.playWailingChains();
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 13.5, 1.2, 0.5);
-      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, projColor, 28, 8.8);
-      let pulled = 0;
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        const d = Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z);
-        if (d <= 13.5 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 1.95 * apocMult, 76, true, 'crit');
-          e.shieldActive = false;
-          const dir = new THREE.Vector3(this.playerPos.x - e.pos.x, 0, this.playerPos.z - e.pos.z).normalize();
-          e.vel.addScaledVector(dir, e.kind === 'boss' ? 7 : 18);
-          pulled++;
+    // EXHAUSTIVE 58-WEAPON UNIQUE RMB SKILLS — zero generic fallback!
+    switch (wid) {
+      case 'griefbringer': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.5;
+        this.attackTimer = 0.5;
+        this.attackHitApplied = true;
+        const y = dashForward(3.2);
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(0.28, 1.9);
+        this.firePlayerProjectile(y - 0.14, this.stats.baseDamage * 1.65 * apocMult, 0xb47bff, 34, 34, true, true, 'sorrow');
+        this.firePlayerProjectile(y + 0.14, this.stats.baseDamage * 1.65 * apocMult, 0xe6294b, 34, 34, true, true, 'crit');
+        this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0xb47bff, 0.65, 4.2);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.6, 8.8, 0.44);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 8.4, 2.35, 86, 'execute', true);
+        if (h > 0) healSelf(0.06);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.52);
+        this.combatLogEvent = `${rmbLabel} · Twin Sorrow-Ruin Wave`;
+        return;
+      }
+      case 'ashfangs': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.36;
+        this.attackTimer = 0.36;
+        this.attackHitApplied = true;
+        dashForward(6.4);
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(-0.55, 1.45);
+        this.triggerSlashArc(0.55, 1.45);
+        this.spawnBurst(this.playerPos.x, 1.35, this.playerPos.z, 0xe6294b, 26, 9.8);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 6.2, 2.3, 56, 'crit', true);
+        if (h > 0) healSelf(0.05);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.4);
+        this.combatLogEvent = `${rmbLabel} · Arterial Cross`;
+        return;
+      }
+      case 'ruinbreaker': {
+        this.attackKind = 'weapon_slam';
+        this.attackDuration = 0.58;
+        this.attackTimer = 0.58;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(8.5);
+        this.playerPos.x = tp.x;
+        this.playerPos.z = tp.z;
+        this.clampToJourney(this.playerPos, 1.5);
+        this.audio.playCataclysmLeap();
+        this.spawnVfxObject('pillar', this.playerPos.x, 0, this.playerPos.z, 0xff5a26, 0.72, 1.65);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xff5a26, 0.7, 10.6, 0.5);
+        radialHit(this.playerPos.x, this.playerPos.z, 9.8, 2.7, 118, 'burn', true, 0, 8);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.72);
+        this.combatLogEvent = `${rmbLabel} · Shield Split`;
+        return;
+      }
+      case 'mourning_edge': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.54;
+        this.attackTimer = 0.54;
+        this.attackHitApplied = true;
+        this.audio.playSorrowDrain();
+        this.triggerSlashArc(0, 1.95);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 12.2, 1.1, 0.5);
+        this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0x9f64ff, 0.75, 4.6);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 11.4, 2.2, 74, 'sorrow', true, 16, 0, 2.0);
+        if (h > 0) {
+          healSelf(0.06);
+          this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + h * 10);
         }
+        this.shakeStrength = Math.max(this.shakeStrength, 0.48);
+        this.combatLogEvent = `${rmbLabel} · Vacuum Reap`;
+        return;
       }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.42);
-      this.combatLogEvent = pulled > 0 ? `${this.getWeaponRmbLabel(this.weapon)} · ${pulled} Pulled!` : this.getWeaponRmbLabel(this.weapon);
-      return;
-    }
-
-    if (wid === 'prism_kaleidoscope') {
-      // REFRACTION NOVA: 360° 12-shard prismatic star burst!
-      this.attackKind = 'weapon_nova';
-      this.attackDuration = 0.5;
-      this.attackTimer = 0.5;
-      this.attackHitApplied = true;
-      for (let i = 0; i < 12; i++) {
-        this.firePlayerProjectile((i / 12) * Math.PI * 2 + this.playerYaw, this.stats.baseDamage * 1.12 * apocMult, i % 2 === 0 ? 0x6ef0ff : 0xd96bff, 44, 24, true, true, 'crit');
+      case 'cataclysm_maul': {
+        this.attackKind = 'weapon_slam';
+        this.attackDuration = 0.66;
+        this.attackTimer = 0.66;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(10);
+        this.playerPos.x = tp.x;
+        this.playerPos.z = tp.z;
+        this.clampToJourney(this.playerPos, 1.5);
+        this.audio.playCataclysmLeap();
+        this.spawnShockwave(tp.x, tp.z, 0xff5a26, 0.8, 12.4, 0.56);
+        this.spawnShockwave(tp.x, tp.z, 0xf5be58, 0.5, 8.4, 0.42);
+        this.spawnVfxObject('pillar', tp.x, 0, tp.z, 0xff7b39, 0.75, 2.0);
+        this.spawnBurst(tp.x, 0.8, tp.z, 0xff7b39, 38, 11.6);
+        radialHit(tp.x, tp.z, 11.2, 2.85, 132, 'execute', true, 0, 10);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.82);
+        this.combatLogEvent = `${rmbLabel} · Double Quake`;
+        return;
       }
-      this.audio.playRangedShot('prism');
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x6ef0ff, 0.6, 8.8, 0.42);
-      this.combatLogEvent = 'Refraction Nova · 12 Shards';
-      return;
-    }
-
-    if (wid === 'sovereign_arsenal' || wid === 'eclipse_bladeswarm' || wid === 'swarm_urn') {
-      // HEAVEN'S GATE / PLAGUE UNCORING: 9 aggressive homing blades / bone-moths orbiting outward!
-      this.attackKind = 'weapon_transform';
-      this.attackDuration = 0.54;
-      this.attackTimer = 0.54;
-      this.attackHitApplied = true;
-      const aimYaw = this.findRangedAimYaw();
-      this.playerYaw = aimYaw;
-      for (let i = -4; i <= 4; i++) {
-        this.firePlayerProjectile(
-          aimYaw + i * 0.16,
-          this.stats.baseDamage * (wid === 'swarm_urn' ? 0.88 : 1.05) * apocMult,
-          projColor,
-          this.weapon.projectileSpeed ?? 42,
-          28,
-          false,
-          true,
-          'crit',
-          wid === 'swarm_urn' ? 2.5 : 0,
-          true,
-        );
+      case 'hollow_fists': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.4;
+        this.attackTimer = 0.4;
+        this.attackHitApplied = true;
+        dashForward(6.2);
+        this.audio.playWeaponAttack(wid, true);
+        this.spawnVfxObject('bolt', this.playerPos.x, 0, this.playerPos.z, 0xffe066, 0.55, 1.6);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xffe066, 0.6, 8.4, 0.4);
+        radialHit(this.playerPos.x, this.playerPos.z, 7.6, 2.4, 96, 'shock', true, 0, 10);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.52);
+        this.combatLogEvent = `${rmbLabel} · Thunder Uppercut`;
+        return;
       }
-      this.audio.playRangedShot(this.weapon.rangedStyle ?? 'summon_swords');
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 6.8, 0.36);
-      this.combatLogEvent = wid === 'swarm_urn' ? 'Plague Uncorking · 9 Bone-Moths' : "Heaven's Gate · 9 Homing Swords";
-      return;
-    }
-
-    if (wid === 'eclipse_bow' || wid === 'spine_greatbow' || wid === 'obsidian_arbalest' || wid === 'blood_crossbow') {
-      // SKY-RAIN VOLLEY: Fires piercing arrows directly at up to 6 targets + spread!
-      this.attackKind = 'ranged_bow';
-      this.attackDuration = 0.54;
-      this.attackTimer = 0.54;
-      this.attackHitApplied = true;
-      const targets = this.enemies.slice(0, 6);
-      if (targets.length > 0) {
-        for (const t of targets) {
-          const y = Math.atan2(t.pos.x - this.playerPos.x, t.pos.z - this.playerPos.z);
-          this.firePlayerProjectile(y, this.stats.baseDamage * 1.48 * apocMult, projColor, 46, 36, true, true, 'crit', 0, true);
-        }
-      } else {
+      case 'thronepiercer': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.46;
+        this.attackTimer = 0.46;
+        this.attackHitApplied = true;
+        const y = dashForward(7.2);
+        this.audio.playWeaponAttack(wid, true);
+        this.firePlayerProjectile(y, this.stats.baseDamage * 2.1 * apocMult, 0xf5be58, 52, 82, true, true, 'crit');
+        this.spawnVfxObject('pillar', this.playerPos.x, 0, this.playerPos.z, 0xf5be58, 0.65, 1.45);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.5, 7.8, 0.38);
+        radialHit(this.playerPos.x, this.playerPos.z, 7.2, 2.45, 92, 'execute', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.5);
+        this.combatLogEvent = `${rmbLabel} · Royal Skewer`;
+        return;
+      }
+      case 'soul_katana': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.34;
+        this.attackTimer = 0.34;
+        this.attackHitApplied = true;
+        const startX = this.playerPos.x;
+        const startZ = this.playerPos.z;
+        const y = dashForward(9.0);
+        const midX = (startX + this.playerPos.x) * 0.5;
+        const midZ = (startZ + this.playerPos.z) * 0.5;
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(0.2, 1.72);
+        this.spawnVfxObject('spire', midX, 0, midZ, 0x9ef0e8, 0.65, 1.3);
+        this.firePlayerProjectile(y, this.stats.baseDamage * 1.65 * apocMult, 0x9ef0e8, 58, 48, true, true, 'crit');
+        radialHit(midX, midZ, 5.8, 1.5, 48, 'crit', true);
+        radialHit(this.playerPos.x, this.playerPos.z, 6.2, 2.25, 68, 'execute', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.44);
+        this.combatLogEvent = `${rmbLabel} · Blink Sever`;
+        return;
+      }
+      case 'plague_halberd': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(0.1, 1.85);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x72e864, 0.7, 10.6, 0.48);
+        this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0x72e864, 30, 8.8);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 10.2, 2.3, 76, 'poison', true, 0, 0, 2.4);
+        if (h > 0) healSelf(0.05);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.46);
+        this.combatLogEvent = `${rmbLabel} · Venom Gale`;
+        return;
+      }
+      case 'chain_whip': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.54;
+        this.attackTimer = 0.54;
+        this.attackHitApplied = true;
+        this.audio.playWailingChains();
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x4fc46d, 13.0, 1.1, 0.48);
+        this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0x4fc46d, 0.75, 4.4);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 12.8, 1.98, 92, 'poison', true, 18, 0, 3.0);
+        this.combatLogEvent = `${rmbLabel} · ${h} Fettered`;
+        return;
+      }
+      case 'dusk_claymore': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        const y = dashForward(3.6);
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(0.32, 1.85);
+        this.firePlayerProjectile(y, this.stats.baseDamage * 1.95 * apocMult, 0xb47bff, 36, 48, true, true, 'sorrow');
+        this.spawnVfxObject('ring', this.playerPos.x + Math.sin(y) * 3.0, 1.35, this.playerPos.z + Math.cos(y) * 3.0, 0x9f64ff, 0.55, 2.2);
+        radialHit(this.playerPos.x + Math.sin(y) * 3.0, this.playerPos.z + Math.cos(y) * 3.0, 7.6, 2.35, 86, 'crit', true);
+        this.combatLogEvent = `${rmbLabel} · Dusk Resonance`;
+        return;
+      }
+      case 'cinder_cleaver': {
+        this.attackKind = 'weapon_slam';
+        this.attackDuration = 0.56;
+        this.attackTimer = 0.56;
+        this.attackHitApplied = true;
         const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        this.audio.playCataclysmLeap();
+        [-0.28, 0, 0.28].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.48 * apocMult, 0xff6224, 34, 42, true, true, 'burn'),
+        );
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xff6224, 0.7, 9.2, 0.45);
+        radialHit(this.playerPos.x, this.playerPos.z, 8.4, 2.4, 94, 'burn', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.62);
+        this.combatLogEvent = `${rmbLabel} · Tri-Flame Rupture`;
+        return;
+      }
+      case 'seraph_rapier': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.42;
+        this.attackTimer = 0.42;
+        this.attackHitApplied = true;
+        const y = dashForward(6.0);
+        this.audio.playWeaponAttack(wid, true);
+        for (let i = -2; i <= 2; i++) {
+          this.firePlayerProjectile(y + i * 0.08, this.stats.baseDamage * 0.88 * apocMult, 0xf5be58, 52, 24, true, true, 'crit');
+        }
+        this.spawnVfxObject('pillar', this.playerPos.x, 0, this.playerPos.z, 0xf5be58, 0.5, 1.2);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 6.8, 2.35, 68, 'crit', true);
+        if (h > 0) healSelf(0.05);
+        this.combatLogEvent = `${rmbLabel} · 5-Thrust Smite`;
+        return;
+      }
+      case 'eclipse_bow': {
+        this.attackKind = 'ranged_bow';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = -3; i <= 3; i++) {
+          this.firePlayerProjectile(y + i * 0.13, this.stats.baseDamage * 1.18 * apocMult, projColor, 46, 30, true, true, 'sorrow');
+        }
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 6.2, 0.34);
+        this.audio.playRangedShot('bow');
+        this.combatLogEvent = `${rmbLabel} · 7-Arrow Eclipse`;
+        return;
+      }
+      case 'obsidian_arbalest': {
+        this.attackKind = 'ranged_crossbow';
+        this.attackDuration = 0.5;
+        this.attackTimer = 0.5;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        [-0.14, 0, 0.14].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.9 * apocMult, 0xff5a26, 48, 62, true, true, 'burn'),
+        );
+        this.spawnShockwave(this.playerPos.x + Math.sin(y) * 1.6, this.playerPos.z + Math.cos(y) * 1.6, 0xff5a26, 0.5, 5.2, 0.3);
+        this.audio.playRangedShot('crossbow');
+        this.shakeStrength = Math.max(this.shakeStrength, 0.44);
+        this.combatLogEvent = `${rmbLabel} · Explosive Siege Trio`;
+        return;
+      }
+      case 'abyssal_scepter': {
+        this.attackKind = 'weapon_nova';
+        this.attackDuration = 0.54;
+        this.attackTimer = 0.54;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(19);
+        this.playerYaw = Math.atan2(tp.x - this.playerPos.x, tp.z - this.playerPos.z);
+        this.audio.playRangedShot('staff');
+        this.audio.playShockwave();
+        this.spawnVfxObject('sigil', tp.x, 0.08, tp.z, 0xb47bff, 0.85, 4.8);
+        this.spawnShockwave(tp.x, tp.z, 0xb47bff, 11.4, 1.0, 0.54);
+        const h = radialHit(tp.x, tp.z, 10.6, 2.35, 72, 'sorrow', true, 16, 0, 2.6);
+        if (h > 0) healSelf(0.05);
+        this.combatLogEvent = `${rmbLabel} · Gravity Implosion`;
+        return;
+      }
+      case 'phantom_chakram': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.46;
+        this.attackTimer = 0.46;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        [-0.32, 0.32].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.55 * apocMult, 0x7fd8ff, 38, 34, true, true, 'ice', 3.4),
+        );
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd8ff, 0.5, 6.8, 0.34);
+        this.audio.playRangedShot('chakram');
+        this.combatLogEvent = `${rmbLabel} · Frost Boomerangs`;
+        return;
+      }
+      case 'ashen_handcannon': {
+        this.attackKind = 'ranged_deadeye';
+        this.attackDuration = 0.54;
+        this.attackTimer = 0.54;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(22);
+        this.playerYaw = Math.atan2(tp.x - this.playerPos.x, tp.z - this.playerPos.z);
+        this.audio.playRangedShot('cannon');
+        this.audio.playShockwave();
+        this.spawnShockwave(tp.x, tp.z, 0xff5a26, 0.8, 10.8, 0.48);
+        this.spawnVfxObject('pillar', tp.x, 0, tp.z, 0xff6e2a, 0.55, 1.5);
+        this.spawnBurst(tp.x, 1.2, tp.z, 0xff6e2a, 34, 11.4);
+        radialHit(tp.x, tp.z, 9.6, 2.65, 105, 'burn', true, 0, 14);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.68);
+        this.combatLogEvent = `${rmbLabel} · Siege Slug`;
+        return;
+      }
+      case 'requiem_harp': {
+        this.attackKind = 'ranged_staff';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        [-0.28, -0.14, 0, 0.14, 0.28].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.18 * apocMult, 0xf5be58, 36, 28, true, true, 'sorrow'),
+        );
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.6, 8.0, 0.42);
+        healSelf(0.08);
+        this.audio.playRangedShot('harp');
+        this.combatLogEvent = `${rmbLabel} · Harmonic Mend`;
+        return;
+      }
+      case 'iron_glaive': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        const y = dashForward(4.4);
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(0, 1.85);
+        [-0.22, 0, 0.22].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.35 * apocMult, 0x9ef0e8, 40, 32, true, true, 'crit'),
+        );
+        radialHit(this.playerPos.x, this.playerPos.z, 8.8, 2.15, 76, 'crit', true);
+        this.combatLogEvent = `${rmbLabel} · Whirlwind Crescents`;
+        return;
+      }
+      case 'eclipse_twinaxes': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.46;
+        this.attackTimer = 0.46;
+        this.attackHitApplied = true;
+        dashForward(5.8);
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(-0.6, 1.65);
+        this.triggerSlashArc(0.6, 1.65);
+        this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xe6294b, 30, 9.6);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 8.2, 2.55, 86, 'execute', true);
+        if (h > 0) healSelf(0.05);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.54);
+        this.combatLogEvent = `${rmbLabel} · Crimson X-Chop`;
+        return;
+      }
+      case 'starfall_lance': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.5;
+        this.attackTimer = 0.5;
+        this.attackHitApplied = true;
+        const startX = this.playerPos.x;
+        const startZ = this.playerPos.z;
+        const y = dashForward(8.8);
+        this.audio.playWeaponAttack(wid, true);
+        this.firePlayerProjectile(y, this.stats.baseDamage * 2.0 * apocMult, 0xf5be58, 56, 90, true, true, 'crit');
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.7, 9.2, 0.44);
+        radialHit((startX + this.playerPos.x) * 0.5, (startZ + this.playerPos.z) * 0.5, 6.2, 1.55, 60, 'crit', true);
+        radialHit(this.playerPos.x, this.playerPos.z, 8.0, 2.5, 108, 'execute', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.6);
+        this.combatLogEvent = `${rmbLabel} · Impaling Charge`;
+        return;
+      }
+      case 'blood_crossbow': {
+        this.attackKind = 'ranged_crossbow';
+        this.attackDuration = 0.44;
+        this.attackTimer = 0.44;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        [-0.25, -0.15, -0.05, 0.05, 0.15, 0.25].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 0.96 * apocMult, 0xe6294b, 48, 22, false, true, 'crit'),
+        );
+        healSelf(0.04);
+        this.audio.playRangedShot('repeater');
+        this.combatLogEvent = `${rmbLabel} · 6-Bolt Hemorrhage`;
+        return;
+      }
+      case 'storm_orb': {
+        this.attackKind = 'weapon_nova';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(20);
+        this.playerYaw = Math.atan2(tp.x - this.playerPos.x, tp.z - this.playerPos.z);
+        this.audio.playRangedShot('orb');
+        this.spawnVfxObject('bolt', tp.x, 0, tp.z, 0xffe066, 0.62, 1.9);
+        for (let k = 0; k < 3; k++) {
+          const a = (k / 3) * Math.PI * 2;
+          this.spawnVfxObject('bolt', tp.x + Math.cos(a) * 3.4, 0, tp.z + Math.sin(a) * 3.4, 0x7fd8ff, 0.5, 1.4);
+        }
+        this.spawnShockwave(tp.x, tp.z, 0xffe066, 0.7, 11.4, 0.5);
+        radialHit(tp.x, tp.z, 10.8, 2.45, 90, 'shock', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.58);
+        this.combatLogEvent = `${rmbLabel} · Forked Voltage`;
+        return;
+      }
+      case 'soul_flintlock': {
+        this.attackKind = 'ranged_deadeye';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        const targets = this.enemies
+          .filter((e) => Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 28)
+          .slice(0, 8);
+        if (targets.length > 0) {
+          for (const t of targets) {
+            const y = Math.atan2(t.pos.x - this.playerPos.x, t.pos.z - this.playerPos.z);
+            this.firePlayerProjectile(y - 0.05, this.stats.baseDamage * 1.15 * apocMult, projColor, 48, 22, false, true, 'crit', 0, true);
+            this.firePlayerProjectile(y + 0.05, this.stats.baseDamage * 0.95 * apocMult, 0xffd268, 46, 18, false, true, 'crit', 0, true);
+          }
+          this.playerYaw = Math.atan2(targets[0].pos.x - this.playerPos.x, targets[0].pos.z - this.playerPos.z);
+        } else {
+          const y = this.findRangedAimYaw();
+          [-0.14, 0, 0.14].forEach((o) =>
+            this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.15 * apocMult, projColor, 48, 20, true, true, 'crit'),
+          );
+        }
+        this.audio.playRangedShot('pistols');
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 6.2, 0.34);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.3);
+        this.combatLogEvent = `${rmbLabel} · ${Math.max(1, targets.length)} Locked`;
+        return;
+      }
+      case 'nightmare_claws': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.4;
+        this.attackTimer = 0.4;
+        this.attackHitApplied = true;
+        const y = dashForward(6.8);
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(0.5, 1.55);
+        [-0.2, 0, 0.2].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.1 * apocMult, 0xe6294b, 38, 26, true, true, 'crit'),
+        );
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 6.8, 2.35, 64, 'crit', true);
+        if (h > 0) healSelf(0.06);
+        this.combatLogEvent = `${rmbLabel} · Triple Talon Rend`;
+        return;
+      }
+      case 'seraph_fan': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.44;
+        this.attackTimer = 0.44;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        this.audio.playRangedShot('twinblades');
+        [-0.24, 0, 0.24].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.38 * apocMult, 0x9ef0e8, 42, 34, true, true, 'crit'),
+        );
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x9ef0e8, 0.6, 8.8, 0.36);
+        radialHit(this.playerPos.x, this.playerPos.z, 8.4, 1.95, 58, 'crit', true, 0, 12);
+        this.combatLogEvent = `${rmbLabel} · Zephyr Push`;
+        return;
+      }
+      case 'blight_censer': {
+        this.attackKind = 'weapon_slam';
+        this.attackDuration = 0.56;
+        this.attackTimer = 0.56;
+        this.attackHitApplied = true;
+        this.audio.playShockwave();
+        for (let k = 0; k < 4; k++) {
+          this.firePlayerProjectile((k / 4) * Math.PI * 2 + this.playerYaw, this.stats.baseDamage * 1.15 * apocMult, 0x72e864, 28, 30, true, false, 'poison', 3.2);
+        }
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x72e864, 0.7, 10.2, 0.48);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 9.6, 2.45, 110, 'poison', true, 0, 0, 3.0);
+        if (h > 0) healSelf(0.05);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.62);
+        this.combatLogEvent = `${rmbLabel} · Plague Incense`;
+        return;
+      }
+      case 'void_kusarigama': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.5;
+        this.attackTimer = 0.5;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(14);
+        this.audio.playWailingChains();
+        this.spawnShockwave(tp.x, tp.z, 0x9f64ff, 9.5, 1.0, 0.42);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x4fc46d, 0.5, 7.6, 0.38);
+        const h1 = radialHit(tp.x, tp.z, 9.0, 1.45, 64, 'sorrow', true, 20, 0, 2.6);
+        const h2 = radialHit(this.playerPos.x, this.playerPos.z, 7.8, 1.95, 72, 'execute', true);
+        if (h1 + h2 > 0) healSelf(0.04);
+        this.combatLogEvent = `${rmbLabel} · Hook & Reap`;
+        return;
+      }
+      case 'spine_greatbow': {
+        this.attackKind = 'ranged_bow';
+        this.attackDuration = 0.54;
+        this.attackTimer = 0.54;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        this.firePlayerProjectile(y, this.stats.baseDamage * 3.15 * apocMult, 0x4fc46d, 58, 108, true, true, 'poison', 3.5);
+        this.spawnShockwave(this.playerPos.x + Math.sin(y) * 1.5, this.playerPos.z + Math.cos(y) * 1.5, 0x4fc46d, 0.4, 5.2, 0.32);
+        this.audio.playRangedShot('greatbow');
+        this.shakeStrength = Math.max(this.shakeStrength, 0.48);
+        this.combatLogEvent = `${rmbLabel} · Bone Skewer`;
+        return;
+      }
+      case 'solar_javelin': {
+        this.attackKind = 'weapon_nova';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(22);
+        this.playerYaw = Math.atan2(tp.x - this.playerPos.x, tp.z - this.playerPos.z);
+        this.audio.playRangedShot('javelin');
+        for (let k = 0; k < 3; k++) {
+          const ox = (k - 1) * 2.2;
+          this.spawnVfxObject('bolt', tp.x + ox, 0, tp.z, 0xf5be58, 0.6, 1.7);
+        }
+        this.spawnShockwave(tp.x, tp.z, 0xf5be58, 0.7, 10.2, 0.48);
+        radialHit(tp.x, tp.z, 9.4, 2.5, 92, 'crit', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.58);
+        this.combatLogEvent = `${rmbLabel} · Golden Spearfall`;
+        return;
+      }
+      case 'blood_scythe': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.56;
+        this.attackTimer = 0.56;
+        this.attackHitApplied = true;
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(0, 1.88);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.8, 10.8, 0.48);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 10.2, 2.48, 76, 'execute', true);
+        if (h > 0) healSelf(0.1);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.56);
+        this.combatLogEvent = `${rmbLabel} · 10% Life Harvest`;
+        return;
+      }
+      case 'iron_tonfa': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.38;
+        this.attackTimer = 0.38;
+        this.attackHitApplied = true;
+        dashForward(5.4);
+        this.audio.playWeaponAttack(wid, true);
+        this.spawnVfxObject('ring', this.playerPos.x, 1.35, this.playerPos.z, 0xffe066, 0.44, 2.1);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xffe066, 0.5, 7.6, 0.36);
+        radialHit(this.playerPos.x, this.playerPos.z, 7.0, 2.25, 118, 'shock', true, 0, 8);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.48);
+        this.combatLogEvent = `${rmbLabel} · Shock Ram`;
+        return;
+      }
+      case 'eclipse_trident': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        const y = dashForward(4.2);
+        this.audio.playWeaponAttack(wid, true);
+        [-0.2, 0, 0.2].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.48 * apocMult, 0x7fd8ff, 38, 42, true, true, 'ice', 3.4),
+        );
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd8ff, 0.6, 8.2, 0.4);
+        radialHit(this.playerPos.x, this.playerPos.z, 7.4, 2.1, 82, 'ice', true, 0, 10, 3.0);
+        this.combatLogEvent = `${rmbLabel} · Frost Trident`;
+        return;
+      }
+      case 'cinder_brazier': {
+        this.attackKind = 'ranged_staff';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = -4; i <= 4; i++) {
+          this.firePlayerProjectile(y + i * 0.11, this.stats.baseDamage * 0.85 * apocMult, 0xff6224, 28, 18, true, i % 2 === 0, 'burn');
+        }
+        this.spawnShockwave(this.playerPos.x + Math.sin(y) * 2.4, this.playerPos.z + Math.cos(y) * 2.4, 0xff6224, 0.6, 7.4, 0.4);
+        this.audio.playRangedShot('flamethrower');
+        this.combatLogEvent = `${rmbLabel} · 9-Ember Cone`;
+        return;
+      }
+      case 'astral_blades': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.44;
+        this.attackTimer = 0.44;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        [-0.42, -0.14, 0.14, 0.42].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.28 * apocMult, 0xb47bff, 40, 26, true, true, 'crit'),
+        );
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.5, 7.6, 0.36);
+        this.audio.playRangedShot('chakram');
+        this.combatLogEvent = `${rmbLabel} · 4 Saw-Rings`;
+        return;
+      }
+      case 'thorn_whip': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.54;
+        this.attackTimer = 0.54;
+        this.attackHitApplied = true;
+        this.audio.playWailingChains();
+        this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0x4fc46d, 0.85, 5.0);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x4fc46d, 0.8, 12.2, 0.5);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 11.6, 2.05, 86, 'poison', true, 12, 0, 3.6);
+        if (h > 0) healSelf(0.06);
+        this.combatLogEvent = `${rmbLabel} · Briar Root`;
+        return;
+      }
+      case 'grave_anchor': {
+        this.attackKind = 'weapon_slam';
+        this.attackDuration = 0.66;
+        this.attackTimer = 0.66;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(9);
+        this.playerPos.x = tp.x;
+        this.playerPos.z = tp.z;
+        this.clampToJourney(this.playerPos, 1.5);
+        this.audio.playCataclysmLeap();
+        this.spawnVfxObject('spire', tp.x, 0, tp.z, 0x7fd8ff, 0.85, 1.65);
+        this.spawnShockwave(tp.x, tp.z, 0x7fd8ff, 0.8, 12.4, 0.56);
+        radialHit(tp.x, tp.z, 11.6, 2.8, 152, 'ice', true, 0, 6, 3.6);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.82);
+        this.combatLogEvent = `${rmbLabel} · Glacial Anchor Drop`;
+        return;
+      }
+      case 'eclipse_halberd': {
+        this.attackKind = 'weapon_slam';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        const y = dashForward(4.4);
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(0.2, 1.9);
+        this.firePlayerProjectile(y, this.stats.baseDamage * 1.95 * apocMult, 0xff6224, 38, 62, true, true, 'burn');
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xff6224, 0.7, 9.8, 0.46);
+        radialHit(this.playerPos.x, this.playerPos.z, 9.0, 2.45, 96, 'burn', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.58);
+        this.combatLogEvent = `${rmbLabel} · Solar Pole-Wave`;
+        return;
+      }
+      case 'bone_shotgun': {
+        this.attackKind = 'ranged_crossbow';
+        this.attackDuration = 0.5;
+        this.attackTimer = 0.5;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = 0; i < 10; i++) {
+          const off = (i - 4.5) * 0.085;
+          this.firePlayerProjectile(y + off, this.stats.baseDamage * 0.72 * apocMult, 0xff5a26, 34, 24, false, i % 2 === 0, 'burn');
+        }
+        this.spawnShockwave(this.playerPos.x + Math.sin(y) * 1.8, this.playerPos.z + Math.cos(y) * 1.8, 0xe6294b, 0.5, 6.2, 0.34);
+        this.audio.playRangedShot('shotgun');
+        this.shakeStrength = Math.max(this.shakeStrength, 0.56);
+        this.combatLogEvent = `${rmbLabel} · 10-Shard Cone`;
+        return;
+      }
+      case 'soul_lance_rail': {
+        this.attackKind = 'ranged_deadeye';
+        this.attackDuration = 0.54;
+        this.attackTimer = 0.54;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        this.firePlayerProjectile(y, this.stats.baseDamage * 3.65 * apocMult, 0xb47bff, 68, 112, true, true, 'shock');
+        this.spawnVfxObject('bolt', this.playerPos.x + Math.sin(y) * 5, 0, this.playerPos.z + Math.cos(y) * 5, 0xb47bff, 0.55, 1.5);
+        this.spawnShockwave(this.playerPos.x + Math.sin(y) * 2.0, this.playerPos.z + Math.cos(y) * 2.0, 0xb47bff, 0.5, 6.8, 0.36);
+        this.audio.playRangedShot('railgun');
+        this.shakeStrength = Math.max(this.shakeStrength, 0.56);
+        this.combatLogEvent = `${rmbLabel} · Supersonic Beam`;
+        return;
+      }
+      case 'ribcage_flail': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.56;
+        this.attackTimer = 0.56;
+        this.attackHitApplied = true;
+        this.audio.playWailingChains();
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x4fc46d, 12.6, 1.2, 0.5);
+        this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xe8dfd0, 28, 8.8);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 12.0, 2.2, 108, 'execute', true, 16, 0, 2.6);
+        if (h > 0) healSelf(0.04);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.54);
+        this.combatLogEvent = `${rmbLabel} · Marrow Cyclone`;
+        return;
+      }
+      case 'clockwork_saw': {
+        this.attackKind = 'weapon_transform';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        const y = dashForward(7.2);
+        this.audio.playWeaponAttack(wid, true);
         [-0.24, -0.12, 0, 0.12, 0.24].forEach((o) =>
-          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.38 * apocMult, projColor, 44, 34, true, true, 'crit'),
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 0.92 * apocMult, 0xffe066, 42, 26, false, true, 'shock'),
         );
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xffaa33, 0.6, 8.4, 0.4);
+        radialHit(this.playerPos.x, this.playerPos.z, 8.2, 2.38, 92, 'shock', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.52);
+        this.combatLogEvent = `${rmbLabel} · Turbine Shred`;
+        return;
       }
-      this.audio.playRangedShot(this.weapon.rangedStyle ?? 'bow');
-      this.combatLogEvent = 'Sky-Rain Volley · Piercing Barrage';
-      return;
-    }
-
-    if (wid === 'blood_scythe') {
-      // REAPER'S ECLIPSE: Spinning harvest jump that pulls enemies & siphons HP!
-      this.attackKind = 'weapon_cyclone';
-      this.attackDuration = 0.58;
-      this.attackTimer = 0.58;
-      this.attackHitApplied = true;
-      this.audio.playWeaponAttack(wid, true);
-      this.triggerSlashArc(0, 1.78);
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.8, 10.6, 0.48);
-      let hits = 0;
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 10.2 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.45 * apocMult, 72, true, 'execute');
-          hits++;
+      case 'parasite_symbiote': {
+        this.attackKind = 'weapon_nova';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        this.audio.playAbilitySfx('sorrow', 1);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xe6294b, 0.6, 11.4, 0.52);
+        this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xff2848, 36, 9.2);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 11.2, 2.02, 54, 'poison', true);
+        healSelf(h > 0 ? 0.14 : 0.06);
+        this.combatLogEvent = `${rmbLabel} · Parasitic Feast`;
+        return;
+      }
+      case 'organ_pipe_cannon': {
+        this.attackKind = 'weapon_nova';
+        this.attackDuration = 0.6;
+        this.attackTimer = 0.6;
+        this.attackHitApplied = true;
+        this.audio.playRangedShot('organ');
+        this.audio.playShockwave();
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.8, 14.5, 0.56);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.6, 10.5, 0.42);
+        this.spawnBurst(this.playerPos.x, 1.4, this.playerPos.z, projColor, 34, 10.5);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 14.0, 2.25, 108, 'crit', true, 0, 16);
+        if (h > 0) healSelf(0.05);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.66);
+        this.combatLogEvent = `${rmbLabel} · Sonic Push`;
+        return;
+      }
+      case 'prism_kaleidoscope': {
+        this.attackKind = 'weapon_nova';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = 0; i < 8; i++) {
+          const ang = y + (i - 3.5) * 0.24;
+          this.firePlayerProjectile(ang, this.stats.baseDamage * 1.18 * apocMult, i % 2 === 0 ? 0x6ef0ff : 0xd96bff, 44, 26, true, true, 'ice', 3.2);
         }
+        this.audio.playRangedShot('prism');
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x6ef0ff, 0.6, 8.8, 0.42);
+        this.combatLogEvent = `${rmbLabel} · 8-Beam Prism`;
+        return;
       }
-      if (hits > 0) {
-        const heal = Math.round(this.stats.maxHp * 0.1);
-        this.hp = Math.min(this.stats.maxHp, this.hp + heal);
-        this.spawnDamageNumber(this.playerPos, `+${heal}`, 'sorrow');
-      }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.55);
-      this.combatLogEvent = "Reaper's Eclipse · Life Harvest";
-      return;
-    }
-
-    if (wid === 'nightmare_claws' || wid === 'ashfangs' || wid === 'hollow_fists' || wid === 'iron_tonfa') {
-      // FERAL REND DASH: Blink-dash cross-slash ripping cleanly through targets!
-      this.attackKind = 'weapon_lunge';
-      this.attackDuration = 0.42;
-      this.attackTimer = 0.42;
-      this.attackHitApplied = true;
-      const fwdX = Math.sin(this.playerYaw);
-      const fwdZ = Math.cos(this.playerYaw);
-      this.playerPos.x += fwdX * 6.8;
-      this.playerPos.z += fwdZ * 6.8;
-      this.clampToJourney(this.playerPos, 1.4);
-      this.audio.playWeaponAttack(wid, true);
-      this.triggerSlashArc(0.6, 1.55);
-      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, projColor, 28, 9.6);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 6.8 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.35 * apocMult, 64, true, 'crit');
+      case 'swarm_urn': {
+        this.attackKind = 'weapon_transform';
+        this.attackDuration = 0.5;
+        this.attackTimer = 0.5;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = -4; i <= 5; i++) {
+          this.firePlayerProjectile(y + i * 0.22, this.stats.baseDamage * 0.88 * apocMult, 0x72e864, 34, 22, false, true, 'poison', 2.8, true);
         }
+        healSelf(0.05);
+        this.audio.playRangedShot('swarm');
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x72e864, 0.5, 6.8, 0.36);
+        this.combatLogEvent = `${rmbLabel} · 10 Plague Moths`;
+        return;
       }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.44);
-      this.combatLogEvent = 'Feral Rend · Blink Shred';
-      return;
-    }
-
-    if (wid === 'cataclysm_maul' || wid === 'ruinbreaker' || wid === 'grave_anchor' || wid === 'cinder_cleaver') {
-      // METEOR CRATER: Colossal leap-slam shattering the arena floor!
-      this.attackKind = 'weapon_slam';
-      this.attackDuration = 0.64;
-      this.attackTimer = 0.64;
-      this.attackHitApplied = true;
-      const targetPt = this.getAbilityTargetPoint(11);
-      this.playerPos.x = targetPt.x;
-      this.playerPos.z = targetPt.z;
-      this.clampToJourney(this.playerPos, 1.5);
-      this.audio.playCataclysmLeap();
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xff5a26, 0.8, 12.2, 0.56);
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.5, 7.6, 0.42);
-      this.spawnBurst(this.playerPos.x, 0.8, this.playerPos.z, 0xff7b39, 40, 12.2);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 11.4 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.75 * apocMult, 115, true, 'execute');
-        }
-      }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.78);
-      this.combatLogEvent = 'Meteor Crater · Seismic Slam';
-      return;
-    }
-
-    if (wid === 'abyssal_scepter' || wid === 'storm_orb' || wid === 'requiem_harp' || wid === 'cinder_brazier' || wid === 'seraph_fan' || wid === 'blight_censer') {
-      // TARGETED ELEMENTAL NOVA centered on aimed / locked target!
-      this.attackKind = 'weapon_nova';
-      this.attackDuration = 0.52;
-      this.attackTimer = 0.52;
-      this.attackHitApplied = true;
-      const targetPt = this.getAbilityTargetPoint(19);
-      this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
-      this.audio.playRangedShot(this.weapon.rangedStyle ?? 'orb');
-      this.audio.playShockwave();
-      this.spawnShockwave(targetPt.x, targetPt.z, projColor, 0.8, 11.8, 0.54);
-      this.spawnBurst(targetPt.x, 1.4, targetPt.z, projColor, 34, 10.2);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 10.8 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.2 * apocMult, 62, true, 'sorrow');
-          e.slowTimer = Math.max(e.slowTimer ?? 0, 2.2);
-        }
-      }
-      this.combatLogEvent = `${this.weapon.name} · Targeted Nova`;
-      return;
-    }
-
-    if (wid === 'mourning_edge' || wid === 'dusk_claymore') {
-      // Twin sweeping sorrow/dusk blade-wave crescents piercing forward!
-      this.attackKind = 'weapon_lunge';
-      this.attackDuration = 0.5;
-      this.attackTimer = 0.5;
-      this.attackHitApplied = true;
-      const aimYaw = this.findRangedAimYaw();
-      this.playerYaw = aimYaw;
-      this.audio.playWeaponAttack(wid, true);
-      this.triggerSlashArc(0.35, 1.85);
-      [-0.22, 0, 0.22].forEach((o, idx) =>
-        this.firePlayerProjectile(
-          aimYaw + o,
-          this.stats.baseDamage * (idx === 1 ? 1.75 : 1.25) * apocMult,
-          wid === 'mourning_edge' ? 0xb47bff : 0xff7b42,
-          34,
-          26,
-          true,
-          true,
-          'sorrow',
-          0,
-          true,
-        ),
-      );
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 6.4, 0.36);
-      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Crescent Wave`;
-      return;
-    }
-
-    if (wid === 'phantom_chakram' || wid === 'astral_blades') {
-      // 6-blade / chakram homing orbital volley spinning out toward nearby foes!
-      this.attackKind = 'weapon_cyclone';
-      this.attackDuration = 0.48;
-      this.attackTimer = 0.48;
-      this.attackHitApplied = true;
-      const aimYaw = this.findRangedAimYaw();
-      this.audio.playRangedShot(wid === 'phantom_chakram' ? 'chakram' : 'spellsword');
-      for (let i = 0; i < 6; i++) {
-        this.firePlayerProjectile(
-          aimYaw + (i / 6) * Math.PI * 2,
-          this.stats.baseDamage * 1.18 * apocMult,
-          projColor,
-          38,
-          24,
-          false,
-          i % 2 === 0,
-          'crit',
-          0,
-          true,
+      case 'astral_spellsword': {
+        this.attackKind = 'weapon_lunge';
+        this.attackDuration = 0.44;
+        this.attackTimer = 0.44;
+        this.attackHitApplied = true;
+        const y = dashForward(3.4);
+        this.audio.playWeaponAttack(wid, true);
+        this.triggerSlashArc(-0.35, 1.75);
+        this.triggerSlashArc(0.35, 1.75);
+        [-0.14, 0.14].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.65 * apocMult, 0x7fd8ff, 44, 38, true, true, 'ice', 3.4),
         );
+        radialHit(this.playerPos.x, this.playerPos.z, 7.6, 2.2, 74, 'ice', true, 0, 0, 3.0);
+        this.combatLogEvent = `${rmbLabel} · Twin Moonwaves`;
+        return;
       }
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.6, 8.2, 0.42);
-      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · 6 Homing Blades`;
-      return;
-    }
-
-    if (wid === 'ashen_handcannon' || wid === 'solar_javelin') {
-      // High-impact explosive cannon shell / blazing targeted sunfall lance!
-      this.attackKind = wid === 'solar_javelin' ? 'weapon_slam' : 'ranged_deadeye';
-      this.attackDuration = 0.54;
-      this.attackTimer = 0.54;
-      this.attackHitApplied = true;
-      const targetPt = this.getAbilityTargetPoint(22);
-      this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
-      this.audio.playRangedShot(wid === 'solar_javelin' ? 'railgun' : 'cannon');
-      this.audio.playShockwave();
-      this.spawnShockwave(targetPt.x, targetPt.z, wid === 'solar_javelin' ? 0xf5be58 : 0xff5a26, 0.8, 10.6, 0.48);
-      this.spawnBurst(targetPt.x, 1.3, targetPt.z, wid === 'solar_javelin' ? 0xffe488 : 0xff6e2a, 34, 11.4);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 9.8 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.55 * apocMult, 92, true, 'execute');
+      case 'sovereign_arsenal': {
+        this.attackKind = 'weapon_transform';
+        this.attackDuration = 0.52;
+        this.attackTimer = 0.52;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = -2; i <= 3; i++) {
+          this.firePlayerProjectile(y + i * 0.24, this.stats.baseDamage * 1.24 * apocMult, 0xf5be58, 46, 36, false, true, 'crit', 0, true);
         }
+        this.audio.playRangedShot('summon_swords');
+        this.spawnVfxObject('ring', this.playerPos.x, 1.9, this.playerPos.z, 0xf5be58, 0.5, 2.4);
+        this.combatLogEvent = `${rmbLabel} · 6 Crowned Swords`;
+        return;
       }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.64);
-      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Blast Impact`;
-      return;
-    }
-
-    if (wid === 'iron_glaive' || wid === 'eclipse_twinaxes') {
-      // Advancing whirlwind cleave tearing through surrounding foes!
-      this.attackKind = 'weapon_cyclone';
-      this.attackDuration = 0.54;
-      this.attackTimer = 0.54;
-      this.attackHitApplied = true;
-      const fwdX = Math.sin(this.playerYaw);
-      const fwdZ = Math.cos(this.playerYaw);
-      this.playerVel.x = fwdX * 16;
-      this.playerVel.z = fwdZ * 16;
-      this.audio.playWeaponAttack(wid, true);
-      this.audio.playShockwave();
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.7, 9.6, 0.46);
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 9.6 + e.radius) {
-          this.damageEnemy(e, this.stats.baseDamage * 2.25 * apocMult, 78, true, 'crit');
+      case 'eclipse_bladeswarm': {
+        this.attackKind = 'weapon_transform';
+        this.attackDuration = 0.5;
+        this.attackTimer = 0.5;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = 0; i < 8; i++) {
+          this.firePlayerProjectile(y + (i / 8) * Math.PI * 2, this.stats.baseDamage * 1.12 * apocMult, 0xb47bff, 48, 30, false, true, 'sorrow', 0, true);
         }
+        healSelf(0.04);
+        this.audio.playRangedShot('summon_swords');
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.5, 7.6, 0.36);
+        this.combatLogEvent = `${rmbLabel} · 8 Void Claymores`;
+        return;
       }
-      this.shakeStrength = Math.max(this.shakeStrength, 0.48);
-      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Cleaving Vortex`;
-      return;
-    }
-
-    if (this.weapon.isRanged) {
-      const style = this.weapon.rangedStyle ?? 'bow';
-      this.attackKind =
-        style === 'crossbow' || style === 'repeater' || style === 'cannon' || style === 'pistols'
-          ? 'ranged_crossbow'
-          : style === 'staff' || style === 'orb' || style === 'harp'
-          ? 'ranged_staff'
-          : 'ranged_bow';
-      this.attackDuration = 0.5 / Math.max(0.85, this.weapon.speedMult);
-      this.attackTimer = this.attackDuration;
-      this.attackHitApplied = true;
-
-      const aimYaw = this.findRangedAimYaw();
-      this.playerYaw = aimYaw;
-      const speed = (this.weapon.projectileSpeed ?? 32) * 1.18;
-      const fan =
-        style === 'shotgun'
-          ? [-0.34, -0.24, -0.14, -0.05, 0.05, 0.14, 0.24, 0.34]
-          : style === 'spellsword'
-          ? [-0.3, -0.15, 0, 0.15, 0.3]
-          : style === 'railgun'
-          ? [0]
-          : style === 'flamethrower'
-          ? [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36]
-          : style === 'twinblades'
-          ? [-0.22, -0.07, 0.07, 0.22]
-          : [-0.14, 0, 0.14];
-      const dmg =
-        this.stats.baseDamage *
-        (style === 'railgun' ? 3.5 : style === 'shotgun' ? 0.85 : style === 'spellsword' ? 1.4 : 1.38) *
-        apocMult;
-      for (const offset of fan) {
-        this.firePlayerProjectile(
-          aimYaw + offset,
-          dmg,
-          projColor,
-          speed,
-          (style === 'railgun' ? 92 : 42) * this.weapon.staggerMult,
-          true,
-          true,
-          'crit',
-          0,
-          style === 'twinblades',
+      case 'tarot_of_ash': {
+        this.attackKind = 'ranged_deadeye';
+        this.attackDuration = 0.42;
+        this.attackTimer = 0.42;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = 0; i < 7; i++) {
+          const ang = y + (i - 3) * 0.14;
+          this.firePlayerProjectile(ang, this.stats.baseDamage * 1.18 * apocMult, projColor, 46, 26, true, true, 'crit');
+        }
+        const tp = this.getAbilityTargetPoint(14);
+        this.spawnVfxObject('sigil', tp.x, 0.08, tp.z, projColor, 0.85, 3.8);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.6, 8.2, 0.42);
+        this.audio.playRangedShot('cards');
+        this.shakeStrength = Math.max(this.shakeStrength, 0.36);
+        this.combatLogEvent = `${rmbLabel} · 7-Card Fan`;
+        return;
+      }
+      case 'phantom_deck': {
+        this.attackKind = 'ranged_deadeye';
+        this.attackDuration = 0.42;
+        this.attackTimer = 0.42;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        for (let i = 0; i < 10; i++) {
+          this.firePlayerProjectile(y + (i / 10) * Math.PI * 2, this.stats.baseDamage * 1.05 * apocMult, projColor, 36, 26, false, true, 'sorrow', 2.8, true);
+        }
+        const tp = this.getAbilityTargetPoint(14);
+        this.spawnVfxObject('sigil', tp.x, 0.08, tp.z, projColor, 0.85, 3.8);
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.6, 8.2, 0.42);
+        this.audio.playRangedShot('cards');
+        this.shakeStrength = Math.max(this.shakeStrength, 0.36);
+        this.combatLogEvent = `${rmbLabel} · 10 Homing Arcana`;
+        return;
+      }
+      case 'gilded_kunai_fan': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.36;
+        this.attackTimer = 0.36;
+        this.attackHitApplied = true;
+        for (let i = 0; i < 12; i++) {
+          this.firePlayerProjectile((i / 12) * Math.PI * 2 + this.playerYaw, this.stats.baseDamage * 0.92 * apocMult, projColor, 46, 18, true, true, 'crit');
+        }
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.4, 9.2, 0.35);
+        this.audio.playRangedShot('twinblades');
+        this.combatLogEvent = `${rmbLabel} · 12-Kunai Ring`;
+        return;
+      }
+      case 'requiem_warbell': {
+        this.attackKind = 'weapon_slam';
+        this.attackDuration = 0.56;
+        this.attackTimer = 0.56;
+        this.attackHitApplied = true;
+        this.audio.playShockwave();
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.9, 13.5, 0.62);
+        this.spawnVfxObject('ring', this.playerPos.x, 1.8, this.playerPos.z, 0xf5be58, 0.78, 3.6);
+        this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0xffe066, 0.95, 5.2);
+        this.spawnBurst(this.playerPos.x, 1.4, this.playerPos.z, 0xf5be58, 36, 11.2);
+        radialHit(this.playerPos.x, this.playerPos.z, 12.6, 2.85, 140, 'execute', true);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.78);
+        this.combatLogEvent = `${rmbLabel} · Cathedral Bell`;
+        return;
+      }
+      case 'astral_grimoire': {
+        this.attackKind = 'weapon_nova';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        const tp = this.getAbilityTargetPoint(19);
+        this.playerYaw = Math.atan2(tp.x - this.playerPos.x, tp.z - this.playerPos.z);
+        this.spawnVfxObject('sigil', tp.x, 0.08, tp.z, 0xffe066, 0.95, 4.6);
+        this.spawnVfxObject('pillar', tp.x, 0, tp.z, 0xffe066, 0.75, 2.2);
+        for (let k = 0; k < 4; k++) {
+          const a = (k / 4) * Math.PI * 2;
+          this.spawnVfxObject('bolt', tp.x + Math.cos(a) * 3.2, 0, tp.z + Math.sin(a) * 3.2, 0xffe066, 0.6, 1.7);
+        }
+        this.spawnShockwave(tp.x, tp.z, 0xffe066, 0.6, 11.2, 0.52);
+        radialHit(tp.x, tp.z, 10.2, 2.65, 88, 'shock', true);
+        this.audio.playAbilitySfx('destruction', 4);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.62);
+        this.combatLogEvent = `${rmbLabel} · Lightning Decree`;
+        return;
+      }
+      case 'mirror_parasol': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd8ff, 0.6, 10.8, 0.46);
+        this.spawnVfxObject('ring', this.playerPos.x, 1.4, this.playerPos.z, 0x7fd8ff, 0.68, 2.9);
+        radialHit(this.playerPos.x, this.playerPos.z, 10.0, 2.2, 62, 'ice', true, 12, 0, 3.6);
+        this.audio.playSorrowDrain();
+        this.combatLogEvent = `${rmbLabel} · Frost Cyclone`;
+        return;
+      }
+      case 'chain_chakram_twin': {
+        this.attackKind = 'weapon_cyclone';
+        this.attackDuration = 0.44;
+        this.attackTimer = 0.44;
+        this.attackHitApplied = true;
+        const y = this.findRangedAimYaw();
+        this.playerYaw = y;
+        [-0.45, -0.15, 0.15, 0.45].forEach((o) =>
+          this.firePlayerProjectile(y + o, this.stats.baseDamage * 1.15 * apocMult, projColor, 36, 30, true, true, 'burn'),
         );
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 7.6, 0.36);
+        this.audio.playRangedShot('chakram');
+        this.combatLogEvent = `${rmbLabel} · Twin Boomerangs`;
+        return;
       }
-      this.audio.playRangedShot(style);
-      this.audio.playShockwave();
-      this.shakeStrength = Math.max(this.shakeStrength, 0.36);
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.6, 5.6, 0.32);
-      this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Unleashed`;
-      return;
+      case 'executioner_halberd': {
+        this.attackKind = 'weapon_slam';
+        this.attackDuration = 0.48;
+        this.attackTimer = 0.48;
+        this.attackHitApplied = true;
+        const y = dashForward(5.2);
+        this.firePlayerProjectile(y, this.stats.baseDamage * 1.8 * apocMult, 0xd92638, 34, 65, true, true, 'execute');
+        this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xd92638, 0.6, 9.6, 0.44);
+        const h = radialHit(this.playerPos.x, this.playerPos.z, 8.8, 2.55, 92, 'execute', true);
+        if (h > 0) healSelf(0.05);
+        this.audio.playWeaponAttack(wid, true);
+        this.combatLogEvent = `${rmbLabel} · Guard Break`;
+        return;
+      }
+      default: {
+        const exhaustive: never = wid;
+        throw new Error(`Unhandled weapon RMB skill: ${String(exhaustive)}`);
+      }
     }
-
-    this.attackKind = 'heavy';
-    this.attackDuration = 0.56 / Math.max(0.85, this.weapon.speedMult);
-    this.attackTimer = this.attackDuration;
-    this.attackHitApplied = false;
-    this.audio.playWeaponAttack(this.weapon.id, true);
-    this.triggerSlashArc(0, 1.56);
-    this.combatLogEvent = `${this.getWeaponRmbLabel(this.weapon)} · Cleave`;
   }
 
   public toggleAutoAim(): void {
@@ -3422,8 +3818,8 @@ export class SovereignEngine {
       this.spawnBloodDecal(e.pos.x, e.pos.z, 0.78);
     }
 
-    // 4-phase Demon Emperor progression
-    if (e.kind === 'boss' && this.region.isFinalBoss && e.hp > 0) {
+    // Multi-phase Demon Emperor / Final Boss progression
+    if (e.kind === 'boss' && this.activeZoneBoss?.isFinalBoss && this.activeZoneBoss.phases && e.hp > 0) {
       const ratio = e.hp / e.maxHp;
       const targetPhase = ratio < 0.25 ? 3 : ratio < 0.5 ? 2 : ratio < 0.75 ? 1 : 0;
       if (targetPhase > e.bossPhase) {
@@ -3434,15 +3830,15 @@ export class SovereignEngine {
         this.triggerCinematic('phase_shift', 1.55, 0.36, 0.045);
         this.shakeStrength = 0.8;
         this.showBanner(
-          this.region.bossName,
-          this.region.phases![targetPhase],
+          e.name,
+          this.activeZoneBoss.phases[targetPhase] ?? this.activeZoneBoss.title,
           targetPhase === 3 ? 'destruction' : 'gold',
           3.6,
         );
         if (targetPhase === 3) {
           e.rig.accentMat.color.setHex(0xe84026);
           e.rig.accentMat.emissive.setHex(0xc8382b);
-          e.rig.accentMat.emissiveIntensity = 1.65;
+          e.rig.accentMat.emissiveIntensity = 0.85;
           this.sorrow = this.stats.maxSorrow;
           this.combatLogEvent = 'The Mourning Apocalypse is ready';
         }
@@ -3585,11 +3981,32 @@ export class SovereignEngine {
     });
 
     if (e.kind === 'boss') {
-      this.bossDefeated = true;
+      this.defeatedBossZones.add(this.currentZoneId);
       this.cinematicBars = 1.0;
       this.hitstop = 0.14;
       this.shakeStrength = 0.85;
-      this.finishBattle(true);
+      const isFinalSanctum = this.activeZoneBoss ? this.activeZoneBoss.isFinalSanctumBoss : true;
+      if (isFinalSanctum) {
+        this.finishBattle(true);
+      } else {
+        const healBonus = Math.round(this.stats.maxHp * 0.4);
+        this.hp = Math.min(this.stats.maxHp, this.hp + healBonus);
+        this.flasks = Math.min(this.stats.flaskMax, this.flasks + 1);
+        this.sorrow = this.stats.maxSorrow;
+        this.audio.setMusicMode('explore');
+        this.audio.playVictoryBell();
+        const nextDoor = getZoneById(this.currentZoneId, this.layout).northDoor;
+        this.showBanner(
+          `${e.name.toUpperCase()} VANQUISHED`,
+          nextDoor ? `Northern Passage Unsealed · Proceed to ${nextDoor.targetZoneName}` : 'Sanctum Guardian Defeated',
+          'gold',
+          4.2,
+        );
+        this.combatLogEvent = `Passage Unsealed · +${healBonus} HP & +1 Flask`;
+        if (this.activeZoneBoss?.bossKey) {
+          this.callbacks.onMidBossDefeated?.(this.region.id, this.activeZoneBoss.bossKey);
+        }
+      }
     }
   }
 
@@ -3631,7 +4048,7 @@ export class SovereignEngine {
       fragmentEarned: firstClear ? this.region.fragmentName : null,
       leveledUp: false,
       levelsGained: 0,
-      isFinalVictory: victory && !!this.region.isFinalBoss,
+      isFinalVictory: victory && !!(this.activeZoneBoss?.isFinalBoss ?? this.region.isFinalBoss),
     });
   }
 
@@ -3646,11 +4063,10 @@ export class SovereignEngine {
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      toneMapped: false,
     });
     const mesh = new THREE.Mesh(this.ringGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
@@ -3789,7 +4205,7 @@ export class SovereignEngine {
       f.scale.set(1, s, 1);
     }
     for (let i = 0; i < this.brazierLights.length; i++) {
-      this.brazierLights[i].intensity = 15 + Math.sin(this.elapsed * 8 + i * 1.9) * 3.8;
+      this.brazierLights[i].intensity = 3.8 + Math.sin(this.elapsed * 8 + i * 1.9) * 1.0;
     }
 
     // Drift haunted ground mist sheets
@@ -3827,16 +4243,22 @@ export class SovereignEngine {
       sv.ring.scale.setScalar(1 + Math.sin(this.elapsed * 2.8 + i) * 0.06);
     }
 
-    // Animate glowing Passage / Door portals
+    // Animate Passage / Door portals (crimson sealed while undefeated boss occupies current Sanctum, unlocked gold once beaten)
+    const bossLockedHere = !!this.layout.bossesByZone[this.currentZoneId] && !this.defeatedBossZones.has(this.currentZoneId);
     for (let i = 0; i < this.doorVisuals.length; i++) {
       const dv = this.doorVisuals[i];
       const veilMat = dv.veil.material as THREE.MeshBasicMaterial;
       const ringMat = dv.ring.material as THREE.MeshBasicMaterial;
+      const isSealedNorth = bossLockedHere && dv.door.side === 'north';
+      const doorHex = isSealedNorth ? 0xe6294b : dv.door.isBossGate ? 0xf5be58 : 0xb47bff;
+      veilMat.color.setHex(doorHex);
+      ringMat.color.setHex(doorHex);
+      dv.light.color.setHex(doorHex);
       const pulse = 0.5 + Math.sin(this.elapsed * 3.1 + i * 1.4) * 0.5;
-      veilMat.opacity = 0.2 + pulse * 0.16;
-      ringMat.opacity = 0.48 + pulse * 0.32;
-      dv.ring.scale.setScalar(0.96 + pulse * 0.08);
-      dv.light.intensity = 11 + pulse * 8;
+      veilMat.opacity = isSealedNorth ? 0.24 + pulse * 0.12 : 0.14 + pulse * 0.1;
+      ringMat.opacity = 0.42 + pulse * 0.24;
+      dv.ring.scale.setScalar(0.96 + pulse * 0.06);
+      dv.light.intensity = (dv.door.isBossGate || isSealedNorth ? 4.2 : 3.2) + pulse * 1.6;
     }
 
     // Center atmospheric sky/ash/embers around the player inside the active zone
@@ -4003,12 +4425,13 @@ export class SovereignEngine {
           br.leftArm.rotation.set(bp < 0.64 ? -2.45 : -2.45 + Math.min(1, (bp - 0.64) / 0.15) * 2.95, -0.2, -0.65);
           br.bodyPivot.rotation.x = bp < 0.64 ? -0.26 : 0.42;
         }
+        const accentHex = this.activeZoneBoss?.accent ?? this.region.bossAccent;
         if (bp >= 0.36 && this.bossIntroBeat < 1) {
           this.bossIntroBeat = 1;
           this.audio.playBossRoar();
-          this.spawnShockwave(introBoss.pos.x, introBoss.pos.z, this.region.bossAccent, 1.5, 20, 0.95);
-          this.spawnVfxObject('sigil', introBoss.pos.x, 0.08, introBoss.pos.z, this.region.bossAccent, 1.4, 6.2);
-          this.spawnVfxObject('pillar', introBoss.pos.x, 0, introBoss.pos.z, this.region.bossAccent, 1.1, 2.8);
+          this.spawnShockwave(introBoss.pos.x, introBoss.pos.z, accentHex, 1.5, 20, 0.95);
+          this.spawnVfxObject('sigil', introBoss.pos.x, 0.08, introBoss.pos.z, accentHex, 1.4, 6.2);
+          this.spawnVfxObject('pillar', introBoss.pos.x, 0, introBoss.pos.z, accentHex, 1.1, 2.8);
           this.shakeStrength = Math.max(this.shakeStrength, 0.55);
         }
         if (bp >= 0.68 && this.bossIntroBeat < 2) {
@@ -4017,7 +4440,7 @@ export class SovereignEngine {
           introBoss.rig.bodyPivot.position.x = 0;
           this.audio.playShockwave();
           this.spawnShockwave(introBoss.pos.x, introBoss.pos.z, 0xf5be58, 1.4, 24, 1.05);
-          this.spawnBurst(introBoss.pos.x, 1.2, introBoss.pos.z, this.region.bossAccent, 60, 14.5);
+          this.spawnBurst(introBoss.pos.x, 1.2, introBoss.pos.z, accentHex, 60, 14.5);
           this.shakeStrength = Math.max(this.shakeStrength, 1.05);
           this.hitstop = 0.06;
         }
@@ -4053,7 +4476,7 @@ export class SovereignEngine {
         if (isBoss && !d.beats.has(1)) {
           d.beats.add(1);
           this.audio.playBossRoar();
-          this.spawnShockwave(ep.x, ep.z, this.region.bossAccent, 0.8, 12.0, 0.75);
+          this.spawnShockwave(ep.x, ep.z, this.activeZoneBoss?.accent ?? this.region.bossAccent, 0.8, 12.0, 0.75);
           this.spawnBurst(ep.x, 2.0, ep.z, 0xc8121c, 32, 10.5);
         }
       } else {
@@ -4170,7 +4593,7 @@ export class SovereignEngine {
         boss.rig.root.position.y = eased * 5.2;
         if (this.bossRevealHeight === 0) {
           boss.rig.root.position.y = 0;
-          this.spawnShockwave(boss.pos.x, boss.pos.z, this.region.bossAccent, 1.5, 18, 0.8);
+          this.spawnShockwave(boss.pos.x, boss.pos.z, this.activeZoneBoss?.accent ?? this.region.bossAccent, 1.5, 18, 0.8);
           this.shakeStrength = Math.max(this.shakeStrength, 0.75);
         }
       }
@@ -4246,7 +4669,7 @@ export class SovereignEngine {
     this.audio.setMusicMode(
       this.apocalypseActive
         ? 'apocalypse'
-        : this.bossAggroed && this.currentZoneId === this.layout.bossZoneId
+        : this.aggroedBossZones.has(this.currentZoneId) && !this.defeatedBossZones.has(this.currentZoneId)
         ? musicBoss && musicBoss.bossPhase >= 2
           ? 'boss_phase2'
           : 'boss'
@@ -4554,15 +4977,18 @@ export class SovereignEngine {
 
     // Doors/passages are now entered ONLY when clicked directly or by pressing V near them (no auto-walk traversal!)
 
-    // Deferred Sanctum Boss Reveal: player must walk deep down the long processional aisle before the Demon King appears
+    // Deferred Sanctum Boss Reveal: works seamlessly across twin-boss sanctums (Korrath & Vyra, Seraphine & Morvath) and all final Sanctums!
+    const zoneBoss = this.layout.bossesByZone[this.currentZoneId];
+    const curZone = getZoneById(this.currentZoneId, this.layout);
+    const bossTriggerZ = curZone.northDoor ? 8 : -4;
     if (
-      this.currentZoneId === this.layout.bossZoneId &&
-      !this.bossDefeated &&
-      !this.bossAggroed &&
-      this.playerPos.z < -4
+      zoneBoss &&
+      !this.defeatedBossZones.has(this.currentZoneId) &&
+      !this.aggroedBossZones.has(this.currentZoneId) &&
+      this.playerPos.z < bossTriggerZ
     ) {
-      if (!this.bossSpawned) {
-        this.spawnBoss();
+      if (!this.spawnedBossZones.has(this.currentZoneId)) {
+        this.spawnBossForZone(zoneBoss, this.currentZoneId);
       }
       const boss = this.enemies.find((e) => e.kind === 'boss');
       if (boss) this.awakenBoss(boss);
@@ -5468,16 +5894,17 @@ export class SovereignEngine {
         e.rig.rightArm.rotation.x = -2.45 * raise - 0.35 * (1 - raise);
         e.rig.leftArm.rotation.x = -1.65 * raise;
         e.rig.bodyPivot.rotation.x = t < 0.55 ? -0.35 * raise : 0.62 * (t - 0.55) / 0.45;
+        const bAccent = this.activeZoneBoss?.accent ?? this.region.bossAccent;
         if (Math.random() < 0.55) {
-          this.spawnBurst(e.pos.x, e.rig.bodyPivot.position.y + 1.0, e.pos.z, this.region.bossAccent, 2, 2.8);
+          this.spawnBurst(e.pos.x, e.rig.bodyPivot.position.y + 1.0, e.pos.z, bAccent, 2, 2.8);
         }
         if (e.bossLeapTimer <= 0) {
           // Explosive landing impact!
           e.rig.bodyPivot.rotation.x = 0.25;
           e.attackCooldown = Math.min(e.attackCooldown, 0.75);
-          this.spawnShockwave(e.pos.x, e.pos.z, this.region.bossAccent, 0.8, 8.6, 0.52);
+          this.spawnShockwave(e.pos.x, e.pos.z, bAccent, 0.8, 8.6, 0.52);
           this.spawnShockwave(e.pos.x, e.pos.z, 0xf5be58, 0.5, 5.2, 0.36);
-          this.spawnBurst(e.pos.x, 0.9, e.pos.z, this.region.bossAccent, 26, 11.5);
+          this.spawnBurst(e.pos.x, 0.9, e.pos.z, bAccent, 26, 11.5);
           this.audio.playShockwave();
           this.shakeStrength = Math.max(this.shakeStrength, 0.68);
           if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) < 7.2) {
@@ -5495,6 +5922,7 @@ export class SovereignEngine {
         dist > e.attackRange * 0.82 &&
         dist < 29.0
       ) {
+        const bAccent = this.activeZoneBoss?.accent ?? this.region.bossAccent;
         e.bossSkillCd = e.bossPhase >= 3 ? 2.65 : 3.55;
         e.bossAttackPattern = (e.bossAttackPattern + 1) % 3;
         if (e.bossAttackPattern === 0 || (dist > 9.5 && Math.random() < 0.58)) {
@@ -5510,21 +5938,21 @@ export class SovereignEngine {
           this.clampToJourney(e.bossLeapTarget, e.radius + 0.6);
           e.bossLeapDuration = 0.72 + Math.min(0.28, leapDist * 0.012);
           e.bossLeapTimer = e.bossLeapDuration;
-          this.spawnShockwave(e.pos.x, e.pos.z, this.region.bossAccent, 0.6, 4.4, 0.3);
-          this.spawnBurst(e.pos.x, 1.0, e.pos.z, this.region.bossAccent, 16, 7.2);
+          this.spawnShockwave(e.pos.x, e.pos.z, bAccent, 0.6, 4.4, 0.3);
+          this.spawnBurst(e.pos.x, 1.0, e.pos.z, bAccent, 16, 7.2);
           this.spawnDelayedHazard(
             e.bossLeapTarget.x,
             e.bossLeapTarget.z,
             5.8,
             e.damage * 0.35,
             e.bossLeapDuration,
-            this.region.bossAccent,
+            bAccent,
           );
           continue;
         } else {
           // Fire signature kingdom boss ability from mid/long range!
           this.executeBossSignatureAttack(e, targetYaw, dist);
-          this.spawnShockwave(e.pos.x, e.pos.z, this.region.bossAccent, 0.5, 4.8, 0.34);
+          this.spawnShockwave(e.pos.x, e.pos.z, bAccent, 0.5, 4.8, 0.34);
         }
       }
 
@@ -6005,7 +6433,7 @@ export class SovereignEngine {
                   : e.kind === 'valkyrie'
                   ? 0xf0e0a2
                   : e.kind === 'boss'
-                  ? this.region.bossAccent
+                  ? this.activeZoneBoss?.accent ?? this.region.bossAccent
                   : 0xe84026;
               const ring = new THREE.Mesh(
                 new THREE.RingGeometry(rSize * 0.78, rSize, 28),
@@ -6348,6 +6776,36 @@ export class SovereignEngine {
     }
 
     if (rid === 'weeping_forest') {
+      const bKey = this.activeZoneBoss?.bossKey ?? 'vyra';
+      if (bKey === 'vyra') {
+        // Vyra the Blighted — Sovereign of Pestilence: Mire Surge, Spore Cyclone, Plague Pool Snare
+        if (pat === 0) {
+          this.spawnShockwave(e.pos.x, e.pos.z, 0x84d957, 1.0, 9.2, 0.54);
+          this.spawnBurst(e.pos.x, 1.6, e.pos.z, 0x72e864, 26, 8.8);
+          this.audio.playShockwave();
+          if (dist < 7.5) this.damagePlayer(e.damage * 1.15);
+        } else if (pat === 1) {
+          for (let i = 0; i < 12; i++) {
+            this.fireProjectile(e.pos, targetYaw + (i / 12) * Math.PI * 2, e.damage * 0.72, 0x84d957, 11.4);
+          }
+          this.spawnShockwave(e.pos.x, e.pos.z, 0x5ec27e, 0.8, 10.2, 0.58);
+        } else {
+          for (let i = 0; i < 4; i++) {
+            const ang = (i / 4) * Math.PI * 2 + this.elapsed;
+            this.spawnDelayedHazard(
+              this.playerPos.x + Math.cos(ang) * (i === 0 ? 0 : 4.6),
+              this.playerPos.z + Math.sin(ang) * (i === 0 ? 0 : 4.6),
+              4.0,
+              e.damage * 0.88,
+              0.9 + i * 0.14,
+              0x84d957,
+              true,
+              true,
+            );
+          }
+        }
+        return;
+      }
       // Korrath — Lantern Warden: Scythe Cleave, Blinding Lantern Nova, Snare Roots
       if (pat === 0) {
         this.spawnShockwave(e.pos.x, e.pos.z, 0x5ed4d4, 0.9, 6.8, 0.48);
@@ -6424,21 +6882,43 @@ export class SovereignEngine {
     }
 
     if (rid === 'pale_kingdom') {
-      // Seraphine — The Radiant Fallen: Diving Lance, Descending Lance Pillars, Feather-Blade Fan
+      const bKey = this.activeZoneBoss?.bossKey ?? 'morvath';
+      if (bKey === 'morvath') {
+        // Morvath the Entropic — Demon King of Ruin: Entropic Quake, Ash Obelisk Rain, Cracked Halo Barrage
+        if (pat === 0) {
+          this.spawnShockwave(e.pos.x, e.pos.z, 0xc2aa76, 1.0, 10.4, 0.58);
+          this.spawnShockwave(e.pos.x, e.pos.z, 0x7058a8, 0.6, 7.2, 0.44);
+          this.audio.playShockwave();
+          this.shakeStrength = Math.max(this.shakeStrength, 0.62);
+          if (dist < 8.2) this.damagePlayer(e.damage * 1.24);
+        } else if (pat === 1) {
+          for (let i = 0; i < 4; i++) {
+            const ox = this.playerPos.x + (i === 0 ? 0 : (Math.random() - 0.5) * 8.5);
+            const oz = this.playerPos.z + (i === 0 ? 0 : (Math.random() - 0.5) * 8.5);
+            this.spawnDelayedHazard(ox, oz, 3.8, e.damage * 1.04, 0.78 + i * 0.16, 0xc2aa76);
+          }
+        } else {
+          for (let p = -3; p <= 3; p++) {
+            this.fireProjectile(e.pos, targetYaw + p * 0.18, e.damage * 0.82, 0xd8c9a8, 15.0);
+          }
+        }
+        return;
+      }
+      // Seraphine — Arch-Inquisitor of the Pale Crusade: Diving Lance, Descending Lance Pillars, Feather-Blade Fan
       if (pat === 0) {
         e.vel.x += Math.sin(targetYaw) * 24.0;
         e.vel.z += Math.cos(targetYaw) * 24.0;
-        this.spawnShockwave(e.pos.x, e.pos.z, 0xfff0c2, 0.8, 7.0, 0.46);
+        this.spawnShockwave(e.pos.x, e.pos.z, 0xd8c9a8, 0.8, 7.0, 0.46);
         if (dist <= e.attackRange + 2.0) this.damagePlayer(e.damage * 1.18);
       } else if (pat === 1) {
         for (let i = 0; i < 4; i++) {
           const ox = this.playerPos.x + (i === 0 ? 0 : (Math.random() - 0.5) * 8.5);
           const oz = this.playerPos.z + (i === 0 ? 0 : (Math.random() - 0.5) * 8.5);
-          this.spawnDelayedHazard(ox, oz, 3.3, e.damage * 0.98, 0.72 + i * 0.16, 0xfff2c6);
+          this.spawnDelayedHazard(ox, oz, 3.3, e.damage * 0.98, 0.72 + i * 0.16, 0xd8c9a8);
         }
       } else {
         for (let p = -3; p <= 3; p++) {
-          this.fireProjectile(e.pos, targetYaw + p * 0.17, e.damage * 0.76, 0xf5e6b2, 16.0);
+          this.fireProjectile(e.pos, targetYaw + p * 0.17, e.damage * 0.76, 0xd8c9a8, 16.0);
         }
       }
       return;
@@ -7210,9 +7690,17 @@ export class SovereignEngine {
     );
 
     const nearbyDoor = this.getNearbyDoor(7.0);
+    const activeZoneBoss = this.layout.bossesByZone[this.currentZoneId];
+    const doorSealed =
+      !!nearbyDoor &&
+      nearbyDoor.side === 'north' &&
+      !!activeZoneBoss &&
+      !this.defeatedBossZones.has(this.currentZoneId);
     const doorPrompt =
       nearbyDoor && this.doorCooldown <= 0
-        ? `Press V · ${nearbyDoor.label}`
+        ? doorSealed
+          ? `Passage Sealed · Vanquish ${activeZoneBoss.name}`
+          : `Press V · ${nearbyDoor.label}`
         : '';
 
     const minimapEnemies: MinimapEntityDot[] = this.enemies.map((e) => ({
@@ -7313,18 +7801,18 @@ export class SovereignEngine {
       waveIndex: this.waveIndex,
       totalWaves: this.region.waves.length,
       enemiesRemaining: this.enemies.length,
-      bossActive: !!boss && this.bossAggroed,
-      bossName: boss ? boss.name : '',
-      bossTitle: this.region.bossTitle,
+      bossActive: !!boss && this.aggroedBossZones.has(this.currentZoneId),
+      bossName: boss ? boss.name : this.activeZoneBoss?.name ?? '',
+      bossTitle: this.activeZoneBoss?.title ?? this.region.bossTitle,
       bossHp: boss ? Math.max(0, Math.round(boss.hp)) : 0,
       bossHpGhost: boss ? Math.max(0, Math.round(this.bossHpGhost)) : 0,
       bossMaxHp: boss ? boss.maxHp : 1,
       bossPhaseIndex: boss ? boss.bossPhase : 0,
       bossPhaseLabel:
-        boss && this.region.isFinalBoss && this.region.phases
-          ? this.region.phases[boss.bossPhase]
-          : this.region.bossTitle,
-      bossIsFinal: !!this.region.isFinalBoss,
+        boss && this.activeZoneBoss?.isFinalBoss && this.activeZoneBoss.phases
+          ? this.activeZoneBoss.phases[boss.bossPhase] ?? this.activeZoneBoss.title
+          : this.activeZoneBoss?.title ?? this.region.bossTitle,
+      bossIsFinal: !!this.activeZoneBoss?.isFinalBoss,
       bossStaggered: !!boss && boss.staggerTimer > 0,
       sessionEssence: this.sessionEssence,
       sessionKills: this.sessionKills,

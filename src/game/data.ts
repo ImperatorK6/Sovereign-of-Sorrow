@@ -38,6 +38,8 @@ export const ASSETS = {
   enemyArcher: assetPath('enemy_archer_1797996272213.jpg'),
   enemyExorcist: assetPath('enemy_exorcist_1797996273506.jpg'),
   portraitSeraphine: assetPath('portrait_inquisitor_seraphine_1798195273686.jpg'),
+  portraitVaelor: assetPath('portrait_vaelor_1798196558449.jpg'),
+  portraitKorrath: assetPath('portrait_warden_korrath_1798198354818.jpg'),
   enemyKnight: assetPath('enemy_knight_1797996182631.jpg'),
   enemyBerserker: assetPath('enemy_berserker_1797996273189.jpg'),
   enemyWarden: assetPath('enemy_warden_1797996186808.jpg'),
@@ -90,6 +92,11 @@ export const ASSETS = {
   dyingAurex: assetPath('boss_dying_aurex_1798018594711.jpg'),
   dyingSeraphine: assetPath('boss_dying_seraphine_1798018595626.jpg'),
   dyingNyxara: assetPath('boss_dying_nyxara_1798018596204.jpg'),
+  dyingVyra: assetPath('boss_dying_vyra_1798198358163.jpg'),
+  dyingMorvath: assetPath('boss_dying_morvath_1798198356468.jpg'),
+  sceneKorrathChapel: assetPath('scene_korrath_chapel_1798198358173.jpg'),
+  sceneVyraCistern: assetPath('scene_vyra_cistern_1798198358296.jpg'),
+  sceneMorvathCathedral: assetPath('scene_morvath_cathedral_1798198357673.jpg'),
   storyPrologueBetrayal: assetPath('story_prologue_betrayal_1798126801282.jpg'),
   storyAct1AshenMarch: assetPath('story_act1_ashen_march_1798126801087.jpg'),
   storyAct2IronwoodHunt: assetPath('story_act2_ironwood_hunt_1798126802213.jpg'),
@@ -1804,7 +1811,7 @@ export const REGIONS: RegionDef[] = [
     groundBase: '#232028',
     groundAccent: '#393342',
     keyLightColor: 0xd9c2a3,
-    keyLightIntensity: 2.1,
+    keyLightIntensity: 1.42,
     hemiSky: 0x5c6882,
     hemiGround: 0x261d24,
     brazierColor: 0xff7b39,
@@ -1849,9 +1856,9 @@ export const REGIONS: RegionDef[] = [
     actLabel: 'Act I · The Fallen Crown',
     name: 'The Weeping Forest',
     kingdom: 'Kingdom of Pestilence Border',
-    subtitle: 'Cursed woods haunted by demon hunters',
-    bossName: 'Warden Korrath',
-    bossTitle: 'Commander of the Silver Stake',
+    subtitle: 'Twin boss fronts: Silver Stake Chapel & Plague Cistern',
+    bossName: 'Warden Korrath & Vyra',
+    bossTitle: 'Silver Stake Warden & Sovereign of Pestilence',
     bossHp: 16000,
     bossDamage: 24,
     bossScale: 1.38,
@@ -1866,7 +1873,7 @@ export const REGIONS: RegionDef[] = [
     groundBase: '#1b2422',
     groundAccent: '#2b3a36',
     keyLightColor: 0xb7d6d9,
-    keyLightIntensity: 1.85,
+    keyLightIntensity: 1.35,
     hemiSky: 0x5b8287,
     hemiGround: 0x161d19,
     brazierColor: 0x5ec2d4,
@@ -1890,8 +1897,8 @@ export const REGIONS: RegionDef[] = [
       },
       {
         type: 'sanctum',
-        name: 'Hollow Chapel',
-        subtitle: 'Stage III · Silver Stake Altar',
+        name: 'Sunken Plague Cistern',
+        subtitle: 'Stage III · Twin Boss Frontier',
         halfWidth: 24,
         halfLength: 24,
         enemies: { exorcist: 2, hound: 2 },
@@ -1903,7 +1910,7 @@ export const REGIONS: RegionDef[] = [
     ],
     mapPos: { x: 74, y: 59 },
     description:
-      'Mist-choked ironwoods where human exorcists, hounds, and crossbows stalk the border.',
+      'Mist-choked ironwoods split across two fortified boss chambers: break Warden Korrath at Lantern Chapel before descending to confront Vyra the Blighted in her Sunken Plague Cistern.',
   },
   {
     id: 'crimson_marches',
@@ -1928,7 +1935,7 @@ export const REGIONS: RegionDef[] = [
     groundBase: '#2c1816',
     groundAccent: '#4b231e',
     keyLightColor: 0xffa675,
-    keyLightIntensity: 2.35,
+    keyLightIntensity: 1.48,
     hemiSky: 0x99412f,
     hemiGround: 0x1d0b0a,
     brazierColor: 0xff4a24,
@@ -1990,7 +1997,7 @@ export const REGIONS: RegionDef[] = [
     groundBase: '#252229',
     groundAccent: '#3e3940',
     keyLightColor: 0xefd7a8,
-    keyLightIntensity: 2.2,
+    keyLightIntensity: 1.4,
     hemiSky: 0x73695e,
     hemiGround: 0x1a171c,
     brazierColor: 0xd9a84e,
@@ -2035,9 +2042,9 @@ export const REGIONS: RegionDef[] = [
     actLabel: 'Act III · The Seven Sovereigns',
     name: 'The Pale Kingdom',
     kingdom: 'Human Crusade & Ruin Front',
-    subtitle: 'Sanctified marble ruined by entropy',
-    bossName: 'Arch-Inquisitor Seraphine',
-    bossTitle: 'Scourge of the Ashen Court',
+    subtitle: 'Twin boss chambers: Sanctum of Ash & Cathedral of Entropy',
+    bossName: 'Seraphine & Morvath',
+    bossTitle: 'Arch-Inquisitor & Demon King of Ruin',
     bossHp: 35500,
     bossDamage: 38,
     bossScale: 1.5,
@@ -2046,16 +2053,16 @@ export const REGIONS: RegionDef[] = [
     recommendedLevel: 8,
     essenceReward: 500,
     fragmentName: 'Pale Halo',
-    skyColor: 0x1f1e22,
-    fogColor: 0x29272b,
+    skyColor: 0x1b1a1e,
+    fogColor: 0x222024,
     fogDensity: 0.022,
-    groundBase: '#272526',
-    groundAccent: '#403c3a',
-    keyLightColor: 0xe6dcc8,
-    keyLightIntensity: 1.58,
-    hemiSky: 0x736f68,
-    hemiGround: 0x1e1c1b,
-    brazierColor: 0xd4be88,
+    groundBase: '#232122',
+    groundAccent: '#383432',
+    keyLightColor: 0xd8cdb8,
+    keyLightIntensity: 1.24,
+    hemiSky: 0x66625c,
+    hemiGround: 0x1b1918,
+    brazierColor: 0xc2aa76,
     arenaRadius: 25,
     stages: [
       {
@@ -2076,8 +2083,8 @@ export const REGIONS: RegionDef[] = [
       },
       {
         type: 'sanctum',
-        name: 'Sanctum of Ash',
-        subtitle: 'Stage III · Cathedral Apse',
+        name: 'Cathedral of Entropy',
+        subtitle: 'Stage III · Twin Boss Sanctums',
         halfWidth: 25,
         halfLength: 25,
         enemies: { exorcist: 2, knight: 2 },
@@ -2089,7 +2096,7 @@ export const REGIONS: RegionDef[] = [
     ],
     mapPos: { x: 24, y: 68 },
     description:
-      'White stone cathedral ruins where human zealots forged an unholy pact with the Kingdom of Ruin.',
+      'Cracked white limestone cathedrals spanning two sequential boss sanctums: duel Arch-Inquisitor Seraphine in the Sanctum of Ash before passing through to strike down Morvath the Entropic in the Cathedral of Entropy.',
   },
   {
     id: 'obsidian_depths',
@@ -2114,7 +2121,7 @@ export const REGIONS: RegionDef[] = [
     groundBase: '#151326',
     groundAccent: '#2b2548',
     keyLightColor: 0x9fa8ff,
-    keyLightIntensity: 2.0,
+    keyLightIntensity: 1.38,
     hemiSky: 0x4b4280,
     hemiGround: 0x0e0b1a,
     brazierColor: 0x8f6bff,
@@ -2183,7 +2190,7 @@ export const REGIONS: RegionDef[] = [
     groundBase: '#201924',
     groundAccent: '#3d2a34',
     keyLightColor: 0xffd18c,
-    keyLightIntensity: 2.45,
+    keyLightIntensity: 1.48,
     hemiSky: 0x6b4152,
     hemiGround: 0x140d14,
     brazierColor: 0xe6a844,
@@ -2298,6 +2305,24 @@ export const DEMON_KING_LORE: DemonKingEntry[] = [
     lore: 'Cast down by a pact between jealous kings and the Imperial Court, he kept silence for a century until his blade drank again. His bloodline predates the seven crowns, binding grief and annihilation into a single vessel. Only six loyal retainers stayed beneath the ruined vault to watch the eclipse return.',
     quote: '“They mistook my silence for weakness. They will remember it as the silence before extinction.”',
     combatNote: 'Alternates between Sorrow siphons and Destruction armor-breaks before unleashing The Mourning Apocalypse.',
+  },
+  {
+    id: 'vaelor_betrayer',
+    name: 'Vaelor the Betrayer',
+    title: 'Usurper-Captain of the Ashen Throne',
+    kingdom: 'Kingdom of Sorrow',
+    domain: 'Treason & Usurped Steel',
+    status: 'Turncoat Vanguard',
+    origin: 'Former First-Captain of the Royal Bodyguard',
+    signatureWeapon: 'Pyre Cleaver, Scorched Basalt Greatblade',
+    personality: 'Cynical, ambitious, ruthless behind borrowed crown steel',
+    betrayalRole: 'Unbarred the western sanctuary gates during the Night of Seven Knives',
+    weakness: 'Leaves his guard open after dashing horned cleaves',
+    accent: '#c8382b',
+    portraitSrc: ASSETS.portraitVaelor,
+    lore: 'Once entrusted with the keys to your inner throne chamber, Vaelor traded ancestral loyalty for Aurex’s bullion and a puppet seat atop the Kingdom of Sorrow. Clad in scorched crimson armor with broken sovereign horns, he rules the capital as an iron garrison until you return to collect his neck.',
+    quote: '“A quiet king forfeits his crown to the captain holding the sword!”',
+    combatNote: 'Dashes rapidly across the octagon ring with ember cleaves; parry his lunge and break his stance.',
   },
   {
     id: 'malakor',
@@ -2444,6 +2469,20 @@ export interface BestiaryEntry {
 export const BESTIARY_LORE: BestiaryEntry[] = [
   // Kingdom I: The Ashen Throne (Kingdom of Sorrow — Betrayed Traitors)
   {
+    id: 'vaelor_the_betrayer',
+    kind: 'boss',
+    portraitSrc: ASSETS.portraitVaelor,
+    name: 'Vaelor the Betrayer',
+    title: 'Usurper-Captain · Kingdom I Boss',
+    tier: 'Boss',
+    habitat: 'The Ashen Throne',
+    accent: '#c8382b',
+    description:
+      'Former First-Captain of your royal guard who sold the Ashen Gates for Imperial gold. Clad in dark crimson plate and jagged sovereign horns, he commands traitor steel from your stolen dais.',
+    tactic:
+      'Guard or sidestep his fiery cleave dashes, then punish his recovery with heavy poise breaks.',
+  },
+  {
     kind: 'thrall',
     name: 'Hollow Thrall',
     title: 'Shackled Garrison Corpse',
@@ -2485,6 +2524,20 @@ export const BESTIARY_LORE: BestiaryEntry[] = [
   },
 
   // Kingdom II: The Weeping Forest (Border of Pestilence)
+  {
+    id: 'warden_korrath',
+    kind: 'boss',
+    portraitSrc: ASSETS.portraitKorrath,
+    name: 'Warden Korrath',
+    title: 'Commander of the Silver Stake · Kingdom II Boss',
+    tier: 'Boss',
+    habitat: 'The Weeping Forest (Lantern Chapel)',
+    accent: '#5ec2d4',
+    description:
+      'Grim witch-hunter commander guarding the Lantern Chapel with silver-caged plague lamps and notched ironwood stakes, unaware his own lanterns spread Vyra’s green spores.',
+    tactic:
+      'Circle past his plunging stake leap and shatter his lantern ward during recovery before stepping down to the Sunken Plague Cistern.',
+  },
   {
     kind: 'hound',
     name: 'Blight Hound',
@@ -2940,119 +2993,697 @@ export interface WeaponStrengthProfile {
   fullLore: string;
 }
 
+interface UniqueWeaponOverride {
+  element: WeaponStrengthProfile['element'];
+  dmgBonus: number;
+  critBonus: number;
+  staggerBonus: number;
+  lifestealPct: number;
+  rmbName: string;
+  rmbDescription: string;
+  statusDescription: string;
+  fullLore: string;
+}
+
+const ELEMENT_META: Record<
+  WeaponStrengthProfile['element'],
+  { color: number; hex: string; label: string }
+> = {
+  fire: { color: 0xff7a24, hex: '#ff7a24', label: 'BURN' },
+  ice: { color: 0x7fd8ff, hex: '#7fd8ff', label: 'FROST' },
+  lightning: { color: 0xffe96e, hex: '#ffe96e', label: 'SHOCK' },
+  poison: { color: 0x78e86e, hex: '#78e86e', label: 'POISON' },
+  bleed: { color: 0xd92638, hex: '#d92638', label: 'BLEED' },
+  root: { color: 0x5fd49a, hex: '#5fd49a', label: 'ROOTED' },
+  void: { color: 0xb47bff, hex: '#b47bff', label: 'VOID' },
+  holy: { color: 0xf5d678, hex: '#f5d678', label: 'SMITE' },
+  wind: { color: 0x9ef0e8, hex: '#9ef0e8', label: 'GALE' },
+};
+
+const WEAPON_UNIQUE_PROFILES: Record<WeaponId, UniqueWeaponOverride> = {
+  griefbringer: {
+    element: 'void',
+    dmgBonus: 1.12,
+    critBonus: 0.1,
+    staggerBonus: 1.2,
+    lifestealPct: 0.04,
+    rmbName: 'Eclipse Judgment',
+    rmbDescription: 'Cleaves forward with a dual Sorrow-and-Ruin crescent wave that shatters enemy shields, harvests extra essence, and siphons life.',
+    statusDescription: 'Inflicts Eclipse Curse: erodes enemy poise while draining 4% damage back as Sovereign vitality.',
+    fullLore: 'The ancestral heirloom of the Kingdom of Sorrow reacts directly to its wielder’s stance—weaving chill mourning mist in Sorrow form and crushing armor in Ruin. Each reclaimed shard reawakens another inscription along its fuller.',
+  },
+  ashfangs: {
+    element: 'bleed',
+    dmgBonus: 1.06,
+    critBonus: 0.2,
+    staggerBonus: 0.96,
+    lifestealPct: 0.05,
+    rmbName: 'Ash Shadowstep',
+    rmbDescription: 'Dashes swiftly forward in a scissor-cross flurry of twin blades, carving high-crit arterial bleeds through clustered guards.',
+    statusDescription: 'Inflicts Twin Bleed: +20% critical strike chance, rapid hemorrhage ticks, and 5% lifesteal.',
+    fullLore: 'Tempered from shattered palace portcullis iron after the betrayal, the Ashfangs are weighed to vanish inside a single wrist turn—leaving twin red seams across breastplates before the enemy blade finishes falling.',
+  },
+  ruinbreaker: {
+    element: 'fire',
+    dmgBonus: 1.22,
+    critBonus: 0.06,
+    staggerBonus: 1.42,
+    lifestealPct: 0,
+    rmbName: 'Shatter Guillotine',
+    rmbDescription: 'Brings the ember-veined axe head down in a crushing molten cleave that splits active tower shields and ignites survivors.',
+    statusDescription: 'Inflicts Searing Burn: +22% strike damage and massive +42% shield-shattering poise pressure.',
+    fullLore: 'Carried by the headsmen of the Crimson Marches before Vaelor bought their silence, Ruinbreaker retains furnace heat inside its chipped notches, melting shields on impact.',
+  },
+  mourning_edge: {
+    element: 'void',
+    dmgBonus: 1.1,
+    critBonus: 0.12,
+    staggerBonus: 1.14,
+    lifestealPct: 0.05,
+    rmbName: "Reaper's Weep",
+    rmbDescription: 'Sweeps a wide 360° vacuum crescent around you that pulls surrounding foes inward and drains massive Sorrow.',
+    statusDescription: 'Inflicts Void Tether: yanks minor enemies toward the blade and steals 5% HP on every reap.',
+    fullLore: 'Dipped for forty nights in the obsidian tears beneath the Citadel, its crescent edge hums whenever enemies crowd near—turning despair into a tangible Undertow.',
+  },
+  cataclysm_maul: {
+    element: 'fire',
+    dmgBonus: 1.24,
+    critBonus: 0.04,
+    staggerBonus: 1.52,
+    lifestealPct: 0,
+    rmbName: 'Tectonic Rupture',
+    rmbDescription: 'Slams both faces into the flagstones twice, erupting twin volcanic shockwave rings that flatten guards and stagger bosses.',
+    statusDescription: 'Inflicts Magma Scorch: +24% strike impact and unmatched +52% stagger force.',
+    fullLore: 'A slab of unrefined caldera iron bolted to an oak core. Even blocked blows buckle knees beneath the sheer kinetic quake of its descent.',
+  },
+  hollow_fists: {
+    element: 'lightning',
+    dmgBonus: 1.12,
+    critBonus: 0.16,
+    staggerBonus: 1.3,
+    lifestealPct: 0.02,
+    rmbName: 'Sovereign Haymaker',
+    rmbDescription: 'Closes the gap with a roaring thunder-charged uppercut burst that discharges lightning shockwaves through adjacent enemies.',
+    statusDescription: 'Inflicts Arc Shock: interrupts casts instantly, shocks nearby packs, and grants +16% crit.',
+    fullLore: 'Spiked knuckles forged to match the Forsaken Sovereign’s unarmed grip—channeling raw crackling fury directly through bone and plate alike.',
+  },
+  thronepiercer: {
+    element: 'holy',
+    dmgBonus: 1.15,
+    critBonus: 0.14,
+    staggerBonus: 1.26,
+    lifestealPct: 0.02,
+    rmbName: 'Regicide Skewer',
+    rmbDescription: 'Launches an extended golden polearm thrust across 7 meters, piercing lined ranks and exploding in a judgment halo.',
+    statusDescription: 'Inflicts Royal Smite: punishes unholy armor with radiant bursts and pierces stacked shields.',
+    fullLore: 'Once lowered only in salute before the Ashen Throne, its eight-foot shaft keeps traitors impaled beyond arm’s reach.',
+  },
+  soul_katana: {
+    element: 'wind',
+    dmgBonus: 1.14,
+    critBonus: 0.24,
+    staggerBonus: 1.06,
+    lifestealPct: 0.02,
+    rmbName: 'Flash Iaido',
+    rmbDescription: 'Sheathes and blinks instantly through foes in a blinding razor line, slicing every enemy along your dash path.',
+    statusDescription: 'Inflicts Severing Gale: +24% critical rate and instantaneous razor-wind follow-through.',
+    fullLore: 'Obsidian folded a thousand times until its fuller drank moonlight. No wind blows in its wake—only a delayed chorus of parted steel.',
+  },
+  plague_halberd: {
+    element: 'poison',
+    dmgBonus: 1.08,
+    critBonus: 0.06,
+    staggerBonus: 1.22,
+    lifestealPct: 0.04,
+    rmbName: 'Bile Tempest',
+    rmbDescription: 'Spins the beaked halberd in a wide toxic gale, drenching all nearby enemies in corrosive cistern venom.',
+    statusDescription: 'Inflicts Cistern Blight: stacks lethal poison ticks and restores 4% HP from festering wounds.',
+    fullLore: 'Torn from the hands of Vyra’s vanguard captains, its hollow beak leaks bright teal toxin whenever swung at full momentum.',
+  },
+  chain_whip: {
+    element: 'root',
+    dmgBonus: 1.08,
+    critBonus: 0.08,
+    staggerBonus: 1.38,
+    lifestealPct: 0,
+    rmbName: 'Fetter Lash',
+    rmbDescription: 'Snaps a sweeping gilded chain arc across the front line, binding targets in spectral shackles and yanking packs inward.',
+    statusDescription: 'Inflicts Iron Shackle: pins enemy footwork in place and delivers +38% posture break.',
+    fullLore: 'Forged from Aurex’s own senate judgment links; each barbed link still carries the weight of binding decrees.',
+  },
+  dusk_claymore: {
+    element: 'void',
+    dmgBonus: 1.16,
+    critBonus: 0.12,
+    staggerBonus: 1.28,
+    lifestealPct: 0.03,
+    rmbName: 'Dusk Flamberge',
+    rmbDescription: 'Unleashes an undulating twilight sword-wave followed immediately by an echoing void aftershock slash.',
+    statusDescription: 'Inflicts Dusk Echo: deals secondary void resonance bursts after serrated hits.',
+    fullLore: 'Its flame-waved edge saws ragged channels through armor while trailing ribbons of condensed twilight.',
+  },
+  cinder_cleaver: {
+    element: 'fire',
+    dmgBonus: 1.22,
+    critBonus: 0.08,
+    staggerBonus: 1.4,
+    lifestealPct: 0,
+    rmbName: 'Magma Cleave',
+    rmbDescription: 'Drives the volcanic basalt blade down to erupt three diverging fire-bolts and a searing floor blast.',
+    statusDescription: 'Inflicts Volcanic Burn: +22% strike damage and three-way ember eruptions.',
+    fullLore: 'Quenched in molten ironwood ash rather than water, leaving live fissures glowing permanently along its bevel.',
+  },
+  seraph_rapier: {
+    element: 'holy',
+    dmgBonus: 1.12,
+    critBonus: 0.22,
+    staggerBonus: 1.05,
+    lifestealPct: 0.04,
+    rmbName: 'Rose Flurry',
+    rmbDescription: 'Pierces forward in five blinding rapier lunges culminating in a golden smite detonation.',
+    statusDescription: 'Inflicts Judgment Mark: +22% critical precision and 4% life recovery per thrust.',
+    fullLore: 'Borne by duelists of the forgotten court; every gold-ribbed thrust threads cleanly between cuirass seams.',
+  },
+  eclipse_bow: {
+    element: 'void',
+    dmgBonus: 1.12,
+    critBonus: 0.14,
+    staggerBonus: 1.05,
+    lifestealPct: 0.02,
+    rmbName: 'Eclipse Rain',
+    rmbDescription: 'Draws seven shadow-feathered eclipse arrows into a piercing 52° fan that curses distant ranks.',
+    statusDescription: 'Inflicts Shadow Pin: erodes enemy defenses at range while fueling rapid Sorrow recovery.',
+    fullLore: 'Strung with woven abyssal tendon that whispers when drawn to the ear, firing bolts impervious to wind.',
+  },
+  obsidian_arbalest: {
+    element: 'fire',
+    dmgBonus: 1.18,
+    critBonus: 0.1,
+    staggerBonus: 1.36,
+    lifestealPct: 0,
+    rmbName: 'Siege Volley',
+    rmbDescription: 'Fires a trio of red-hot iron siege bolts that detonate shields on impact with volcanic concussion.',
+    statusDescription: 'Inflicts Explosive Burn: heavy armor penetration and searing ember damage-over-time.',
+    fullLore: 'Cranked with twin obsidian windlasses capable of driving foot-long iron spikes cleanly through fortress oak.',
+  },
+  abyssal_scepter: {
+    element: 'void',
+    dmgBonus: 1.16,
+    critBonus: 0.12,
+    staggerBonus: 1.15,
+    lifestealPct: 0.04,
+    rmbName: 'Singularity',
+    rmbDescription: 'Launches an unstable black star core that tugs enemies toward its center before imploding in violet shock.',
+    statusDescription: 'Inflicts Gravity Curse: compresses crowds and restores 4% Sovereign health on hit.',
+    fullLore: 'Crowned with a splintered monolith shard older than Hell’s foundations, bending space around each incantation.',
+  },
+  phantom_chakram: {
+    element: 'ice',
+    dmgBonus: 1.1,
+    critBonus: 0.16,
+    staggerBonus: 1.12,
+    lifestealPct: 0,
+    rmbName: 'Twin Orbit',
+    rmbDescription: 'Hurls twin frost-rimmed Moonrings that curve wide across enemies, freezing them on impact before boomerang return.',
+    statusDescription: 'Inflicts Hoarfrost: chills enemy stride by 50% and slices twice on outward and return arcs.',
+    fullLore: 'Forged under freezing cavern skylights, these crescent rings leave shimmering frost trails as they fly free of your grip.',
+  },
+  ashen_handcannon: {
+    element: 'fire',
+    dmgBonus: 1.24,
+    critBonus: 0.08,
+    staggerBonus: 1.56,
+    lifestealPct: 0,
+    rmbName: 'Executioner Shell',
+    rmbDescription: 'Discharges a colossal molten siege slug that blasts targets backward and bursts in a roaring shock ring.',
+    statusDescription: 'Inflicts Siege Blast: massive knockback, +24% strike power, and intense thermal burn.',
+    fullLore: 'Cast in gilded fortress bronze to execute armored traitors from twenty paces.',
+  },
+  requiem_harp: {
+    element: 'holy',
+    dmgBonus: 1.1,
+    critBonus: 0.12,
+    staggerBonus: 1.12,
+    lifestealPct: 0.06,
+    rmbName: 'Funeral Choir',
+    rmbDescription: 'Strums five sweeping harmonic bolts of golden light that pierce formations and mend your own wounds.',
+    statusDescription: 'Inflicts Dirge Smite: radiant bursts restore 6% health and replenish deep Sorrow.',
+    fullLore: 'Strung with gilded court wire that resonates with the mourning cries of the fallen kingdom.',
+  },
+  iron_glaive: {
+    element: 'wind',
+    dmgBonus: 1.12,
+    critBonus: 0.16,
+    staggerBonus: 1.2,
+    lifestealPct: 0,
+    rmbName: 'Cavalry Whirl',
+    rmbDescription: 'Sweeps the crescent polearm into a forward dash-whirl that throws three razor wind crescents downrange.',
+    statusDescription: 'Inflicts Gale Slash: blistering combo flow with +16% crit and forward wind projectiles.',
+    fullLore: 'Balanced for sweeping viaduct charges, cleaving footmen aside while launching sharpened gusts ahead.',
+  },
+  eclipse_twinaxes: {
+    element: 'bleed',
+    dmgBonus: 1.18,
+    critBonus: 0.18,
+    staggerBonus: 1.32,
+    lifestealPct: 0.04,
+    rmbName: 'Berserker Cross',
+    rmbDescription: 'Leaps forward to scissor both jagged hatchets in an explosive crimson X-chop, causing severe hemorrhage.',
+    statusDescription: 'Inflicts Sundering Bleed: heavy multi-hit hemorrhage and +32% posture break.',
+    fullLore: 'Carved from chipped volcanic basalt and notched to catch and tear chainmail on every backswing.',
+  },
+  starfall_lance: {
+    element: 'holy',
+    dmgBonus: 1.2,
+    critBonus: 0.12,
+    staggerBonus: 1.44,
+    lifestealPct: 0.02,
+    rmbName: 'Meteor Charge',
+    rmbDescription: 'Sprints ahead behind a blazing golden lance barrier, impaling every enemy in line and bursting at the end.',
+    statusDescription: 'Inflicts Radiant Lance: extreme reach piercing smite with +44% guard shatter.',
+    fullLore: 'Reclaimed from the Imperial Vanguard’s honor vault, its spiral flutes whine like falling stars during a full charge.',
+  },
+  blood_crossbow: {
+    element: 'bleed',
+    dmgBonus: 1.08,
+    critBonus: 0.2,
+    staggerBonus: 1.04,
+    lifestealPct: 0.05,
+    rmbName: 'Crimson Hail',
+    rmbDescription: 'Cranks the clockwork drum into overdrive, unleashing a relentless 6-bolt blood-needle volley.',
+    statusDescription: 'Inflicts Rapid Hemorrhage: stacks deep bleed dots while siphoning 5% vitality per bolt.',
+    fullLore: 'Lacquered repeating bolts housed in a revolving iron drum allow nonstop pressure against fleeing casters.',
+  },
+  storm_orb: {
+    element: 'lightning',
+    dmgBonus: 1.16,
+    critBonus: 0.16,
+    staggerBonus: 1.28,
+    lifestealPct: 0,
+    rmbName: 'Chain Tempest',
+    rmbDescription: 'Overloads the astrolabe to fire a rolling ball-lightning storm that arcs forks of voltage across nearby enemies.',
+    statusDescription: 'Inflicts Chain Shock: interrupts channeling and arcs voltage between clustered hostiles.',
+    fullLore: 'A rotating brass cage imprisoning trapped abyssal thunder that leaps hungrily toward iron armor.',
+  },
+  soul_flintlock: {
+    element: 'wind',
+    dmgBonus: 1.14,
+    critBonus: 0.22,
+    staggerBonus: 1.16,
+    lifestealPct: 0,
+    rmbName: 'Deadeye Barrage',
+    rmbDescription: 'Fires six rapid alternating pistol shots in a crisp fanned volley with heightened critical lethality.',
+    statusDescription: 'Inflicts Gale Shot: +22% crit precision and whistling high-velocity twin-barrel pressure.',
+    fullLore: 'Matched silver-inlaid dueling flintlocks chambered with compressed ash-essence for instantaneous draw speed.',
+  },
+  nightmare_claws: {
+    element: 'bleed',
+    dmgBonus: 1.1,
+    critBonus: 0.24,
+    staggerBonus: 1.08,
+    lifestealPct: 0.06,
+    rmbName: 'Feral Shred',
+    rmbDescription: 'Pounces in a triple-rending talon burst that sends razor blood-crescents forward while drinking 6% HP.',
+    statusDescription: 'Inflicts Predatory Rend: blistering +24% crit chance, deep bleeds, and 6% lifesteal.',
+    fullLore: 'Ten forearm-grafted obsidian hooks built to shred leather and arteries at blinding close-quarters tempo.',
+  },
+  seraph_fan: {
+    element: 'wind',
+    dmgBonus: 1.08,
+    critBonus: 0.2,
+    staggerBonus: 1.12,
+    lifestealPct: 0,
+    rmbName: 'Tempest Snap',
+    rmbDescription: 'Snaps both iron ribs open to launch twin sweeping crescent gale blades that push advancing foes back.',
+    statusDescription: 'Inflicts Razor Zephyr: rapid wind arcs, +20% crit rate, and clean crowd knockback.',
+    fullLore: 'Blackened folding steel ribs tipped with crescent moon-silver, hiding hurricane force inside a courtier’s gesture.',
+  },
+  blight_censer: {
+    element: 'poison',
+    dmgBonus: 1.14,
+    critBonus: 0.06,
+    staggerBonus: 1.48,
+    lifestealPct: 0.04,
+    rmbName: 'Miasma Toll',
+    rmbDescription: 'Slams the chained bronze burner down, shattering posture and erupting four toxic spore bolts outward.',
+    statusDescription: 'Inflicts Plague Fume: +48% stagger force, heavy corrosive poison, and 4% health drain.',
+    fullLore: 'A heavy cathedral incense sphere overflowing with pale teal soul-ash that rots iron from the inside out.',
+  },
+  void_kusarigama: {
+    element: 'root',
+    dmgBonus: 1.12,
+    critBonus: 0.14,
+    staggerBonus: 1.32,
+    lifestealPct: 0.03,
+    rmbName: 'Phantom Hook',
+    rmbDescription: 'Flings the weighted obsidian plumb to bind and yank distant enemies into range, immediately reaping with the sickle.',
+    statusDescription: 'Inflicts Shadow Snare: roots enemies in place, pulls them into melee arc, and siphons 3% HP.',
+    fullLore: 'Linked across six feet of blackened chain, uniting mid-range hook control with brutal crescent harvesting.',
+  },
+  spine_greatbow: {
+    element: 'root',
+    dmgBonus: 1.2,
+    critBonus: 0.12,
+    staggerBonus: 1.54,
+    lifestealPct: 0,
+    rmbName: 'Dragonbane Rail',
+    rmbDescription: 'Anchors the bone stave to loose a colossal piercing rib-lance that pins and skewers entire lines.',
+    statusDescription: 'Inflicts Bone Pin: extreme piercing stagger (+54%) that nails targets in spectral splinters.',
+    fullLore: 'Carved from the fused vertebrae of an abyssal wyrm; firing it sounds like breaking cathedral timbers.',
+  },
+  solar_javelin: {
+    element: 'holy',
+    dmgBonus: 1.16,
+    critBonus: 0.14,
+    staggerBonus: 1.34,
+    lifestealPct: 0.02,
+    rmbName: 'Sunfall Rain',
+    rmbDescription: 'Hurls three gilded eclipse spears upward that rain blazing golden smite strikes across the target zone.',
+    statusDescription: 'Inflicts Solar Smite: piercing ranged judgment built to drop airborne Valkyries and Gargoyles.',
+    fullLore: 'Matched war javelins etched with eclipse calligraphy that scream down from above like falling spears of dawn.',
+  },
+  blood_scythe: {
+    element: 'bleed',
+    dmgBonus: 1.18,
+    critBonus: 0.18,
+    staggerBonus: 1.3,
+    lifestealPct: 0.08,
+    rmbName: 'Crimson Harvest',
+    rmbDescription: 'Carves an enormous blood-red crescent arc across 6 meters that ruptures wounds and steals 8% life.',
+    statusDescription: 'Inflicts Sanguine Reap: massive hemorrhage ticks paired with unmatched 8% lifesteal.',
+    fullLore: 'Forged from weeping prison iron, drinking crimson essence directly into the Sovereign’s cracked ribs.',
+  },
+  iron_tonfa: {
+    element: 'lightning',
+    dmgBonus: 1.1,
+    critBonus: 0.14,
+    staggerBonus: 1.44,
+    lifestealPct: 0,
+    rmbName: 'Bastion Breaker',
+    rmbDescription: 'Drives twin spinning forearm rams forward in a lightning shock-punch that breaks guarded shields instantly.',
+    statusDescription: 'Inflicts Concussive Shock: ultra-fast +44% poise shredding strikes.',
+    fullLore: 'Armored steel elbow-flanges crafted to parry greatswords with one wrist and shatter ribs with the other.',
+  },
+  eclipse_trident: {
+    element: 'ice',
+    dmgBonus: 1.16,
+    critBonus: 0.12,
+    staggerBonus: 1.36,
+    lifestealPct: 0,
+    rmbName: 'Tidal Impale',
+    rmbDescription: 'Thrusts forward to unleash three rushing frost-tide crescent prongs that chill and drive back enemies.',
+    statusDescription: 'Inflicts Abyssal Frost: freezes movement tempo while piercing targets across long reach.',
+    fullLore: 'Dragged from frozen ocean trenches beneath the Abyss, humming with deep glacial pressure.',
+  },
+  cinder_brazier: {
+    element: 'fire',
+    dmgBonus: 1.18,
+    critBonus: 0.08,
+    staggerBonus: 1.18,
+    lifestealPct: 0,
+    rmbName: 'Hellfire Surge',
+    rmbDescription: 'Expels a roaring 9-ember furnace cone that blankets crowds and circling flyers in relentless burn.',
+    statusDescription: 'Inflicts Inferno Blaze: wide-cone continuous searing fire across dense squads.',
+    fullLore: 'A caged gauntlet hearth stoked with immortal brimstone, roasting every shadow within twenty paces.',
+  },
+  astral_blades: {
+    element: 'wind',
+    dmgBonus: 1.15,
+    critBonus: 0.2,
+    staggerBonus: 1.16,
+    lifestealPct: 0.02,
+    rmbName: 'Star-Ring Vortex',
+    rmbDescription: 'Launches four spinning violet saw-rings that fan out in wide sweeping boomerang circles before returning.',
+    statusDescription: 'Inflicts Astral Gale: blistering +20% crit speed with double-pass piercing blades.',
+    fullLore: 'Twin moon-iron discs suspended effortlessly beside your wrists, slicing cleanly through shields on orbit and return.',
+  },
+  thorn_whip: {
+    element: 'root',
+    dmgBonus: 1.12,
+    critBonus: 0.1,
+    staggerBonus: 1.34,
+    lifestealPct: 0.04,
+    rmbName: 'Bramble Snare',
+    rmbDescription: 'Whips a colossal spiral of living briars that pins surrounding enemies to the stone and drains poison life.',
+    statusDescription: 'Inflicts Thorn Root: snares enemy movement while seeping corrosive sap and 4% lifesteal.',
+    fullLore: 'Torn alive from the Weeping Forest’s man-eating flora; its weeping thorns still twitch toward warm blood.',
+  },
+  grave_anchor: {
+    element: 'ice',
+    dmgBonus: 1.24,
+    critBonus: 0.06,
+    staggerBonus: 1.65,
+    lifestealPct: 0,
+    rmbName: 'Trench Drop',
+    rmbDescription: 'Slams the sunken dreadnought anchor onto stone, bursting a freezing shockwave ring that crushes posture.',
+    statusDescription: 'Inflicts Crushing Rime: game-highest +65% stagger power combined with chilling slow.',
+    fullLore: 'Two hundred pounds of barnacled black iron hauled from sunken shipyards—impossible to block cleanly.',
+  },
+  eclipse_halberd: {
+    element: 'fire',
+    dmgBonus: 1.2,
+    critBonus: 0.14,
+    staggerBonus: 1.42,
+    lifestealPct: 0,
+    rmbName: 'Solar Crescent',
+    rmbDescription: 'Sweeps the solar pole-axe into a roaring overhead fire-ring wave that cleaves far down the corridor.',
+    statusDescription: 'Inflicts Solar Burn: wide sweeping fire crescents and punishing +42% armor break.',
+    fullLore: 'Built around a captive solar ring, blending regal polearm distance with blistering sunfire impact.',
+  },
+  bone_shotgun: {
+    element: 'bleed',
+    dmgBonus: 1.2,
+    critBonus: 0.16,
+    staggerBonus: 1.46,
+    lifestealPct: 0.03,
+    rmbName: 'Dragonsbreath',
+    rmbDescription: 'Unloads ten jagged marrow-shards and crimson sparks in a deafening close-quarters blast cone.',
+    statusDescription: 'Inflicts Marrow Shrapnel: devastating point-blank bleed & +46% stagger force.',
+    fullLore: 'Flared dragon-jaw blunderbuss stuffed with splintered femurs that turn armored rushes into red mist.',
+  },
+  soul_lance_rail: {
+    element: 'lightning',
+    dmgBonus: 1.26,
+    critBonus: 0.18,
+    staggerBonus: 1.56,
+    lifestealPct: 0,
+    rmbName: 'Railbeam',
+    rmbDescription: 'Discharges an instantaneous supersonic amethyst shock-beam that skewers every target in a straight line.',
+    statusDescription: 'Inflicts Astral Overload: instant piercing shock-line with +26% damage and +56% stagger.',
+    fullLore: 'A trapped star core housed between obsidian mirror-rails, collapsing distance to zero in a crack of thunder.',
+  },
+  ribcage_flail: {
+    element: 'root',
+    dmgBonus: 1.18,
+    critBonus: 0.1,
+    staggerBonus: 1.5,
+    lifestealPct: 0.03,
+    rmbName: 'Cyclone',
+    rmbDescription: 'Whirls the chained skull pendulum in a full 360° bone cyclone, rattling shields loose and binding nearby packs.',
+    statusDescription: 'Inflicts Marrow Snare: circular whirlwind poise shatter (+50%) that pins survivors.',
+    fullLore: 'Vertebrae bound in black iron swinging a screaming skull filled with boiling mercury marrow.',
+  },
+  clockwork_saw: {
+    element: 'lightning',
+    dmgBonus: 1.2,
+    critBonus: 0.18,
+    staggerBonus: 1.32,
+    lifestealPct: 0,
+    rmbName: 'Overdrive',
+    rmbDescription: 'Revs the toothed escapement wheel into a charging buzz-dash that sprays electrified shrapnel forward.',
+    statusDescription: 'Inflicts Arc Shred: sustained high-RPM shock ticks and ferocious armor grinding.',
+    fullLore: 'A stolen citadel clocktower escapement forged into a screeching serrated wheel of whistling brass.',
+  },
+  parasite_symbiote: {
+    element: 'poison',
+    dmgBonus: 1.14,
+    critBonus: 0.14,
+    staggerBonus: 1.16,
+    lifestealPct: 0.09,
+    rmbName: 'Siphon',
+    rmbDescription: 'Unleashes three whipping leviathan nerve lashes that feast on nearby foes, stealing 9% vitality directly.',
+    statusDescription: 'Inflicts Parasitic Drain: corrosive venom stacks paired with supreme 9% life siphon.',
+    fullLore: 'Blinking dozens of amber eyes along your gauntlet, this grafted nerve remembers the taste of demon blood.',
+  },
+  organ_pipe_cannon: {
+    element: 'holy',
+    dmgBonus: 1.2,
+    critBonus: 0.12,
+    staggerBonus: 1.5,
+    lifestealPct: 0.03,
+    rmbName: 'Crescendo',
+    rmbDescription: 'Sounds five resonant cathedral acoustic shock-rings that cleave armor, crack guards, and heal slightly.',
+    statusDescription: 'Inflicts Harmonic Smite: booming wide-ring shockwaves with +50% stagger.',
+    fullLore: 'Five shoulder-mounted brass cathedral pipes tuned to a cursed funeral chord that shakes armor off the bone.',
+  },
+  prism_kaleidoscope: {
+    element: 'ice',
+    dmgBonus: 1.16,
+    critBonus: 0.18,
+    staggerBonus: 1.18,
+    lifestealPct: 0,
+    rmbName: 'Starburst',
+    rmbDescription: 'Splits sorrow through the mirror lens into eight dazzling frost-prism bolts fanning widely across the arena.',
+    statusDescription: 'Inflicts Prismatic Frost: slows packs across huge coverage while piercing guards.',
+    fullLore: 'An astrolabe framing a fractured diamond eye that refracts one drop of essence into a glacial volley.',
+  },
+  swarm_urn: {
+    element: 'poison',
+    dmgBonus: 1.12,
+    critBonus: 0.1,
+    staggerBonus: 1.12,
+    lifestealPct: 0.06,
+    rmbName: 'Plague',
+    rmbDescription: 'Uncorks ten starving jade bone-moths that curve aggressively to devour locked and fleeing enemies.',
+    statusDescription: 'Inflicts Swarm Blight: relentless homing poison moths restoring 6% health on feed.',
+    fullLore: 'Sealed beneath seven wax wards until the Sovereign snaps its bronze lid open to feed the swarm.',
+  },
+  astral_spellsword: {
+    element: 'ice',
+    dmgBonus: 1.18,
+    critBonus: 0.18,
+    staggerBonus: 1.24,
+    lifestealPct: 0.02,
+    rmbName: 'Moonwave',
+    rmbDescription: 'Cross-slashes the air to launch twin overlapping crescent frost-moon arcs that bisect entire enemy lanes.',
+    statusDescription: 'Inflicts Lunar Frost: freezing wide sword-waves with +18% critical edge.',
+    fullLore: 'Hammered from fallen starlight silver; every draw leaves a humming slice of frozen moonbeam hanging in air.',
+  },
+  sovereign_arsenal: {
+    element: 'holy',
+    dmgBonus: 1.22,
+    critBonus: 0.16,
+    staggerBonus: 1.38,
+    lifestealPct: 0.03,
+    rmbName: 'Gate of Crowns',
+    rmbDescription: 'Summons six golden phantom greatswords behind your shoulders that converge like rain upon locked foes.',
+    statusDescription: 'Inflicts Sovereign Smite: relentless homing greatsword array with high stagger and drain.',
+    fullLore: 'The Royal Armory manifested directly behind the Sovereign’s cloak—hundreds of oath-blades answering a raised palm.',
+  },
+  eclipse_bladeswarm: {
+    element: 'void',
+    dmgBonus: 1.22,
+    critBonus: 0.2,
+    staggerBonus: 1.28,
+    lifestealPct: 0.04,
+    rmbName: 'Void Guillotine',
+    rmbDescription: 'Erupts eight orbiting obsidian phantom claymores that dive downrange toward every threat in sight.',
+    statusDescription: 'Inflicts Abyssal Rend: ultra-fast homing void blades stealing 4% vitality.',
+    fullLore: 'Twin cursed scabbards spinning without cease, birthing blackened mirror-blades that ignore shields.',
+  },
+  tarot_of_ash: {
+    element: 'bleed',
+    dmgBonus: 1.16,
+    critBonus: 0.22,
+    staggerBonus: 1.08,
+    lifestealPct: 0.05,
+    rmbName: 'Fate Draw',
+    rmbDescription: 'Deals a razor-sharp 7-card destiny fan that slices through advancing lines and detonates a crimson bleed sigil.',
+    statusDescription: 'Inflicts Crimson Omen: rapid arterial hemorrhage, +22% crit rate, and 5% lifesteal.',
+    fullLore: 'Hammered from thin razor-iron steeped in blood-ink for the court astrologer on the night of treason.',
+  },
+  phantom_deck: {
+    element: 'void',
+    dmgBonus: 1.18,
+    critBonus: 0.18,
+    staggerBonus: 1.16,
+    lifestealPct: 0.04,
+    rmbName: 'Royal Flush',
+    rmbDescription: 'Launches an orbiting vortex of ten homing void arcana cards that curve relentlessly toward airborne and dodging prey.',
+    statusDescription: 'Inflicts Occult Curse: homing curved blades erode armor and siphon 4% HP.',
+    fullLore: 'Bound behind three silver pins, each velvet-backed card paints a glowing third eye that hunts warmth.',
+  },
+  gilded_kunai_fan: {
+    element: 'wind',
+    dmgBonus: 1.12,
+    critBonus: 0.26,
+    staggerBonus: 1.06,
+    lifestealPct: 0,
+    rmbName: 'Blade Tempest',
+    rmbDescription: 'Spins mid-step to fling a blistering 360° ring of twelve gale-charged kunai with lethal critical spike.',
+    statusDescription: 'Inflicts Cyclone Edge: game-leading +26% crit strike chance and rapid throwing cadence.',
+    fullLore: 'Honeycombed throwing steel borne by silent Pale Kingdom scouts, screaming like torn silk in flight.',
+  },
+  requiem_warbell: {
+    element: 'holy',
+    dmgBonus: 1.22,
+    critBonus: 0.12,
+    staggerBonus: 1.6,
+    lifestealPct: 0.04,
+    rmbName: 'Last Toll',
+    rmbDescription: 'Drops the bronze cathedral bell onto flagstones, ringing a massive golden shockwave that breaks guards and smites.',
+    statusDescription: 'Inflicts Sacred Resonance: +60% poise shatter combined with radiant judgment shock.',
+    fullLore: 'Brought down from a shattered imperial belfry after its single toll cracked marble pillars beneath it.',
+  },
+  astral_grimoire: {
+    element: 'lightning',
+    dmgBonus: 1.2,
+    critBonus: 0.18,
+    staggerBonus: 1.28,
+    lifestealPct: 0.02,
+    rmbName: 'Forbidden Chapter',
+    rmbDescription: 'Snaps the chained codex open to call crackling golden storm bolts directly onto enemy packs.',
+    statusDescription: 'Inflicts Storm Decree: disrupts spells, shocks shields apart, and fuels huge Sorrow gain.',
+    fullLore: 'Only three thunder-scribed chapters remain unburned inside its magnetic iron clasps.',
+  },
+  mirror_parasol: {
+    element: 'ice',
+    dmgBonus: 1.14,
+    critBonus: 0.18,
+    staggerBonus: 1.2,
+    lifestealPct: 0.03,
+    rmbName: 'Silver Petal',
+    rmbDescription: 'Whirls the bladed silk canopy into a freezing cyclone, pulling nearby foes inward and encasing survivors in frost.',
+    statusDescription: 'Inflicts Glacial Waltz: agile frost cuts that chill movement and pull minor packs together.',
+    fullLore: 'Ribbed with twelve honed icicle-steel spokes hidden beneath dark mourning lace.',
+  },
+  chain_chakram_twin: {
+    element: 'fire',
+    dmgBonus: 1.2,
+    critBonus: 0.18,
+    staggerBonus: 1.28,
+    lifestealPct: 0,
+    rmbName: 'Orbit Rend',
+    rmbDescription: 'Hurls twin molten-rimmed rings on a sweeping dual hourglass arc that ignite foes outward and again on return.',
+    statusDescription: 'Inflicts Solar Return: blazing double-hit boomerang rings with heavy burn.',
+    fullLore: 'Twin foundry rings from the Crimson Marches that leave twin circles of cinder trailing behind your wrists.',
+  },
+  executioner_halberd: {
+    element: 'bleed',
+    dmgBonus: 1.2,
+    critBonus: 0.18,
+    staggerBonus: 1.44,
+    lifestealPct: 0.05,
+    rmbName: 'Guillotine Arc',
+    rmbDescription: 'Vaults forward into a vicious overhead poleaxe drop, launching a wide crimson crescent wave that bleeds and breaks guards.',
+    statusDescription: 'Inflicts Headsman Bleed: brutal arterial hemorrhage paired with +44% guard shatter and 5% heal.',
+    fullLore: 'Issued to royal executioners tasked with cutting down traitorous dukes straight through raised tower shields.',
+  },
+};
+
 export function getWeaponStrengths(w: WeaponDef): WeaponStrengthProfile {
-  const key = `${w.id} ${w.name} ${w.category} ${w.description}`.toLowerCase();
-  const baseRmbName =
-    w.rmbName ??
-    (w.id === 'tarot_of_ash'
-      ? 'Fate Draw'
-      : w.id === 'phantom_deck'
-      ? 'Royal Flush'
-      : w.id === 'soul_flintlock'
-      ? 'Deadeye'
-      : w.id === 'organ_pipe_cannon'
-      ? 'Crescendo'
-      : w.id === 'clockwork_saw'
-      ? 'Overdrive'
-      : w.id === 'ribcage_flail'
-      ? 'Cyclone'
-      : w.id === 'parasite_symbiote'
-      ? 'Siphon'
-      : w.id === 'prism_kaleidoscope'
-      ? 'Starburst'
-      : w.id === 'swarm_urn'
-      ? 'Plague'
-      : w.id === 'astral_spellsword'
-      ? 'Moonwave'
-      : w.id === 'sovereign_arsenal' || w.id === 'eclipse_bladeswarm'
-      ? 'Gate Volley'
-      : w.id === 'bone_shotgun'
-      ? 'Dragonsbreath'
-      : w.id === 'soul_lance_rail'
-      ? 'Railbeam'
-      : w.id === 'blood_scythe'
-      ? 'Harvest'
-      : w.id === 'phantom_chakram' || w.id === 'chain_chakram_twin'
-      ? 'Orbit Rend'
-      : w.isRanged
-      ? 'Art Volley'
-      : 'Blade Art');
-
-  const baseRmbDesc =
-    w.rmbDescription ??
-    (w.rangedStyle === 'cards'
-      ? 'Deals an explosive fanned spread of razor-edged cards that slice straight through advancing lines and trigger bonus elemental effects.'
-      : w.rangedStyle === 'chakram'
-      ? 'Launches spinning boomerang rings that carve through targets on the outward arc and tear back through them on return.'
-      : w.rangedStyle === 'summon_swords'
-      ? 'Calls forth a floating storm of phantom blades that streak outward and curve relentlessly toward locked targets.'
-      : w.rangedStyle === 'spellsword'
-      ? 'Unleashes a wide soaring crescent wave of arcane steel that cleaves every enemy downrange.'
-      : w.isRanged
-      ? `Releases a heightened ${baseRmbName} barrage scaled to your damage and sorcery, shattering guard stances and stacking status.`
-      : `Executes ${baseRmbName}, breaking active enemy shields, staggering armored foes, and triggering a sweeping shockwave.`);
-
-  let element: WeaponStrengthProfile['element'] = 'void';
-  let color = 0xb47bff;
-  let hex = '#b47bff';
-  let label = 'VOID';
-  let dmgBonus = 1.1;
-  let critBonus = 0.1;
-  let staggerBonus = 1.15;
-  let lifestealPct = 0.03;
-  let statusDescription = 'Inflicts Void Curse: erodes enemy defenses, grants bonus Sorrow essence, and siphons 3% damage back as health.';
-
-  if (/frost|ice|winter|glacier|chill|cryo|rime|snow|hail|cold|mourning_bow|parasol/.test(key)) {
-    element = 'ice'; color = 0x7fd8ff; hex = '#7fd8ff'; label = 'FROST';
-    dmgBonus = 1.06; critBonus = 0.08; staggerBonus = 1.12; lifestealPct = 0;
-    statusDescription = 'Inflicts Frost: slows movement and attack speed heavily, with a strong chance to encase enemies solid in ice spikes.';
-  } else if (/storm|thunder|lightning|volt|railgun|tempest|spark|arc|shock|clockwork|grimoire/.test(key)) {
-    element = 'lightning'; color = 0xffe96e; hex = '#ffe96e'; label = 'SHOCK';
-    dmgBonus = 1.1; critBonus = 0.14; staggerBonus = 1.24; lifestealPct = 0;
-    statusDescription = 'Inflicts Shock: interrupts enemy casting, shreds poise bars rapidly, and chains arcs of bonus lightning damage.';
-  } else if (/plague|blight|poison|venom|rot|parasite|spore|acid|pest|moth|swarm|fung/.test(key)) {
-    element = 'poison'; color = 0x78e86e; hex = '#78e86e'; label = 'POISON';
-    dmgBonus = 1.04; critBonus = 0.04; staggerBonus = 1.0; lifestealPct = 0.04;
-    statusDescription = 'Inflicts Poison: stacks venomous damage-over-time that melts high-health foes while draining 4% life per hit.';
-  } else if (/thorn|vine|root|anchor|chain|ribcage|snare|web|grave|prison|shackle|flail|kusarigama/.test(key)) {
-    element = 'root'; color = 0x5fd49a; hex = '#5fd49a'; label = 'ROOTED';
-    dmgBonus = 1.08; critBonus = 0.06; staggerBonus = 1.38; lifestealPct = 0;
-    statusDescription = 'Inflicts Rooted: snares enemies to the stone floor in spectral shackles, preventing dodges and delivering heavy stagger.';
-  } else if (/blood|crimson|bleed|scythe|fang|claw|rend|carve|katana|guillotine|sanguine|butcher|tarot|oathbreaker/.test(key)) {
-    element = 'bleed'; color = 0xd92638; hex = '#d92638'; label = 'BLEED';
-    dmgBonus = 1.12; critBonus = 0.16; staggerBonus = 1.05; lifestealPct = 0.06;
-    statusDescription = 'Inflicts Bleed: opens rapid arterial hemorrhage damage-over-time, raises crit chance markedly, and heals 6% of damage dealt.';
-  } else if (/flame|fire|hell|cinder|ember|pyro|ash|sun|solar|inferno|magma|slag|burn|ruinbreaker|cataclysm|twin eclipse/.test(key)) {
-    element = 'fire'; color = 0xff7a24; hex = '#ff7a24'; label = 'BURN';
-    dmgBonus = 1.18; critBonus = 0.08; staggerBonus = 1.22; lifestealPct = 0;
-    statusDescription = 'Inflicts Burn: sears armor with persistent flames that deal heavy damage-over-time and boost raw strike output by +18%.';
-  } else if (/seraph|holy|radiant|saint|halo|bell|organ|harp|gold|gilded|divine|judgment/.test(key)) {
-    element = 'holy'; color = 0xf5d678; hex = '#f5d678'; label = 'SMITE';
-    dmgBonus = 1.14; critBonus = 0.12; staggerBonus = 1.15; lifestealPct = 0.03;
-    statusDescription = 'Inflicts Smite: calls down radiant judgment sparks that punish unholy foes, shatter poise, and restore 3% HP on hit.';
-  } else if (/fan|wind|gale|zephyr|feather|wing|cyclon|kunai/.test(key)) {
-    element = 'wind'; color = 0x9ef0e8; hex = '#9ef0e8'; label = 'GALE';
-    dmgBonus = 1.05; critBonus = 0.18; staggerBonus = 1.08; lifestealPct = 0;
-    statusDescription = 'Inflicts Gale: grants blistering attack cadence, +18% critical chance, and sweeping knockback gusts on combo finishers.';
-  }
-
-  const fullLore =
-    w.longDescription ??
-    `${w.description} Balanced for ${w.style.toLowerCase()}, this ${w.isRanged ? 'ranged armament' : 'close-quarters relic'} channels ${label.toLowerCase()} resonance across every strike. ${statusDescription} In battle it excels with ${Math.round(w.damageMult * 100)}% base damage scaling, ${Math.round(w.speedMult * 100)}% attack tempo, and ${Math.round(w.staggerMult * 100)}% poise break power.`;
+  const unique = WEAPON_UNIQUE_PROFILES[w.id];
+  const elemMeta = ELEMENT_META[unique.element];
 
   return {
-    element,
-    color,
-    hex,
-    label,
-    dmgBonus,
-    critBonus,
-    staggerBonus,
-    lifestealPct,
-    statusDescription,
-    rmbName: baseRmbName,
-    rmbDescription: baseRmbDesc,
-    fullLore,
+    element: unique.element,
+    color: elemMeta.color,
+    hex: elemMeta.hex,
+    label: elemMeta.label,
+    dmgBonus: unique.dmgBonus,
+    critBonus: unique.critBonus,
+    staggerBonus: unique.staggerBonus,
+    lifestealPct: unique.lifestealPct,
+    statusDescription: unique.statusDescription,
+    rmbName: w.rmbName ?? unique.rmbName,
+    rmbDescription: w.rmbDescription ?? unique.rmbDescription,
+    fullLore:
+      w.longDescription ??
+      `${w.description} ${unique.fullLore} ${unique.statusDescription} Scales at ${Math.round(
+        w.damageMult * 100,
+      )}% base damage, ${Math.round(w.speedMult * 100)}% tempo, and ${Math.round(
+        w.staggerMult * unique.staggerBonus * 100,
+      )}% combined poise break.`,
   };
 }
 

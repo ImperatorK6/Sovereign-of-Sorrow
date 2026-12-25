@@ -1321,9 +1321,12 @@ function resolveSpeakerPortraitSrc(speaker: string): string {
     return ASSETS.enemyBoss;
   }
   if (s.includes('vaelor') || s.includes('betrayer')) {
-    return ASSETS.enemyKnight;
+    return ASSETS.portraitVaelor;
   }
-  if (s.includes('korrath') || s.includes('warden')) {
+  if (s.includes('korrath')) {
+    return ASSETS.portraitKorrath;
+  }
+  if (s.includes('warden')) {
     return ASSETS.enemyWarden;
   }
   if (s.includes('malakor') || s.includes('blood-crowned') || s.includes('wrath')) {

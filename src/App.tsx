@@ -18,6 +18,9 @@ import { SovereignEngine } from './game/engine';
 import {
   BOSS_DEFEAT_SCENES,
   BOSS_DIALOGUES,
+  BOSS_KEY_DEFEAT_DIALOGUES,
+  BOSS_KEY_DEFEAT_SCENES,
+  BOSS_KEY_DIALOGUES,
   PROLOGUE_SEQUENCE,
   REGION_INTROS,
   VICTORY_DIALOGUES,
@@ -31,6 +34,7 @@ import {
   PlayerSave,
   RegionId,
   StorySequence,
+  ZoneBossKey,
 } from './game/types';
 
 const PROLOGUE_KEY = 'sovereign_of_sorrow_prologue_v1';
@@ -153,9 +157,12 @@ export default function App() {
     after: 'resume' | 'region_intro' | 'victory_end';
     regionId?: RegionId;
     nextMode?: GameMode;
+    sceneBackdrop?: string;
+    sceneEpitaph?: string;
+    sceneAccent?: string;
   } | null>(null);
 
-  const seenBossDialoguesRef = useRef<Set<RegionId>>(new Set());
+  const seenBossDialoguesRef = useRef<Set<string>>(new Set());
   const seenZoneDialoguesRef = useRef<Set<string>>(new Set());
   const dialogueOpenRef = useRef(false);
   const chronicleOpenRef = useRef(false);
@@ -167,6 +174,9 @@ export default function App() {
       after: 'resume' | 'region_intro' | 'victory_end';
       regionId?: RegionId;
       nextMode?: GameMode;
+      sceneBackdrop?: string;
+      sceneEpitaph?: string;
+      sceneAccent?: string;
     }) => {
       dialogueOpenRef.current = true;
       engineRef.current?.setDialogueOpen(true);
@@ -197,13 +207,32 @@ export default function App() {
   }, []);
 
   const handleBossEncounter = useCallback(
-    (regionId: RegionId) => {
-      if (seenBossDialoguesRef.current.has(regionId)) return;
-      seenBossDialoguesRef.current.add(regionId);
+    (regionId: RegionId, bossKey?: ZoneBossKey) => {
+      const cacheKey = bossKey ? `${regionId}:${bossKey}` : regionId;
+      if (seenBossDialoguesRef.current.has(cacheKey)) return;
+      seenBossDialoguesRef.current.add(cacheKey);
+      const seq = (bossKey && BOSS_KEY_DIALOGUES[bossKey]) || BOSS_DIALOGUES[regionId];
       openDialogue({
-        sequence: BOSS_DIALOGUES[regionId],
+        sequence: seq,
         after: 'resume',
         regionId,
+      });
+    },
+    [openDialogue],
+  );
+
+  const handleMidBossDefeated = useCallback(
+    (regionId: RegionId, bossKey: ZoneBossKey) => {
+      const seq = BOSS_KEY_DEFEAT_DIALOGUES[bossKey];
+      if (!seq) return;
+      const scene = BOSS_KEY_DEFEAT_SCENES[bossKey];
+      openDialogue({
+        sequence: seq,
+        after: 'resume',
+        regionId,
+        sceneBackdrop: scene?.imageSrc,
+        sceneEpitaph: scene?.epitaph,
+        sceneAccent: scene?.accent,
       });
     },
     [openDialogue],
@@ -215,6 +244,7 @@ export default function App() {
       const key = `${regionId}:${zoneId}`;
       if (seenZoneDialoguesRef.current.has(key)) return;
       const seq =
+        ZONE_ENTRY_DIALOGUES[key] ||
         ZONE_ENTRY_DIALOGUES[zoneId] ||
         ZONE_ENTRY_DIALOGUES[zoneId.replace(/^[a-z]{2}_/, '')];
       if (!seq) return;
@@ -338,6 +368,7 @@ export default function App() {
       onHudUpdate: setHud,
       onBattleEnd: handleBattleEnd,
       onBossEncounter: handleBossEncounter,
+      onMidBossDefeated: handleMidBossDefeated,
       onZoneEnter: handleZoneEnter,
       onCheckpointSave: handleCheckpointSave,
     });
@@ -346,7 +377,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [handleBattleEnd, handleBossEncounter, handleZoneEnter, handleCheckpointSave]);
+  }, [handleBattleEnd, handleBossEncounter, handleMidBossDefeated, handleZoneEnter, handleCheckpointSave]);
 
   // Global court shortcut (Escape ONLY — C is reserved for Block!)
   useEffect(() => {
@@ -372,7 +403,11 @@ export default function App() {
       saveRef.current = nextSave;
       setSave(nextSave);
       persistSave(nextSave);
-      seenBossDialoguesRef.current.delete(regionId);
+      for (const k of Array.from(seenBossDialoguesRef.current)) {
+        if (k === regionId || k.startsWith(`${regionId}:`)) {
+          seenBossDialoguesRef.current.delete(k);
+        }
+      }
       seenZoneDialoguesRef.current.clear();
       setBattleInProgress(true);
       setMode('playing');
@@ -779,19 +814,22 @@ export default function App() {
           onComplete={handleDialogueComplete}
           onTypeTick={() => engineRef.current?.playDialogueTick()}
           sceneBackdrop={
-            activeDialogue.after === 'victory_end' && activeDialogue.regionId
+            activeDialogue.sceneBackdrop ??
+            (activeDialogue.after === 'victory_end' && activeDialogue.regionId
               ? BOSS_DEFEAT_SCENES[activeDialogue.regionId].imageSrc
-              : undefined
+              : undefined)
           }
           sceneEpitaph={
-            activeDialogue.after === 'victory_end' && activeDialogue.regionId
+            activeDialogue.sceneEpitaph ??
+            (activeDialogue.after === 'victory_end' && activeDialogue.regionId
               ? BOSS_DEFEAT_SCENES[activeDialogue.regionId].epitaph
-              : undefined
+              : undefined)
           }
           sceneAccent={
-            activeDialogue.after === 'victory_end' && activeDialogue.regionId
+            activeDialogue.sceneAccent ??
+            (activeDialogue.after === 'victory_end' && activeDialogue.regionId
               ? BOSS_DEFEAT_SCENES[activeDialogue.regionId].accent
-              : undefined
+              : undefined)
           }
         />
       )}

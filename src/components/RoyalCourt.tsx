@@ -268,10 +268,7 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
             const activeTerritoryConquered =
               !!activeTerritory.regionId && save.conqueredRegions.includes(activeTerritory.regionId);
             const activeTerritoryKing = getDemonKingForTerritory(activeTerritory.id);
-            const territoryPortraitSrc =
-              activeTerritory.id === 'pale_kingdom'
-                ? ASSETS.portraitSeraphine
-                : activeTerritoryKing.portraitSrc;
+            const territoryBosses = activeTerritory.bosses;
 
             const handleSelectTerritory = (id: TerritorySelectionId) => {
               setSelectedTerritoryId(id);
@@ -331,6 +328,23 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                             <div className="font-display text-xs font-semibold text-[#ece6dc] truncate mt-0.5">
                               {t.territoryTitle}
                             </div>
+                            <div className="flex items-center gap-1.5 mt-1">
+                              <div className="flex -space-x-1.5">
+                                {t.bosses.map((b) => (
+                                  <img
+                                    key={b.name}
+                                    src={b.portraitSrc}
+                                    alt={b.name}
+                                    referrerPolicy="no-referrer"
+                                    className="w-4 h-4 object-cover object-top border border-[#09080c]"
+                                    style={{ borderColor: `${b.accent}aa` }}
+                                  />
+                                ))}
+                              </div>
+                              <span className="text-[9.5px] text-[#9e968d] truncate">
+                                {t.bosses.length > 1 ? `2 Bosses · ${t.rulerName}` : t.rulerName}
+                              </span>
+                            </div>
                           </button>
                         );
                       })}
@@ -340,22 +354,61 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                   {/* Selected Territory & Demon King Dossier */}
                   <div className="lg:col-span-5 flex flex-col justify-between bg-[#121017]/92 border border-[#c8a86b]/22 p-6 space-y-5">
                     <div className="space-y-4">
-                      <div className="flex items-start gap-4 pb-4 border-b border-white/10">
-                        <DemonKingPortrait
-                          src={territoryPortraitSrc}
-                          name={activeTerritory.rulerName}
-                          accent={activeTerritory.accent}
-                        />
-                        <div className="min-w-0 space-y-1">
-                          <div className="text-[11px] font-mono uppercase tracking-[0.14em]" style={{ color: activeTerritory.accent }}>
+                      {/* Territory Header */}
+                      <div className="space-y-1 pb-3 border-b border-white/10">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-[0.14em]">
+                          <span style={{ color: activeTerritory.accent }}>
                             {activeTerritoryRegion ? activeTerritoryRegion.actLabel : activeTerritory.kingdomName}
-                          </div>
-                          <h2 className="font-display text-2xl font-semibold text-[#ece6dc] tracking-wide leading-tight">
-                            {activeTerritory.territoryTitle}
-                          </h2>
-                          <div className="text-xs text-[#c8a86b]">
-                            {activeTerritory.rulerName} · {activeTerritory.rulerTitle}
-                          </div>
+                          </span>
+                          <span className="text-[#9e968d]">
+                            {territoryBosses.length > 1 ? 'Twin Boss Realm' : 'Sovereign Front'}
+                          </span>
+                        </div>
+                        <h2 className="font-display text-2xl font-semibold text-[#ece6dc] tracking-wide leading-tight">
+                          {activeTerritory.territoryTitle}
+                        </h2>
+                        <div className="text-xs text-[#c8a86b]">
+                          {activeTerritory.kingdomName} · {activeTerritory.rulerTitle}
+                        </div>
+                      </div>
+
+                      {/* Boss Portraits (1 Portrait for single boss, 2 Portraits side-by-side for twin bosses) */}
+                      <div className="space-y-2">
+                        <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8d847c]">
+                          {territoryBosses.length > 1 ? 'Commanding Bosses (Two Sanctum Rooms)' : 'Sanctum Commander'}
+                        </div>
+                        <div
+                          className={`grid gap-3 ${
+                            territoryBosses.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                          }`}
+                        >
+                          {territoryBosses.map((boss) => (
+                            <div
+                              key={boss.name}
+                              className="flex items-start gap-3 p-2.5 bg-[#0b0911] border border-white/10"
+                              style={{ borderColor: `${boss.accent}44` }}
+                            >
+                              <DemonKingPortrait
+                                src={boss.portraitSrc}
+                                name={boss.name}
+                                accent={boss.accent}
+                              />
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div
+                                  className="text-[10px] font-mono uppercase tracking-[0.1em] truncate"
+                                  style={{ color: boss.accent }}
+                                >
+                                  {boss.sanctumLabel}
+                                </div>
+                                <div className="font-display text-sm font-semibold text-[#ece6dc] leading-snug">
+                                  {boss.name}
+                                </div>
+                                <div className="text-[11px] text-[#9e968d] leading-snug">
+                                  {boss.title}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
 
@@ -376,7 +429,7 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                                   key={st.name}
                                   className="px-2 py-1.5 bg-[#0b0910] border border-white/10 min-w-0"
                                 >
-                                  <div className="text-[9px] font-mono text-[#c8a86b]">STAGE {sIdx + 1}</div>
+                                  <div className="text-[9px] font-mono text-[#c8a86b]">ACT STAGE {sIdx + 1}</div>
                                   <div className="text-[#ece6dc] truncate font-medium">{st.name}</div>
                                 </div>
                               ))}
@@ -389,9 +442,11 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                               <span className="text-[#ece6dc]">{activeTerritoryRegion.kingdom}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span className="text-[#9e968d]">Commander</span>
+                              <span className="text-[#9e968d]">
+                                {territoryBosses.length > 1 ? 'Bosses' : 'Commander'}
+                              </span>
                               <span className="text-[#ece6dc] text-right">
-                                {activeTerritoryRegion.bossName}
+                                {territoryBosses.map((b) => b.name).join(' · ')}
                               </span>
                             </div>
                             <div className="flex justify-between gap-4">

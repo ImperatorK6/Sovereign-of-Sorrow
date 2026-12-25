@@ -71,6 +71,31 @@ export type RegionId =
   | 'obsidian_depths'
   | 'imperial_citadel';
 
+export type ZoneBossKey =
+  | 'vaelor'
+  | 'korrath'
+  | 'vyra'
+  | 'malakor'
+  | 'aurex'
+  | 'seraphine'
+  | 'morvath'
+  | 'nyxara'
+  | 'emperor';
+
+export interface ZoneBossConfig {
+  bossKey: ZoneBossKey;
+  name: string;
+  title: string;
+  hp: number;
+  damage: number;
+  scale: number;
+  color: number;
+  accent: number;
+  isFinalSanctumBoss: boolean;
+  isFinalBoss?: boolean;
+  phases?: string[];
+}
+
 export type RetainerId =
   | 'first_knight'
   | 'grand_vizier'
@@ -380,6 +405,7 @@ export interface JourneyZoneDef {
   southDoor?: ZoneDoorDef;
   /** Optional multi-segment walkable footprint for turning / S-curve / L-bend / forked zones */
   segments?: ZoneWalkSegment[];
+  boss?: ZoneBossConfig;
 }
 
 export interface DialogueLine {

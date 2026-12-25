@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { JourneyShrineSpec } from './journey';
-import { EnemyKind, JourneyZoneDef, RegionDef, WeaponId, ZoneDoorDef } from './types';
+import { EnemyKind, JourneyZoneDef, RegionDef, WeaponId, ZoneBossKey, ZoneDoorDef } from './types';
 import {
   createBannerTapestryTexture,
   createBarkTexture,
@@ -2986,14 +2986,38 @@ function getSharedEnemyTexBank(): SharedEnemyTextures {
   return cachedEnemyTexBank;
 }
 
-export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
+export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverride?: ZoneBossKey): EnemyRig {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
+  const effectiveBossKey: ZoneBossKey =
+    bossKeyOverride ??
+    (region.id === 'ashen_throne'
+      ? 'vaelor'
+      : region.id === 'weeping_forest'
+      ? 'vyra'
+      : region.id === 'crimson_marches'
+      ? 'malakor'
+      : region.id === 'hollow_dominion'
+      ? 'aurex'
+      : region.id === 'pale_kingdom'
+      ? 'morvath'
+      : region.id === 'obsidian_depths'
+      ? 'nyxara'
+      : 'emperor');
+
   const scale =
     kind === 'boss'
-      ? region.bossScale
+      ? effectiveBossKey === 'korrath'
+        ? 1.36
+        : effectiveBossKey === 'vyra'
+        ? 1.46
+        : effectiveBossKey === 'seraphine'
+        ? 1.44
+        : effectiveBossKey === 'morvath'
+        ? 1.56
+        : region.bossScale
       : kind === 'gilded_colossus'
       ? 1.92
       : kind === 'behemoth'
@@ -3071,9 +3095,22 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
   };
   const kTheme = KINGDOM_ENEMY_THEMES[region.id] ?? KINGDOM_ENEMY_THEMES.ashen_throne;
 
-  const baseColor =
+  const bossPaletteOverride =
     kind === 'boss'
-      ? region.bossColor
+      ? effectiveBossKey === 'korrath'
+        ? { base: 0x2d3a36, accent: 0x5ec2d4 }
+        : effectiveBossKey === 'vyra'
+        ? { base: 0x26382b, accent: 0x84d957 }
+        : effectiveBossKey === 'seraphine'
+        ? { base: 0x4b4844, accent: 0xd8c9a8 }
+        : effectiveBossKey === 'morvath'
+        ? { base: 0x38333a, accent: 0xc2aa76 }
+        : { base: region.bossColor, accent: region.bossAccent }
+      : null;
+
+  const baseColor =
+    bossPaletteOverride
+      ? bossPaletteOverride.base
       : new THREE.Color(kTheme.armorTint)
           .lerp(
             new THREE.Color(
@@ -3116,8 +3153,8 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
           .getHex();
 
   const accentHex =
-    kind === 'boss'
-      ? region.bossAccent
+    bossPaletteOverride
+      ? bossPaletteOverride.accent
       : new THREE.Color(kTheme.accent)
           .lerp(
             new THREE.Color(
@@ -3189,13 +3226,13 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
     kind === 'iron_arbiter';
 
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: isArmoredPlate ? new THREE.Color(baseColor).lerp(new THREE.Color(0xffffff), 0.35) : baseColor,
+    color: isArmoredPlate ? new THREE.Color(baseColor).lerp(new THREE.Color(0xffffff), 0.14) : baseColor,
     map: isArmoredPlate ? bank.engraved.map : isOrganicCloth ? bank.cloth.map : getSharedEnemyMetalTex().map,
     bumpMap: isArmoredPlate ? bank.engraved.bumpMap : isOrganicCloth ? bank.cloth.bumpMap : null,
     bumpScale: isArmoredPlate ? 0.048 : 0.032,
     roughnessMap: isArmoredPlate ? bank.engraved.roughnessMap : isOrganicCloth ? bank.cloth.roughnessMap : getSharedEnemyMetalTex().roughnessMap,
-    metalness: isOrganicCloth ? 0.2 : 0.91,
-    roughness: isOrganicCloth ? 0.82 : 0.26,
+    metalness: isOrganicCloth ? 0.18 : 0.66,
+    roughness: isOrganicCloth ? 0.86 : 0.54,
   });
   const chainMat = new THREE.MeshStandardMaterial({
     map: bank.chainmail.map,
@@ -3247,20 +3284,20 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
   const silverTrim = new THREE.MeshStandardMaterial({
     color: kTheme.trim,
     roughnessMap: getSharedEnemyMetalTex().roughnessMap,
-    metalness: 0.94,
-    roughness: 0.2,
+    metalness: 0.72,
+    roughness: 0.44,
   });
   const brassTrim = new THREE.MeshStandardMaterial({
-    color: kind === 'boss' ? 0xd8b268 : kTheme.trim,
+    color: kind === 'boss' ? 0xb5914a : kTheme.trim,
     roughnessMap: getSharedEnemyMetalTex().roughnessMap,
-    metalness: 0.92,
-    roughness: 0.26,
+    metalness: 0.72,
+    roughness: 0.44,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentHex,
     emissive: accentHex,
-    emissiveIntensity: kind === 'boss' ? 1.45 : 1.15,
-    roughness: 0.28,
+    emissiveIntensity: kind === 'boss' ? 0.58 : 0.46,
+    roughness: 0.44,
   });
   const clothMat = new THREE.MeshStandardMaterial({
     color: kind === 'boss' ? kTheme.cloth : new THREE.Color(kTheme.cloth).multiplyScalar(0.85).getHex(),
@@ -3268,15 +3305,15 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
     bumpMap: bank.cloth.bumpMap,
     bumpScale: 0.032,
     roughnessMap: bank.cloth.roughnessMap,
-    roughness: 0.9,
+    roughness: 0.92,
     side: THREE.DoubleSide,
   });
-  const darkHairMat = new THREE.MeshStandardMaterial({ color: 0x161218, roughness: 0.65, side: THREE.DoubleSide });
+  const darkHairMat = new THREE.MeshStandardMaterial({ color: 0x161218, roughness: 0.72, side: THREE.DoubleSide });
   const wingMemMat = new THREE.MeshStandardMaterial({
     color: kTheme.cloth,
-    emissive: region.bossAccent,
-    emissiveIntensity: 0.42,
-    roughness: 0.78,
+    emissive: accentHex,
+    emissiveIntensity: 0.18,
+    roughness: 0.84,
     side: THREE.DoubleSide,
   });
 
@@ -4187,17 +4224,16 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
       pelt.position.y = 1.72;
       bodyPivot.add(berserkFace, openHelm, pelt);
     } else if (kind === 'boss') {
-      // Unique sculpted boss silhouettes — NO two Demon Kings share the same model!
-      const rid = region.id;
+      // Unique sculpted boss silhouettes — NO two bosses share the same model!
       const bossFace = createRealisticHead(gauntSkinMat, accentMat, darkHairMat, {
         pointedEars: true,
-        jawScale: rid === 'crimson_marches' ? 1.16 : 0.96,
-        cheekWidth: rid === 'pale_kingdom' ? 0.9 : 1.0,
+        jawScale: effectiveBossKey === 'malakor' ? 1.16 : effectiveBossKey === 'morvath' ? 1.06 : 0.96,
+        cheekWidth: effectiveBossKey === 'seraphine' ? 0.9 : 1.0,
       });
       bossFace.position.set(0, 2.04, 0.05);
       bodyPivot.add(bossFace);
 
-      if (rid === 'weeping_forest') {
+      if (effectiveBossKey === 'korrath') {
         // Korrath — Lantern Warden: tall weeping stag antlers + hooded shroud
         const hood = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.68, 8), clothMat);
         hood.position.set(0, 2.26, -0.06);
@@ -4210,7 +4246,22 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
           tine.position.set(side * 0.44, 2.68, 0.04);
           bodyPivot.add(tine);
         });
-      } else if (rid === 'crimson_marches') {
+      } else if (effectiveBossKey === 'vyra') {
+        // Vyra the Blighted: pestilent mitre veil + curving thorny plague-horns & hanging spore vials
+        const veil = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.88, 10), clothMat);
+        veil.position.set(0, 2.38, -0.04);
+        const browBand = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.028, 6, 18), brassTrim);
+        browBand.rotation.x = Math.PI / 2;
+        browBand.position.set(0, 2.14, 0.04);
+        bodyPivot.add(veil, browBand);
+        [-1, 1].forEach((side) => {
+          const thornHorn = createCurvedHorn(side, 0.92, 0.45, 0.24, 0.048, boneMat);
+          thornHorn.position.set(side * 0.18, 2.2, 0.02);
+          const vial = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), accentMat);
+          vial.position.set(side * 0.44, 2.52, 0.05);
+          bodyPivot.add(thornHorn, vial);
+        });
+      } else if (effectiveBossKey === 'malakor') {
         // Malakor — Volcanic Warlord: brutalist bull-skull helm
         const helm = createSculptedHelm(bodyMat, 0.25, 0.48, false);
         helm.position.set(0, 1.92, 0.02);
@@ -4221,7 +4272,7 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
           horn.rotation.x = 0.28;
           bodyPivot.add(horn);
         });
-      } else if (rid === 'hollow_dominion') {
+      } else if (effectiveBossKey === 'aurex') {
         // Aurex — Gilded Tyrant: blindfolded golden mitre crown
         const mitre = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 0.78, 6), brassTrim);
         mitre.position.set(0, 2.48, 0.02);
@@ -4229,8 +4280,8 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
         blindfold.rotation.x = Math.PI / 2;
         blindfold.position.set(0, 2.06, 0.04);
         bodyPivot.add(mitre, blindfold);
-      } else if (rid === 'pale_kingdom') {
-        // Seraphine — Radiant Fallen: white-gold seraphic tiara & sunlit veil
+      } else if (effectiveBossKey === 'seraphine') {
+        // Seraphine — Arch-Inquisitor: white-gold seraphic tiara & sunlit rays
         const tiara = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 8, 22), accentMat);
         tiara.rotation.x = Math.PI / 2;
         tiara.position.set(0, 2.24, 0.04);
@@ -4241,7 +4292,20 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
           ray.rotation.z = -i * 0.16;
           bodyPivot.add(ray);
         }
-      } else if (rid === 'obsidian_depths') {
+      } else if (effectiveBossKey === 'morvath') {
+        // Morvath the Entropic — Ruin cowl with broken bronze diadem & ash-cracked mask
+        const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.56, 8), clothMat);
+        cowl.position.set(0, 2.18, -0.04);
+        const ruinMask = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.035, 6, 16), brassTrim);
+        ruinMask.rotation.x = Math.PI / 2;
+        ruinMask.position.set(0, 2.08, 0.04);
+        bodyPivot.add(cowl, ruinMask);
+        [-1, 1].forEach((side) => {
+          const prong = createCurvedHorn(side, 0.78, 0.25, -0.18, 0.055, brassTrim);
+          prong.position.set(side * 0.19, 2.28, -0.02);
+          bodyPivot.add(prong);
+        });
+      } else if (effectiveBossKey === 'nyxara') {
         // Nyxara — Void Sovereign: floating crystalline mirror crown
         for (let i = 0; i < 7; i++) {
           const a = (i / 7) * Math.PI * 2;
@@ -4256,10 +4320,10 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
         const bossCrown = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.028, 8, 22), brassTrim);
         bossCrown.rotation.x = Math.PI / 2;
         bossCrown.position.set(0, 2.18, 0.04);
-        const count = rid === 'ashen_throne' ? 6 : 8;
+        const count = effectiveBossKey === 'vaelor' ? 6 : 8;
         for (let i = 0; i < count; i++) {
           const a = (i / count) * Math.PI * 2;
-          const h = rid === 'ashen_throne' && i === 3 ? 0.14 : i === 0 ? 0.58 : i % 2 === 0 ? 0.36 : 0.24;
+          const h = effectiveBossKey === 'vaelor' && i === 3 ? 0.14 : i === 0 ? 0.58 : i % 2 === 0 ? 0.36 : 0.24;
           const sp = new THREE.Mesh(new THREE.ConeGeometry(0.034, h, 4), i === 0 ? accentMat : brassTrim);
           sp.position.set(Math.sin(a) * 0.18, 2.18 + h / 2, 0.04 + Math.cos(a) * 0.18);
           bodyPivot.add(sp);
@@ -4415,14 +4479,13 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
       cape.rotation.x = 0.2;
       bodyPivot.add(cape);
     } else if (kind === 'boss') {
-      const rid = region.id;
       [-1, 1].forEach((side) => {
-        if (rid === 'ashen_throne' || rid === 'imperial_citadel' || rid === 'crimson_marches') {
-          const horn = createCurvedHorn(side, rid === 'crimson_marches' ? 1.05 : 0.96, 0.62, 0.36, 0.075, brassTrim);
+        if (effectiveBossKey === 'vaelor' || effectiveBossKey === 'emperor' || effectiveBossKey === 'malakor') {
+          const horn = createCurvedHorn(side, effectiveBossKey === 'malakor' ? 1.05 : 0.96, 0.62, 0.36, 0.075, brassTrim);
           horn.position.set(side * 0.2, 2.22, -0.02);
           bodyPivot.add(horn);
         }
-        const pScale = rid === 'crimson_marches' ? 0.48 : rid === 'pale_kingdom' ? 0.3 : 0.38;
+        const pScale = effectiveBossKey === 'malakor' ? 0.48 : effectiveBossKey === 'seraphine' ? 0.3 : 0.38;
         const p = new THREE.Mesh(
           new THREE.SphereGeometry(pScale, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
           bodyMat,
@@ -4433,21 +4496,21 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
         pRim.rotation.set(Math.PI / 2, 0, side * -0.4);
         pRim.position.set(side * 0.58, 1.76, 0);
         bodyPivot.add(p, pRim);
-        if (rid !== 'pale_kingdom' && rid !== 'weeping_forest') {
+        if (effectiveBossKey !== 'seraphine' && effectiveBossKey !== 'korrath' && effectiveBossKey !== 'vyra') {
           const sp = createCurvedHorn(side, 0.48, 0.28, 0.14, 0.046, accentMat);
           sp.position.set(side * 0.68, 1.92, 0);
           bodyPivot.add(sp);
         }
       });
 
-      // Signature back silhouette (wings / crystal shards / hanging lantern mantle / prison chains)
-      if (rid === 'pale_kingdom') {
-        // Seraphine: radiant white-gold feathered seraphic wings
+      // Signature back silhouette per boss
+      if (effectiveBossKey === 'seraphine') {
+        // Seraphine: muted parchment feathered seraphic wings
         const featherMat = new THREE.MeshStandardMaterial({
-          color: 0xf6ebd2,
-          emissive: 0xdcb86a,
-          emissiveIntensity: 0.45,
-          roughness: 0.5,
+          color: 0xbcb198,
+          emissive: 0x6b562c,
+          emissiveIntensity: 0.16,
+          roughness: 0.72,
           side: THREE.DoubleSide,
         });
         wings = [
@@ -4457,7 +4520,29 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
         wings[0].position.set(-0.28, 1.78, -0.32);
         wings[1].position.set(0.28, 1.78, -0.32);
         bodyPivot.add(wings[0], wings[1]);
-      } else if (rid === 'obsidian_depths') {
+      } else if (effectiveBossKey === 'morvath') {
+        // Morvath: levitating salt-ash ruin obelisk ribs & dangling plague bell chains
+        const leftRibs = new THREE.Group();
+        const rightRibs = new THREE.Group();
+        for (let i = 0; i < 3; i++) {
+          const ribL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.65 - i * 0.25, 0.12), bodyMat);
+          ribL.position.set(-0.62 - i * 0.28, 0.45 - i * 0.15, -0.1 * i);
+          ribL.rotation.z = 0.35 + i * 0.18;
+          const trimL = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.025, 6, 12), brassTrim);
+          trimL.position.set(-0.62 - i * 0.28, -0.35, -0.1 * i);
+          leftRibs.add(ribL, trimL);
+          const ribR = ribL.clone();
+          ribR.position.x = -ribL.position.x;
+          ribR.rotation.z = -ribL.rotation.z;
+          const trimR = trimL.clone();
+          trimR.position.x = -trimL.position.x;
+          rightRibs.add(ribR, trimR);
+        }
+        leftRibs.position.set(-0.18, 1.85, -0.34);
+        rightRibs.position.set(0.18, 1.85, -0.34);
+        wings = [leftRibs, rightRibs];
+        bodyPivot.add(leftRibs, rightRibs);
+      } else if (effectiveBossKey === 'nyxara') {
         // Nyxara: levitating crystalline obsidian mirror shard wings
         const leftShard = new THREE.Group();
         const rightShard = new THREE.Group();
@@ -4477,7 +4562,7 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
         rightShard.position.set(0.2, 1.75, -0.34);
         wings = [leftShard, rightShard];
         bodyPivot.add(leftShard, rightShard);
-      } else if (rid === 'weeping_forest') {
+      } else if (effectiveBossKey === 'korrath') {
         // Korrath: spectral root shroud & hanging soul lantern on left arm
         const rootShroud = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.9, 9), clothMat);
         rootShroud.position.set(0, 1.05, -0.18);
@@ -4489,7 +4574,20 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
         const lanternCage = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), accentMat);
         lanternCage.position.set(0, -1.36, 0.15);
         leftArm.add(lanternChain, lanternCage);
-      } else if (rid === 'hollow_dominion') {
+      } else if (effectiveBossKey === 'vyra') {
+        // Vyra: twin pestilence alchemy canisters on shoulders & glowing venom censer
+        [-1, 1].forEach((side) => {
+          const vat = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.72, 8), brassTrim);
+          vat.position.set(side * 0.34, 1.96, -0.34);
+          vat.rotation.z = side * -0.22;
+          const sporeBulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), accentMat);
+          sporeBulb.position.set(side * 0.38, 2.38, -0.34);
+          bodyPivot.add(vat, sporeBulb);
+        });
+        const orbL = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), accentMat);
+        orbL.position.set(0, -0.82, 0.14);
+        leftArm.add(orbL);
+      } else if (effectiveBossKey === 'aurex') {
         // Aurex: heavy gilded prison chains draped across shoulders (no wings)
         const goldChain = createLinkedChain([
           new THREE.Vector3(-0.66, 1.78, 0.18),
@@ -4499,7 +4597,7 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
           new THREE.Vector3(0.66, 1.78, 0.18),
         ], 20, 0.055, 0.015, brassTrim);
         bodyPivot.add(goldChain);
-      } else if (rid === 'crimson_marches') {
+      } else if (effectiveBossKey === 'malakor') {
         // Malakor: towering volcanic obsidian spike ridges instead of wide wings
         for (let i = -2; i <= 2; i++) {
           const spike = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.25 - Math.abs(i) * 0.14, 5), i === 0 ? accentMat : bodyMat);
@@ -4510,8 +4608,8 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
       } else {
         // Vaelor (Ashen Throne) & Demon Emperor (Imperial Citadel): colossal demon wings
         wings = [
-          createDemonWing(-1, bodyMat, wingMemMat, rid === 'imperial_citadel' ? 1.42 : 1.12),
-          createDemonWing(1, bodyMat, wingMemMat, rid === 'imperial_citadel' ? 1.42 : 1.12),
+          createDemonWing(-1, bodyMat, wingMemMat, effectiveBossKey === 'emperor' ? 1.42 : 1.12),
+          createDemonWing(1, bodyMat, wingMemMat, effectiveBossKey === 'emperor' ? 1.42 : 1.12),
         ];
         wings[0].position.set(-0.32, 1.62, -0.34);
         wings[1].position.set(0.32, 1.62, -0.34);
@@ -4528,27 +4626,31 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
       ], 16, 0.042, 0.012, brassTrim);
       bodyPivot.add(cape, bossChain);
 
-      // Unique signature weapon per Demon King!
+      // Unique signature weapon per Boss!
       const bossWeaponId: WeaponId =
-        rid === 'ashen_throne'
+        effectiveBossKey === 'vaelor'
           ? 'cinder_cleaver'
-          : rid === 'weeping_forest'
+          : effectiveBossKey === 'korrath'
           ? 'blood_scythe'
-          : rid === 'crimson_marches'
-          ? 'cataclysm_maul'
-          : rid === 'hollow_dominion'
+          : effectiveBossKey === 'vyra'
           ? 'blight_censer'
-          : rid === 'pale_kingdom'
+          : effectiveBossKey === 'malakor'
+          ? 'cataclysm_maul'
+          : effectiveBossKey === 'aurex'
+          ? 'chain_whip'
+          : effectiveBossKey === 'seraphine'
           ? 'solar_javelin'
-          : rid === 'obsidian_depths'
+          : effectiveBossKey === 'morvath'
+          ? 'plague_halberd'
+          : effectiveBossKey === 'nyxara'
           ? 'void_kusarigama'
           : 'griefbringer';
       const bossWpn = buildWeaponMesh(bossWeaponId, accentMat);
-      bossWpn.scale.setScalar(rid === 'imperial_citadel' ? 1.38 : 1.26);
+      bossWpn.scale.setScalar(effectiveBossKey === 'emperor' ? 1.38 : 1.26);
       bossWpn.position.set(0, -0.74, 0.25);
       bossWpn.rotation.x = Math.PI * 0.45;
       rightArm.add(bossWpn);
-      if (rid === 'imperial_citadel') {
+      if (effectiveBossKey === 'emperor') {
         // Demon Emperor dual-wields colossal Ruinbreaker in his left hand!
         const offWpn = buildWeaponMesh('ruinbreaker', accentMat);
         offWpn.scale.setScalar(1.12);
@@ -4560,17 +4662,26 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
       // Unique halo geometry per boss
       bossHalo = new THREE.Group();
       bossHalo.position.set(0, 2.08, -0.66);
-      bossHalo.add(new THREE.Mesh(new THREE.TorusGeometry(rid === 'imperial_citadel' ? 1.56 : 1.28, 0.052, 8, 36), accentMat));
-      if (rid === 'hollow_dominion') {
+      bossHalo.add(new THREE.Mesh(new THREE.TorusGeometry(effectiveBossKey === 'emperor' ? 1.56 : 1.28, 0.052, 8, 36), accentMat));
+      if (effectiveBossKey === 'aurex') {
         const inner = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.04, 8, 24), brassTrim);
         inner.rotation.y = Math.PI / 4;
         bossHalo.add(inner);
-      } else if (rid === 'obsidian_depths') {
+      } else if (effectiveBossKey === 'nyxara') {
         const outer = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.032, 4, 6), accentMat);
         bossHalo.add(outer);
-      } else if (region.isFinalBoss || rid === 'pale_kingdom') {
+      } else if (effectiveBossKey === 'vyra' || effectiveBossKey === 'morvath') {
+        const outer = new THREE.Mesh(new THREE.TorusGeometry(1.76, 0.04, 6, 28), brassTrim);
+        bossHalo.add(outer);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const node = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), accentMat);
+          node.position.set(Math.cos(a) * 1.76, Math.sin(a) * 1.76, 0);
+          bossHalo.add(node);
+        }
+      } else if (effectiveBossKey === 'emperor' || effectiveBossKey === 'seraphine') {
         bossHalo.add(new THREE.Mesh(new THREE.TorusGeometry(1.94, 0.038, 6, 36), brassTrim));
-        const spokeCount = rid === 'imperial_citadel' ? 10 : 8;
+        const spokeCount = effectiveBossKey === 'emperor' ? 10 : 8;
         for (let i = 0; i < spokeCount; i++) {
           const a = (i / spokeCount) * Math.PI * 2;
           const sp = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.9, 4), accentMat);
@@ -4987,10 +5098,10 @@ export function buildSingleZoneEnvironment(
   const floorMat = new THREE.MeshStandardMaterial({
     map: floorTex.map,
     bumpMap: floorTex.bumpMap,
-    bumpScale: isBareEarth ? 0.28 : isMirrorGlass ? 0.04 : 0.18,
+    bumpScale: isBareEarth ? 0.28 : isMirrorGlass ? 0.06 : 0.18,
     roughnessMap: floorTex.roughnessMap,
-    roughness: isMirrorGlass ? 0.22 : isAlabaster ? 0.64 : isGildedHall ? 0.56 : 0.9,
-    metalness: isMirrorGlass ? 0.72 : isGildedHall ? 0.38 : isAlabaster ? 0.1 : 0.08,
+    roughness: isMirrorGlass ? 0.36 : isAlabaster ? 0.84 : isGildedHall ? 0.72 : 0.92,
+    metalness: isMirrorGlass ? 0.44 : isGildedHall ? 0.24 : 0.06,
   });
 
   const wallTex =
@@ -5003,16 +5114,16 @@ export function buildSingleZoneEnvironment(
     bumpMap: wallTex.bumpMap,
     bumpScale: 0.16,
     roughnessMap: wallTex.roughnessMap,
-    roughness: 0.82,
-    metalness: 0.22,
+    roughness: 0.86,
+    metalness: 0.16,
   });
   const sharedMetalPbr = createForgedMetalTexture(maxAnisotropy);
   const ironMat = new THREE.MeshStandardMaterial({
     color: 0x262230,
     map: sharedMetalPbr.map,
     roughnessMap: sharedMetalPbr.roughnessMap,
-    roughness: 0.3,
-    metalness: 0.9,
+    roughness: 0.48,
+    metalness: 0.74,
   });
   const oakTex = createDarkOakTexture(maxAnisotropy);
   const oakMat = new THREE.MeshStandardMaterial({
@@ -5020,14 +5131,14 @@ export function buildSingleZoneEnvironment(
     bumpMap: oakTex.bumpMap,
     bumpScale: 0.08,
     roughnessMap: oakTex.roughnessMap,
-    roughness: 0.86,
-    metalness: 0.08,
+    roughness: 0.88,
+    metalness: 0.06,
   });
   const brassMat = new THREE.MeshStandardMaterial({
-    color: 0xd4b274,
+    color: 0xb3904f,
     roughnessMap: sharedMetalPbr.roughnessMap,
-    roughness: 0.24,
-    metalness: 0.92,
+    roughness: 0.42,
+    metalness: 0.74,
   });
   const bannerTex = createBannerTapestryTexture(accentHexStr, maxAnisotropy);
   const bannerMat = new THREE.MeshStandardMaterial({
@@ -5172,7 +5283,7 @@ export function buildSingleZoneEnvironment(
     group.add(stand, flame, core);
     flames.push(flame);
     if (withLight) {
-      const l = new THREE.PointLight(region.brazierColor, 8.5, 24, 1.8);
+      const l = new THREE.PointLight(region.brazierColor, 3.8, 22, 1.9);
       l.position.set(x, 3.4, z);
       group.add(l);
       brazierLights.push(l);
@@ -5260,7 +5371,7 @@ export function buildSingleZoneEnvironment(
     ring.position.set(0, 0.08, door.side === 'north' ? 2.4 : -2.4);
     dg.add(ring);
 
-    const light = new THREE.PointLight(colHex, isBoss ? 10.5 : 7.5, 18, 1.7);
+    const light = new THREE.PointLight(colHex, isBoss ? 4.4 : 3.2, 18, 1.8);
     light.position.set(0, 3.8, door.side === 'north' ? 2.2 : -2.2);
     dg.add(light);
 
@@ -5312,9 +5423,9 @@ export function buildSingleZoneEnvironment(
     // Kingdom-specific Boss Room Centerpieces (Flaming trenches, Vines, Gold Vaults, Sun Terrace, Crystal Spires, Royal Nave)
     if (rid === 'ashen_throne') {
       const magmaMat = new THREE.MeshBasicMaterial({
-        color: 0xff4c1a,
+        color: 0xb83412,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.78,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -5332,14 +5443,15 @@ export function buildSingleZoneEnvironment(
         addBrazier(Math.cos(fa) * (r - 6.8), Math.sin(fa) * (r - 6.8) - 4, true);
       }
     } else if (rid === 'weeping_forest') {
-      // Overgrown Vine Amphitheater with sunken teal mire lagoon & weeping vine curtains
+      const isCistern = zone.id === 'sanctum';
       const mireMat = new THREE.MeshStandardMaterial({
-        color: 0x0f4c48,
-        emissive: 0x083b36,
-        roughness: 0.08,
-        metalness: 0.85,
+        color: isCistern ? 0x163822 : 0x0f3b38,
+        emissive: isCistern ? 0x0f2d14 : 0x062420,
+        emissiveIntensity: 0.16,
+        roughness: 0.45,
+        metalness: 0.28,
         transparent: true,
-        opacity: 0.8,
+        opacity: 0.78,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -5349,10 +5461,10 @@ export function buildSingleZoneEnvironment(
       lagoon.position.set(0, 0.024, -8);
       lagoon.renderOrder = 1;
       group.add(lagoon);
-      const vineMat = new THREE.MeshStandardMaterial({ color: 0x1e4a38, emissive: 0x0e3326, roughness: 0.85 });
+      const vineMat = new THREE.MeshStandardMaterial({ color: isCistern ? 0x243e22 : 0x1e4a38, emissive: 0x081e15, roughness: 0.88 });
       for (let vi = 0; vi < 12; vi++) {
         const va = (vi / 12) * Math.PI * 2;
-        if (Math.sin(va) > 0.72) continue;
+        if (Math.sin(va) > 0.72 || (zone.northDoor && Math.sin(va) < -0.72)) continue;
         const vine = new THREE.Mesh(
           new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
             new THREE.Vector3(Math.cos(va) * (r + 1), 22, Math.sin(va) * (r + 1)),
@@ -5363,12 +5475,28 @@ export function buildSingleZoneEnvironment(
         );
         group.add(vine);
       }
+      if (isCistern) {
+        // Vyra's Sunken Plague Cistern: bubbling spore vats & glowing plague alchemist orbs
+        const vatOrbMat = new THREE.MeshBasicMaterial({ color: 0x7be04a, toneMapped: false });
+        for (let ci = 0; ci < 8; ci++) {
+          const ca = (ci / 8) * Math.PI * 2 + 0.2;
+          if (Math.sin(ca) > 0.75) continue;
+          const cx = Math.cos(ca) * (r - 8.5);
+          const cz = Math.sin(ca) * (r - 8.5);
+          const vat = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.85, 2.1, 10), stoneMat);
+          vat.position.set(cx, 1.05, cz);
+          const vatOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), vatOrbMat);
+          vatOrb.position.set(cx, 2.55, cz);
+          group.add(vat, vatOrb);
+          animatedProps.push({ obj: vatOrb, kind: 'bob', phase: ci * 0.9, baseY: 2.55, amp: 0.26 });
+        }
+      }
     } else if (rid === 'crimson_marches') {
       // Volcanic Iron Forge Colosseum with molten rivers & chained anvil monoliths
       const lavaMat = new THREE.MeshBasicMaterial({
-        color: 0xff3b14,
+        color: 0xb82e10,
         transparent: true,
-        opacity: 0.94,
+        opacity: 0.78,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -5387,11 +5515,11 @@ export function buildSingleZoneEnvironment(
         group.add(anvil);
       }
     } else if (rid === 'hollow_dominion') {
-      // Gilded Golden Treasury Vault with gleaming gold floor inlays & bullion pillars
+      // Gilded Treasury Vault with muted burnished brass floor inlays & bullion pillars
       const goldMat = new THREE.MeshStandardMaterial({
-        color: 0xe3b652,
-        metalness: 0.96,
-        roughness: 0.16,
+        color: 0xa67f32,
+        metalness: 0.64,
+        roughness: 0.48,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -5409,11 +5537,12 @@ export function buildSingleZoneEnvironment(
         });
       }
     } else if (rid === 'pale_kingdom') {
-      // Cruciform Sunlit Alabaster Sky-Terrace with staggered white marble planes (zero z-fighting!)
+      const isEntropyCathedral = zone.id === 'sanctum';
+      // Cruciform weathered alabaster/limestone terrace (zero glare!)
       const whiteMarbleA = new THREE.MeshStandardMaterial({
-        color: 0xf0ece4,
-        roughness: 0.28,
-        metalness: 0.22,
+        color: isEntropyCathedral ? 0x625c56 : 0x7c766d,
+        roughness: 0.84,
+        metalness: 0.06,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -5429,15 +5558,33 @@ export function buildSingleZoneEnvironment(
       crossA.renderOrder = 1;
       crossB.renderOrder = 1;
       group.add(crossA, crossB);
-      for (let hi = 0; hi < 8; hi++) {
-        const ha = (hi / 8) * Math.PI * 2;
-        const haloPillar = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.18, 6, 18), brassMat);
-        haloPillar.position.set(Math.cos(ha) * (r - 5), 14, Math.sin(ha) * (r - 5) - 4);
-        group.add(haloPillar);
+      if (isEntropyCathedral) {
+        // Morvath's Cathedral of Entropy: tilted salt-ash ruin obelisks & amber bell embers
+        const bellOrbMat = new THREE.MeshBasicMaterial({ color: 0xc29e58, toneMapped: false });
+        for (let hi = 0; hi < 8; hi++) {
+          const ha = (hi / 8) * Math.PI * 2;
+          if (Math.sin(ha) > 0.72) continue;
+          const ox = Math.cos(ha) * (r - 5.2);
+          const oz = Math.sin(ha) * (r - 5.2);
+          const ruinObelisk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 12.5 + (hi % 2) * 3.5, 1.8), stoneMat);
+          ruinObelisk.position.set(ox, 6.0, oz);
+          ruinObelisk.rotation.set((hi % 2 === 0 ? 1 : -1) * 0.08, ha, (hi % 3 - 1) * 0.07);
+          const bellOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), bellOrbMat);
+          bellOrb.position.set(ox * 0.88, 3.2, oz * 0.88);
+          group.add(ruinObelisk, bellOrb);
+          animatedProps.push({ obj: bellOrb, kind: 'bob', phase: hi * 0.7, baseY: 3.2, amp: 0.25 });
+        }
+      } else {
+        for (let hi = 0; hi < 8; hi++) {
+          const ha = (hi / 8) * Math.PI * 2;
+          const haloPillar = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.18, 6, 18), brassMat);
+          haloPillar.position.set(Math.cos(ha) * (r - 5), 14, Math.sin(ha) * (r - 5) - 4);
+          group.add(haloPillar);
+        }
       }
     } else if (rid === 'obsidian_depths') {
       // Mirror-Crystal Cavern with towering violet geodes & floating glass monoliths
-      const geoMat = new THREE.MeshStandardMaterial({ color: 0x9b66ff, emissive: 0x5c24d6, emissiveIntensity: 0.85, roughness: 0.1, metalness: 0.85 });
+      const geoMat = new THREE.MeshStandardMaterial({ color: 0x7248c4, emissive: 0x3b1894, emissiveIntensity: 0.35, roughness: 0.32, metalness: 0.68 });
       for (let gi = 0; gi < 8; gi++) {
         const ga = (gi / 8) * Math.PI * 2;
         const geode = new THREE.Mesh(new THREE.OctahedronGeometry(2.4 + (gi % 2) * 1.1, 0), geoMat);
@@ -5447,7 +5594,7 @@ export function buildSingleZoneEnvironment(
       }
     } else if (rid === 'imperial_citadel') {
       // Grand Imperial Cathedral Basilica with crimson carpet & twin gilded statue colonnades
-      const impGold = new THREE.MeshStandardMaterial({ color: 0xf0c969, metalness: 0.94, roughness: 0.18 });
+      const impGold = new THREE.MeshStandardMaterial({ color: 0xa6843c, metalness: 0.64, roughness: 0.44 });
       const sideAisleL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 24, r * 2.2), ironMat);
       sideAisleL.position.set(-(r - 1.5), 12, -4);
       const sideAisleR = new THREE.Mesh(new THREE.BoxGeometry(2.4, 24, r * 2.2), ironMat);
@@ -5480,9 +5627,8 @@ export function buildSingleZoneEnvironment(
     const lancetMat = new THREE.MeshBasicMaterial({
       map: wallRoseTex,
       transparent: true,
-      opacity: 0.74,
+      opacity: 0.54,
       side: THREE.DoubleSide,
-      toneMapped: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -5500,6 +5646,7 @@ export function buildSingleZoneEnvironment(
       const midX = (x1 + x2) / 2;
       const midZ = (z1 + z2) / 2;
       if (midZ > r * 0.7 && Math.abs(midX) < 12) return; // Keep southern Great Door entry open
+      if (zone.northDoor && midZ < -r * 0.7 && Math.abs(midX) < 12) return; // Keep northern twin-boss exit clear
       const len = Math.hypot(x2 - x1, z2 - z1);
       const ang = Math.atan2(x2 - x1, z2 - z1);
       const wall = new THREE.Mesh(
@@ -5572,8 +5719,8 @@ export function buildSingleZoneEnvironment(
         addWallSegment(x1, z1, x2, z2, 22, crysWall, true);
       }
     } else if (rid === 'pale_kingdom') {
-      // Open-air Sunlit Alabaster Marble Balustrade (sky visible all around!)
-      const marbleMat = new THREE.MeshStandardMaterial({ color: 0xe6e1d7, roughness: 0.34, metalness: 0.18 });
+      // Open-air Weathered Alabaster Marble Balustrade (sky visible all around, zero glare!)
+      const marbleMat = new THREE.MeshStandardMaterial({ color: 0x7e776e, roughness: 0.82, metalness: 0.06 });
       const wx = r * 1.16;
       const wz = r * 1.16;
       addWallSegment(-wx, -wz, wx, -wz, 4, marbleMat, false, true);
@@ -5587,6 +5734,7 @@ export function buildSingleZoneEnvironment(
       for (let i = 0; i < count; i++) {
         const a = (i / count) * Math.PI * 2;
         if (Math.sin(a) > 0.78) continue;
+        if (zone.northDoor && Math.sin(a) < -0.74) continue;
         const tree = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.8, 22, 8), barkMat);
         tree.position.set(Math.cos(a) * (r + 1.4), 11, Math.sin(a) * (r + 1.4));
         tree.castShadow = true;
@@ -5637,22 +5785,26 @@ export function buildSingleZoneEnvironment(
     addGuardianStatue(-18.5, -21, Math.PI * 0.3, 1.52);
     addGuardianStatue(18.5, -21, -Math.PI * 0.3, 1.52);
 
-    // Monumental stained-glass rose window gleaming high behind the throne arch
+    // Monumental stained-glass rose window gleaming softly behind the throne arch
     const roseTex = createStainedGlassTexture(accentHexStr);
     const roseWindow = new THREE.Mesh(
       new THREE.CircleGeometry(8.8, 44),
       new THREE.MeshBasicMaterial({
         map: roseTex,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.66,
         side: THREE.DoubleSide,
-        toneMapped: false,
       }),
     );
-    roseWindow.position.set(0, 14.5, -(r + 3.8));
+    if (zone.northDoor) {
+      roseWindow.position.set(r + 3.8, 14.5, 0);
+      roseWindow.rotation.y = -Math.PI / 2;
+    } else {
+      roseWindow.position.set(0, 14.5, -(r + 3.8));
+    }
     group.add(roseWindow);
 
-    // Throne Dais at North edge (far from southern entrance so boss feels imposing)
+    // Throne Dais (placed on East flank when northDoor exists so the north exit remains clear)
     const dais = new THREE.Group();
     const arch = createPointedGothicArch(13.5, 21.0, 0.92, stoneMat);
     arch.position.set(0, 0, -2.2);
@@ -5686,7 +5838,12 @@ export function buildSingleZoneEnvironment(
       ban.position.set(side * dist, 5.8, -1.8);
       dais.add(ban);
     }
-    dais.position.set(0, 0, -(r + 1.6));
+    if (zone.northDoor) {
+      dais.position.set(r + 1.6, 0, 0);
+      dais.rotation.y = -Math.PI / 2;
+    } else {
+      dais.position.set(0, 0, -(r + 1.6));
+    }
     group.add(dais);
 
     // Colossal flanking iron anchor chains tethering the throne arch to the outer columns
@@ -5768,13 +5925,12 @@ export function buildSingleZoneEnvironment(
     tipInst.computeBoundingSphere();
     group.add(candleInst, tipInst);
 
-    // 7 BESPOKE DEMON KING BOSS ROOM ARCHITECTURES
+    // 7 BESPOKE DEMON KING BOSS ROOM ARCHITECTURES (calibrated emissive / roughness — only focal objects glow!)
     if (region.id === 'ashen_throne') {
-      // Shattered Ashen Keep: tilted charred spires + glowing ember ash ring
       const ashMat = new THREE.MeshStandardMaterial({ color: 0x261a18, roughness: 0.92, metalness: 0.2 });
       const emberRing = new THREE.Mesh(
         new THREE.RingGeometry(r - 4.4, r - 3.6, 48),
-        new THREE.MeshBasicMaterial({ color: 0xff6228, transparent: true, opacity: 0.65, side: THREE.DoubleSide, toneMapped: false }),
+        new THREE.MeshBasicMaterial({ color: 0xc84418, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
       );
       emberRing.rotation.x = -Math.PI / 2;
       emberRing.position.set(0, 0.074, 0);
@@ -5790,21 +5946,21 @@ export function buildSingleZoneEnvironment(
         group.add(spire);
         const emberCore = new THREE.Mesh(
           new THREE.CylinderGeometry(0.18, 0.42, 4.5, 6),
-          new THREE.MeshBasicMaterial({ color: 0xff5a22, transparent: true, opacity: 0.85, toneMapped: false }),
+          new THREE.MeshBasicMaterial({ color: 0xe64e1c, transparent: true, opacity: 0.78 }),
         );
         emberCore.position.set(Math.cos(a) * (r - 2.4), 2.2, Math.sin(a) * (r - 2.4));
         group.add(emberCore);
       }
     } else if (region.id === 'weeping_forest') {
-      // Flooded Lantern Hollow: shallow glowing teal water pool + arching gnarled trees + hanging soul lanterns
+      // Flooded Lantern Hollow: shallow muted teal water pool + arching gnarled trees + glowing focal lanterns
       const poolMat = new THREE.MeshStandardMaterial({
         color: 0x0c242a,
-        emissive: 0x104048,
-        emissiveIntensity: 0.42,
-        roughness: 0.08,
-        metalness: 0.85,
+        emissive: 0x0a282d,
+        emissiveIntensity: 0.2,
+        roughness: 0.42,
+        metalness: 0.32,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.7,
       });
       const poolRing = new THREE.Mesh(new THREE.RingGeometry(11.5, r - 0.8, 48), poolMat);
       poolRing.rotation.x = -Math.PI / 2;
@@ -5816,7 +5972,7 @@ export function buildSingleZoneEnvironment(
       const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0x62f2cf, toneMapped: false });
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2 + 0.18;
-        if (Math.sin(a) > 0.72) continue;
+        if (Math.sin(a) > 0.72 || (zone.northDoor && Math.sin(a) < -0.72)) continue;
         const tx = Math.cos(a) * (r - 2.4);
         const tz = Math.sin(a) * (r - 2.4);
         const treeG = new THREE.Group();
@@ -5830,7 +5986,6 @@ export function buildSingleZoneEnvironment(
         bough.position.set(0, 10.6, 4.2);
         bough.rotation.x = 1.18;
         treeG.add(trunk, bough);
-        // Hanging teal soul lantern from the overarching branch
         const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.2, 4), ironMat);
         cord.position.set(0, 8.8, 6.2);
         const lan = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), lanternGlowMat);
@@ -5840,8 +5995,8 @@ export function buildSingleZoneEnvironment(
         group.add(treeG);
       }
     } else if (region.id === 'crimson_marches') {
-      // Volcanic Caldera Crucible: glowing lava moat + magma veins + jagged basalt spires
-      const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff3b14, toneMapped: false });
+      // Volcanic Iron Forge Colosseum: subdued lava moat (no bloom wash) + basalt spires
+      const lavaMat = new THREE.MeshBasicMaterial({ color: 0xc42d10, transparent: true, opacity: 0.78 });
       const magmaMoat = new THREE.Mesh(new THREE.RingGeometry(r - 3.6, r + 1.8, 56), lavaMat);
       magmaMoat.rotation.x = -Math.PI / 2;
       magmaMoat.position.set(0, 0.036, 0);
@@ -5856,7 +6011,7 @@ export function buildSingleZoneEnvironment(
         vein.renderOrder = 1;
         group.add(vein);
       }
-      const basaltMat = new THREE.MeshStandardMaterial({ color: 0x1a1314, roughness: 0.88, metalness: 0.3 });
+      const basaltMat = new THREE.MeshStandardMaterial({ color: 0x1a1314, roughness: 0.88, metalness: 0.25 });
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2 + 0.1;
         if (Math.sin(a) > 0.72) continue;
@@ -5867,8 +6022,8 @@ export function buildSingleZoneEnvironment(
         group.add(rock);
       }
     } else if (region.id === 'hollow_dominion') {
-      // Gilded Vault of Chains: crisscrossing overhead gold prison chains + gold hoard cones
-      const vaultGoldMat = new THREE.MeshStandardMaterial({ color: 0xd9a838, roughness: 0.26, metalness: 0.92, emissive: 0x3b2606, emissiveIntensity: 0.35 });
+      // Gilded Vault of Chains: burnished muted gold beams + coin hoards
+      const vaultGoldMat = new THREE.MeshStandardMaterial({ color: 0x9c7828, roughness: 0.46, metalness: 0.65, emissive: 0x261804, emissiveIntensity: 0.14 });
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
         const x1 = Math.cos(a) * (r - 0.5);
@@ -5893,12 +6048,12 @@ export function buildSingleZoneEnvironment(
         group.add(pile);
       }
     } else if (region.id === 'pale_kingdom') {
-      // Celestial Cathedral Rotunda: weathered pale limestone columns with burnished halos & soft cathedral beams
-      const marbleMat = new THREE.MeshStandardMaterial({ color: 0xa69f93, roughness: 0.58, metalness: 0.08 });
-      const haloGoldMat = new THREE.MeshBasicMaterial({ color: 0xc8a45e });
+      // Weathered pale limestone columns & burnished halos (zero blinding white surfaces!)
+      const marbleMat = new THREE.MeshStandardMaterial({ color: 0x7e776e, roughness: 0.82, metalness: 0.05 });
+      const haloGoldMat = new THREE.MeshBasicMaterial({ color: 0x9a7b42 });
       const sanctRing = new THREE.Mesh(
         new THREE.RingGeometry(13.5, 14.3, 64),
-        new THREE.MeshBasicMaterial({ color: 0xd4be88, transparent: true, opacity: 0.36, side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ color: 0xa89262, transparent: true, opacity: 0.28, side: THREE.DoubleSide }),
       );
       sanctRing.rotation.x = -Math.PI / 2;
       sanctRing.position.set(0, 0.15, sealZ);
@@ -5906,7 +6061,7 @@ export function buildSingleZoneEnvironment(
       group.add(sanctRing);
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
-        if (Math.sin(a) > 0.75) continue;
+        if (Math.sin(a) > 0.75 || (zone.northDoor && Math.sin(a) < -0.75)) continue;
         const mx = Math.cos(a) * (r - 3.6);
         const mz = Math.sin(a) * (r - 3.6);
         const pCol = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.82, 16.5, 12), marbleMat);
@@ -5919,7 +6074,7 @@ export function buildSingleZoneEnvironment(
         group.add(pHalo);
         animatedProps.push({ obj: pHalo, kind: 'orb', phase: i * 0.8, baseY: 14.6 });
       }
-      const rayMat = new THREE.MeshBasicMaterial({ color: 0xd8c9a8, transparent: true, opacity: 0.055, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+      const rayMat = new THREE.MeshBasicMaterial({ color: 0xbaa882, transparent: true, opacity: 0.024, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
       for (let s = 0; s < 3; s++) {
         const ray = new THREE.Mesh(new THREE.ConeGeometry(4.6, 26, 12, 1, true), rayMat);
         ray.position.set((s - 1) * 9.5, 13.0, sealZ + (s === 1 ? -4 : 2));
@@ -5927,8 +6082,8 @@ export function buildSingleZoneEnvironment(
         group.add(ray);
       }
     } else if (region.id === 'obsidian_depths') {
-      // Shattered Mirror Sanctum: angled floating obsidian mirrors + glowing violet prisms
-      const mirrorMat = new THREE.MeshStandardMaterial({ color: 0x161224, roughness: 0.04, metalness: 0.98, emissive: 0x2e1252, emissiveIntensity: 0.45 });
+      // Shattered Mirror Sanctum: angled obsidian mirrors + small glowing violet focal prisms
+      const mirrorMat = new THREE.MeshStandardMaterial({ color: 0x161224, roughness: 0.28, metalness: 0.72, emissive: 0x200d38, emissiveIntensity: 0.22 });
       const prismMat = new THREE.MeshBasicMaterial({ color: 0xc26eff, toneMapped: false });
       for (let i = 0; i < 9; i++) {
         const a = (i / 9) * Math.PI * 2 + 0.15;
@@ -5947,7 +6102,7 @@ export function buildSingleZoneEnvironment(
         animatedProps.push({ obj: prism, kind: 'orb', phase: i * 1.3 + 1.0, baseY: pBaseY });
       }
     } else if (region.id === 'imperial_citadel') {
-      // Grand Imperial Eclipse Court: colossal solar eclipse ring behind throne + twin hanging chandeliers
+      // Grand Imperial Eclipse Court: restrained corona + small glowing chandelier orbs
       const eclipseGroup = new THREE.Group();
       eclipseGroup.position.set(0, 14.5, -r + 3.2);
       const darkDisk = new THREE.Mesh(
@@ -5956,11 +6111,11 @@ export function buildSingleZoneEnvironment(
       );
       const coronaOuter = new THREE.Mesh(
         new THREE.TorusGeometry(7.6, 0.36, 10, 56),
-        new THREE.MeshBasicMaterial({ color: 0xffa838, toneMapped: false }),
+        new THREE.MeshBasicMaterial({ color: 0xd18a2a }),
       );
       const coronaCrimson = new THREE.Mesh(
         new THREE.TorusGeometry(8.5, 0.18, 8, 56),
-        new THREE.MeshBasicMaterial({ color: 0xff2848, toneMapped: false }),
+        new THREE.MeshBasicMaterial({ color: 0xc2223a }),
       );
       eclipseGroup.add(darkDisk, coronaOuter, coronaCrimson);
       group.add(eclipseGroup);
@@ -5989,7 +6144,7 @@ export function buildSingleZoneEnvironment(
     // Fallen knight sword memorials plunged cleanly into the outer sanctum flagstones
     for (let si = 0; si < 14; si++) {
       const a = (si / 14) * Math.PI * 2 + 0.2;
-      if (Math.sin(a) > 0.76) continue;
+      if (Math.sin(a) > 0.76 || (zone.northDoor && Math.sin(a) < -0.76)) continue;
       const sr = 23.5 + (si % 3) * 2.8;
       const sx = Math.cos(a) * sr;
       const sz = Math.sin(a) * sr;
@@ -6021,7 +6176,7 @@ export function buildSingleZoneEnvironment(
     const ud = new THREE.Object3D();
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2 + 0.12;
-      if (Math.sin(a) > 0.72) {
+      if (Math.sin(a) > 0.72 || (zone.northDoor && Math.sin(a) < -0.72)) {
         ud.scale.setScalar(0);
       } else {
         ud.position.set(Math.cos(a) * (r - 5.2), 0, Math.sin(a) * (r - 5.2));
@@ -6353,7 +6508,7 @@ export function buildSingleZoneEnvironment(
         metalness: 0.28,
       });
       const timberMat = oakMat;
-      const winGlowMat = new THREE.MeshBasicMaterial({ color: 0xffb35c, transparent: true, opacity: 0.78, toneMapped: false });
+      const winGlowMat = new THREE.MeshBasicMaterial({ color: 0xdca052, transparent: true, opacity: 0.62 });
 
       const gableShape = new THREE.Shape();
       gableShape.moveTo(-3.9, 0);
@@ -7115,16 +7270,15 @@ export function buildSingleZoneEnvironment(
       runner.receiveShadow = true;
       group.add(runner);
 
-      // Glowing stained-glass rose window high above the northern portal
+      // Stained-glass rose window high above the northern portal (no bloom wash)
       const roseTex = createStainedGlassTexture(accentHexStr);
       const rose = new THREE.Mesh(
         new THREE.CircleGeometry(6.8, 40),
         new THREE.MeshBasicMaterial({
           map: roseTex,
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.64,
           side: THREE.DoubleSide,
-          toneMapped: false,
         }),
       );
       rose.position.set(0, 12.6, zone.zEnd - 1.2);
@@ -7190,9 +7344,8 @@ export function buildSingleZoneEnvironment(
             new THREE.MeshBasicMaterial({
               map: roseTex,
               transparent: true,
-              opacity: 0.78,
+              opacity: 0.54,
               side: THREE.DoubleSide,
-              toneMapped: false,
             }),
           );
           lancet.position.set(side * (zone.halfWidth - 0.15), 8.2, z + 4.6);
@@ -7863,7 +8016,6 @@ export function buildSingleZoneEnvironment(
     const turnWallGroup = new THREE.Group();
     const curbGlowMat = new THREE.MeshBasicMaterial({
       color: region.brazierColor,
-      toneMapped: false,
     });
     const wallH =
       zone.kind === 'bridge' ? 1.8 : zone.kind === 'forest' ? 2.5 : zone.kind === 'graveyard' ? 2.6 : 3.2;
@@ -8048,7 +8200,7 @@ export function buildSingleZoneEnvironment(
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
-    const light = new THREE.PointLight(colHex, isSanctuary ? 4.5 : 8.0, 15, 1.8);
+    const light = new THREE.PointLight(colHex, isSanctuary ? 3.2 : 4.2, 15, 1.8);
     light.position.y = 1.8;
 
     g.add(flame, ring, light);
@@ -8177,7 +8329,7 @@ export function buildSingleZoneEnvironment(
       group.add(pod);
     }
     // Shallow glowing teal forest pools scattered along the bare mossy earth
-    const poolMat = new THREE.MeshStandardMaterial({ color: 0x154d4a, emissive: 0x0b3634, roughness: 0.1, metalness: 0.85, transparent: true, opacity: 0.78 });
+    const poolMat = new THREE.MeshStandardMaterial({ color: 0x154d4a, emissive: 0x0b3634, emissiveIntensity: 0.18, roughness: 0.44, metalness: 0.3, transparent: true, opacity: 0.72 });
     for (let p = 0; p < 5; p++) {
       const pool = new THREE.Mesh(new THREE.CircleGeometry(3.2 + (p % 2) * 1.4, 20), poolMat);
       pool.rotation.x = -Math.PI / 2;
@@ -8195,7 +8347,7 @@ export function buildSingleZoneEnvironment(
     }
   } else if (rid === 'crimson_marches') {
     // Brutalist glowing lava veins splitting the bare basalt ground & jagged iron soot sky-ribs
-    const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff4c1a, transparent: true, opacity: 0.88 });
+    const lavaMat = new THREE.MeshBasicMaterial({ color: 0xc23012, transparent: true, opacity: 0.78 });
     for (let v = 0; v < 4; v++) {
       const crack = new THREE.Mesh(new THREE.PlaneGeometry(kW * 1.65, 1.45), lavaMat);
       crack.rotation.x = -Math.PI / 2;
@@ -8222,8 +8374,8 @@ export function buildSingleZoneEnvironment(
       group.add(chandelier);
     }
   } else if (rid === 'pale_kingdom') {
-    // Radiant open sunlit sky corona & soaring marble flying buttresses
-    const marbleMat = new THREE.MeshStandardMaterial({ color: 0xe6e0d4, roughness: 0.35, metalness: 0.18 });
+    // Weathered stone buttresses & muted dawn ring (no sky glare!)
+    const marbleMat = new THREE.MeshStandardMaterial({ color: 0x7e776e, roughness: 0.84, metalness: 0.05 });
     for (let i = 0; i < 6; i++) {
       const mz = zone.zStart - (i + 0.5) * (kSpanZ / 6);
       [-1, 1].forEach((side) => {
@@ -8234,13 +8386,13 @@ export function buildSingleZoneEnvironment(
     }
     const sunHalo = new THREE.Mesh(
       new THREE.RingGeometry(24, 34, 48),
-      new THREE.MeshBasicMaterial({ color: 0xfff2c6, transparent: true, opacity: 0.25, side: THREE.DoubleSide, fog: false, blending: THREE.AdditiveBlending }),
+      new THREE.MeshBasicMaterial({ color: 0xb8a682, transparent: true, opacity: 0.14, side: THREE.DoubleSide, fog: false, blending: THREE.AdditiveBlending }),
     );
     sunHalo.position.set(0, 48, zone.zEnd - 86);
     group.add(sunHalo);
   } else if (rid === 'obsidian_depths') {
     // Low crystalline cavern stalactite roof sparkling with violet crystal clusters
-    const crystalMat = new THREE.MeshStandardMaterial({ color: 0x8f5eff, emissive: 0x5c2ad6, emissiveIntensity: 0.9, roughness: 0.12, metalness: 0.8 });
+    const crystalMat = new THREE.MeshStandardMaterial({ color: 0x7248c4, emissive: 0x3b1894, emissiveIntensity: 0.42, roughness: 0.28, metalness: 0.68 });
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(kW * 2.8, kSpanZ + 40), stoneMat);
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(0, 28, kMidZ);
@@ -8269,9 +8421,8 @@ export function buildSingleZoneEnvironment(
   // Distinct Realistic Kingdom Landmarks & Lively Animated Scenery (placed cleanly off-walkway for grand depth!)
   const landmarkSign = zone.kind === 'sanctum' ? 1.25 : 1.0;
   if (rid === 'ashen_throne') {
-    // Fallen siege catapults, charred battlements, war-banner poles & drifting ruined citadel towers on the horizon
     const ashRock = new THREE.MeshStandardMaterial({ color: 0x262021, roughness: 0.96, metalness: 0.06 });
-    const emberGlow = new THREE.MeshBasicMaterial({ color: 0xff5a24, transparent: true, opacity: 0.85, toneMapped: false });
+    const emberGlow = new THREE.MeshBasicMaterial({ color: 0xd44b1e, transparent: true, opacity: 0.72 });
     for (let i = 0; i < 6; i++) {
       const z = zone.zStart - (i + 0.45) * (kSpanZ / 6);
       const side = i % 2 === 0 ? 1 : -1;
@@ -8283,7 +8434,6 @@ export function buildSingleZoneEnvironment(
       slit.position.set(side * (kW + 14.5 * landmarkSign), 16, z);
       slit.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
       group.add(slit);
-      // Tattered crimson siege banner swaying softly in the ash wind
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 9.5, 6), ironMat);
       pole.position.set(side * (kW + 2.2), 4.75, z);
       const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 5.2), bannerMat);
@@ -8291,7 +8441,6 @@ export function buildSingleZoneEnvironment(
       group.add(pole, flag);
       animatedProps.push({ obj: flag, kind: 'banner', phase: i * 1.3, baseY: 6.8, amp: 0.18 });
     }
-    // Scorched broken sword monuments framing the battlefields
     for (let s = 0; s < 5; s++) {
       const side = s % 2 === 0 ? -1 : 1;
       const sz = zone.zStart - (s + 0.8) * (kSpanZ / 5.4);
@@ -8304,7 +8453,6 @@ export function buildSingleZoneEnvironment(
       group.add(blade, guard);
     }
   } else if (rid === 'weeping_forest') {
-    // Gnarled giant mossy root bridges, glowing hanging spore-lanterns & crumbling stone well-shrines
     const mossMat = new THREE.MeshStandardMaterial({ color: 0x1f3a2e, roughness: 0.94, metalness: 0.04 });
     const lanternMat = new THREE.MeshBasicMaterial({ color: 0x5ff0c8, toneMapped: false });
     for (let i = 0; i < 8; i++) {
@@ -8313,22 +8461,19 @@ export function buildSingleZoneEnvironment(
       const rootCluster = new THREE.Mesh(new THREE.ConeGeometry(4.5 + (i % 3), 18 + (i % 2) * 8, 7), mossMat);
       rootCluster.position.set(side * (kW + 10 + (i % 2) * 5), 9, z);
       group.add(rootCluster);
-      // Hanging willow spore lantern gently bobbing
       const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 7.5, 4), ironMat);
       rope.position.set(side * (kW - 1.5), 16.5, z);
       const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 0), lanternMat);
       orb.position.set(side * (kW - 1.5), 12.6, z);
       group.add(rope, orb);
       animatedProps.push({ obj: orb, kind: 'bob', phase: i * 0.95, baseY: 12.6, amp: 0.42 });
-      // Giant shelf-mushroom caps along the perimeter trunks
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.8, 0.6, 10), mossMat);
       cap.position.set(side * (kW + 4.8), 3.6 + (i % 3) * 1.4, z + 1.5);
       group.add(cap);
     }
   } else if (rid === 'crimson_marches') {
-    // Towering volcanic forge smokestacks, pouring molten magma waterfalls & rotating iron war-gears
     const basaltMat = new THREE.MeshStandardMaterial({ color: 0x1e1616, roughness: 0.92, metalness: 0.14 });
-    const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff4618, transparent: true, opacity: 0.9, toneMapped: false });
+    const magmaMat = new THREE.MeshBasicMaterial({ color: 0xc23414, transparent: true, opacity: 0.78 });
     for (let i = 0; i < 6; i++) {
       const z = zone.zStart - (i + 0.5) * (kSpanZ / 6);
       const side = i % 2 === 0 ? 1 : -1;
@@ -8339,7 +8484,6 @@ export function buildSingleZoneEnvironment(
       lavaFall.position.set(side * (kW + 13.8), 14, z);
       lavaFall.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
       group.add(lavaFall);
-      // Giant spinning bronze foundry wheel flanking the arena
       const gear = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.55, 6, 10), ironMat);
       gear.position.set(side * (kW + 6.5), 7.5, z);
       gear.rotation.y = Math.PI / 2;
@@ -8347,8 +8491,7 @@ export function buildSingleZoneEnvironment(
       animatedProps.push({ obj: gear, kind: 'spin', phase: i * 0.7, baseY: 7.5, amp: 0.45 });
     }
   } else if (rid === 'hollow_dominion') {
-    // Colossal gilded treasury vaults, towering coin-column obelisks & giant suspended iron chains
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xe3b854, metalness: 0.95, roughness: 0.18 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xa68436, metalness: 0.64, roughness: 0.46 });
     for (let i = 0; i < 6; i++) {
       const z = zone.zStart - (i + 0.5) * (kSpanZ / 6);
       const side = i % 2 === 0 ? 1 : -1;
@@ -8360,7 +8503,6 @@ export function buildSingleZoneEnvironment(
       crownRing.rotation.x = Math.PI / 2;
       group.add(crownRing);
       animatedProps.push({ obj: crownRing, kind: 'spin', phase: i * 1.1, baseY: 21, amp: 0.55 });
-      // Draped iron chain swooping dramatically across the hall
       if (i % 2 === 0) {
         const chainCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(-kW - 8, 19, z),
@@ -8371,9 +8513,9 @@ export function buildSingleZoneEnvironment(
       }
     }
   } else if (rid === 'pale_kingdom') {
-    // Sun-drenched classical alabaster aqueducts, towering gilded angel obelisks & rotating sun astrolabes
-    const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf0ebe2, roughness: 0.26, metalness: 0.22 });
-    const sunGold = new THREE.MeshStandardMaterial({ color: 0xf5d47a, emissive: 0x6e5210, emissiveIntensity: 0.45, metalness: 0.9, roughness: 0.2 });
+    // Weathered limestone aqueducts, muted stone obelisks & warm bronze astrolabes
+    const marbleMat = new THREE.MeshStandardMaterial({ color: 0x7e776e, roughness: 0.84, metalness: 0.05 });
+    const sunGold = new THREE.MeshStandardMaterial({ color: 0x9c8044, emissive: 0x3b2a08, emissiveIntensity: 0.16, metalness: 0.62, roughness: 0.45 });
     for (let i = 0; i < 6; i++) {
       const z = zone.zStart - (i + 0.5) * (kSpanZ / 6);
       const side = i % 2 === 0 ? 1 : -1;
@@ -8390,8 +8532,8 @@ export function buildSingleZoneEnvironment(
       }
     }
   } else if (rid === 'obsidian_depths') {
-    // Levitating mirror shards, towering amethyst geode spires & orbiting void halos
-    const shardMat = new THREE.MeshStandardMaterial({ color: 0x9b66ff, emissive: 0x5622c8, emissiveIntensity: 0.85, roughness: 0.08, metalness: 0.92 });
+    // Levitating mirror shards & muted amethyst spires
+    const shardMat = new THREE.MeshStandardMaterial({ color: 0x6b45bd, emissive: 0x311472, emissiveIntensity: 0.35, roughness: 0.28, metalness: 0.68 });
     for (let i = 0; i < 8; i++) {
       const z = zone.zStart - (i + 0.4) * (kSpanZ / 8);
       const side = i % 2 === 0 ? 1 : -1;
@@ -8401,16 +8543,15 @@ export function buildSingleZoneEnvironment(
       group.add(spire);
       animatedProps.push({ obj: spire, kind: 'bob', phase: i * 1.25, baseY: spire.position.y, amp: 0.85 });
       if (i % 2 === 0) {
-        const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.32, 9.5, 5.2), new THREE.MeshStandardMaterial({ color: 0x1a1432, metalness: 1.0, roughness: 0.04 }));
+        const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.32, 9.5, 5.2), new THREE.MeshStandardMaterial({ color: 0x1a1432, metalness: 0.68, roughness: 0.28 }));
         mirror.position.set(side * (kW + 14.5), 11, z);
         mirror.rotation.y = side * -0.35;
         group.add(mirror);
       }
     }
   } else if (rid === 'imperial_citadel') {
-    // Monumental triumphal arches, giant gilded eagle-crowned columns & floating royal regalia rings
-    const impGold = new THREE.MeshStandardMaterial({ color: 0xf0c969, metalness: 0.95, roughness: 0.16 });
-    const impObs = new THREE.MeshStandardMaterial({ color: 0x181520, metalness: 0.52, roughness: 0.34 });
+    const impGold = new THREE.MeshStandardMaterial({ color: 0xa6843c, metalness: 0.64, roughness: 0.44 });
+    const impObs = new THREE.MeshStandardMaterial({ color: 0x181520, metalness: 0.48, roughness: 0.44 });
     for (let i = 0; i < 5; i++) {
       const z = zone.zStart - (i + 0.5) * (kSpanZ / 5);
       [-1, 1].forEach((side) => {
