@@ -52,7 +52,15 @@ export type WeaponId =
   | 'swarm_urn'
   | 'astral_spellsword'
   | 'sovereign_arsenal'
-  | 'eclipse_bladeswarm';
+  | 'eclipse_bladeswarm'
+  | 'tarot_of_ash'
+  | 'phantom_deck'
+  | 'gilded_kunai_fan'
+  | 'requiem_warbell'
+  | 'astral_grimoire'
+  | 'mirror_parasol'
+  | 'chain_chakram_twin'
+  | 'executioner_halberd';
 
 export type RegionId =
   | 'ashen_throne'
@@ -161,10 +169,14 @@ export interface WeaponDef {
     | 'prism'
     | 'swarm'
     | 'spellsword'
-    | 'summon_swords';
+    | 'summon_swords'
+    | 'cards';
   projectileColor?: number;
   projectileSpeed?: number;
   projectileCount?: number;
+  longDescription?: string;
+  rmbName?: string;
+  rmbDescription?: string;
 }
 
 export interface RetainerDef {

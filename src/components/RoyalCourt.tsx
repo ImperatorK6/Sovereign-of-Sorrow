@@ -10,6 +10,7 @@ import {
   getRegionById,
   getRetainerSkillCost,
   getRetainerUpgradeCost,
+  getWeaponStrengths,
   isRegionUnlocked,
   KINGDOM_LORE,
   REGIONS,
@@ -36,6 +37,12 @@ import {
   SkillPortrait,
   WeaponPortrait,
 } from './Portraits';
+import {
+  getDemonKingForTerritory,
+  SevenKingdomsMap,
+  TerritorySelectionId,
+  WORLD_TERRITORIES,
+} from './SevenKingdomsMap';
 
 type CourtTab = 'campaign' | 'court' | 'skills' | 'armory' | 'codex';
 
@@ -60,7 +67,15 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
 }) => {
   const [tab, setTab] = useState<CourtTab>('campaign');
   const [selectedRetainer, setSelectedRetainer] = useState<RetainerId>('first_knight');
+  const [selectedWeaponId, setSelectedWeaponId] = useState<WeaponId>(save.weapon);
+  const [selectedTerritoryId, setSelectedTerritoryId] = useState<TerritorySelectionId>(save.selectedRegion);
   const [confirmReset, setConfirmReset] = useState(false);
+  const activeWeapon = WEAPONS.find((w) => w.id === selectedWeaponId) || WEAPONS[0];
+  const activeWeaponStrength = getWeaponStrengths(activeWeapon);
+  const activeWeaponOwned = save.unlockedWeapons.includes(activeWeapon.id);
+  const activeWeaponEquipped = save.weapon === activeWeapon.id;
+  const activeWeaponRank = save.weaponUpgrades[activeWeapon.id] || 0;
+  const activeWeaponUpgCost = 90 + activeWeaponRank * 75;
 
   const act = getActNumber(save);
   const stats = computeDerivedStats(save);
@@ -241,136 +256,218 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
           </div>
 
           {/* CAMPAIGN TAB */}
-          {tab === 'campaign' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-              {/* Interactive War Map */}
-              <div className="lg:col-span-7 relative min-h-[380px] border border-[#c8a86b]/20 bg-[#100d14]/85 overflow-hidden">
-                <img
-                  src={ASSETS.warMap}
-                  alt="Map of the seven demon kingdoms"
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover opacity-55"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#09080c]/75 via-[#09080c]/20 to-[#09080c]/40" />
+          {tab === 'campaign' && (() => {
+            const unlockedIds = REGIONS.filter((r) => isRegionUnlocked(save, r.id)).map((r) => r.id);
+            const activeTerritory =
+              WORLD_TERRITORIES.find((t) => t.id === selectedTerritoryId) ?? WORLD_TERRITORIES[0];
+            const activeTerritoryRegion = activeTerritory.regionId
+              ? getRegionById(activeTerritory.regionId)
+              : null;
+            const activeTerritoryUnlocked =
+              !activeTerritory.regionId || unlockedIds.includes(activeTerritory.regionId);
+            const activeTerritoryConquered =
+              !!activeTerritory.regionId && save.conqueredRegions.includes(activeTerritory.regionId);
+            const activeTerritoryKing = getDemonKingForTerritory(activeTerritory.id);
+            const territoryPortraitSrc =
+              activeTerritory.id === 'pale_kingdom'
+                ? ASSETS.portraitSeraphine
+                : activeTerritoryKing.portraitSrc;
 
-                {/* SVG Connecting Lines */}
-                <svg className="absolute inset-0 w-full h-full pointer-events-none">
-                  {REGIONS.slice(1).map((r, i) => {
-                    const prev = REGIONS[i];
-                    const unlocked = isRegionUnlocked(save, r.id);
-                    return (
-                      <line
-                        key={r.id}
-                        x1={`${prev.mapPos.x}%`}
-                        y1={`${prev.mapPos.y}%`}
-                        x2={`${r.mapPos.x}%`}
-                        y2={`${r.mapPos.y}%`}
-                        stroke={unlocked ? 'rgba(200,168,107,0.55)' : 'rgba(255,255,255,0.16)'}
-                        strokeWidth={unlocked ? 1.8 : 1}
-                        strokeDasharray={unlocked ? undefined : '4 5'}
-                      />
-                    );
-                  })}
-                </svg>
+            const handleSelectTerritory = (id: TerritorySelectionId) => {
+              setSelectedTerritoryId(id);
+              const meta = WORLD_TERRITORIES.find((t) => t.id === id);
+              if (meta?.regionId && isRegionUnlocked(save, meta.regionId)) {
+                onUpdateSave((prev) => ({ ...prev, selectedRegion: meta.regionId! }));
+              }
+            };
 
-                {/* Region Nodes */}
-                {REGIONS.map((r) => {
-                  const unlocked = isRegionUnlocked(save, r.id);
-                  const conquered = save.conqueredRegions.includes(r.id);
-                  const selected = save.selectedRegion === r.id;
-                  return (
-                    <button
-                      key={r.id}
-                      onClick={() => {
-                        if (!unlocked) return;
-                        onUpdateSave((prev) => ({ ...prev, selectedRegion: r.id }));
-                      }}
-                      disabled={!unlocked}
-                      style={{ left: `${r.mapPos.x}%`, top: `${r.mapPos.y}%` }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1.5 text-left transition-transform cursor-pointer disabled:cursor-not-allowed ${
-                        selected
-                          ? 'bg-[#0b090f]/95 border border-[#c8a86b] scale-105 z-10'
-                          : conquered
-                          ? 'bg-[#0b090f]/88 border border-[#5ec2d4]/60'
-                          : unlocked
-                          ? 'bg-[#0b090f]/88 border border-[#c8382b]/65 hover:border-[#e85d38]'
-                          : 'bg-[#0b090f]/70 border border-white/12 opacity-55'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 text-[11px] font-display font-semibold whitespace-nowrap">
-                        {conquered ? (
-                          <Check className="w-3 h-3 text-[#5ec2d4]" />
-                        ) : !unlocked ? (
-                          <Lock className="w-3 h-3 text-[#9e968d]" />
-                        ) : (
-                          <Swords className="w-3 h-3 text-[#c8382b]" />
-                        )}
-                        <span className="text-[#ece6dc]">{r.name}</span>
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                  {/* Interactive Seven Kingdoms & Demon Kings' Territories World Map */}
+                  <div className="lg:col-span-7 flex flex-col gap-3">
+                    <SevenKingdomsMap
+                      selectedId={selectedTerritoryId}
+                      onSelect={handleSelectTerritory}
+                      conqueredRegions={save.conqueredRegions}
+                      unlockedRegions={unlockedIds}
+                      activeBattleRegionId={save.selectedRegion}
+                    />
+
+                    {/* Quick Kingdom & Demon King Territory Selector Strip */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {WORLD_TERRITORIES.map((t) => {
+                        const unlocked = !t.regionId || unlockedIds.includes(t.regionId);
+                        const conquered = !!t.regionId && save.conqueredRegions.includes(t.regionId);
+                        const selected = selectedTerritoryId === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            onClick={() => handleSelectTerritory(t.id)}
+                            className={`px-2.5 py-2 border text-left transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-[#1a1522] border-[#c8a86b]'
+                                : conquered
+                                ? 'bg-[#101319] border-[#5ec2d4]/40 hover:border-[#5ec2d4]'
+                                : unlocked
+                                ? 'bg-[#121017] border-white/12 hover:border-[#c8a86b]/55'
+                                : 'bg-[#0b0910] border-white/8 opacity-65 hover:opacity-90'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[9.5px] font-mono uppercase">
+                              <span style={{ color: t.accent }} className="truncate">
+                                {t.kingdomName}
+                              </span>
+                              {conquered ? (
+                                <Check className="w-3 h-3 text-[#5ec2d4] shrink-0" />
+                              ) : !unlocked ? (
+                                <Lock className="w-3 h-3 text-[#8d847c] shrink-0" />
+                              ) : !t.regionId ? (
+                                <Crown className="w-3 h-3 text-[#e6b84e] shrink-0" />
+                              ) : (
+                                <Swords className="w-3 h-3 text-[#c8382b] shrink-0" />
+                              )}
+                            </div>
+                            <div className="font-display text-xs font-semibold text-[#ece6dc] truncate mt-0.5">
+                              {t.territoryTitle}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Selected Territory & Demon King Dossier */}
+                  <div className="lg:col-span-5 flex flex-col justify-between bg-[#121017]/92 border border-[#c8a86b]/22 p-6 space-y-5">
+                    <div className="space-y-4">
+                      <div className="flex items-start gap-4 pb-4 border-b border-white/10">
+                        <DemonKingPortrait
+                          src={territoryPortraitSrc}
+                          name={activeTerritory.rulerName}
+                          accent={activeTerritory.accent}
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-[11px] font-mono uppercase tracking-[0.14em]" style={{ color: activeTerritory.accent }}>
+                            {activeTerritoryRegion ? activeTerritoryRegion.actLabel : activeTerritory.kingdomName}
+                          </div>
+                          <h2 className="font-display text-2xl font-semibold text-[#ece6dc] tracking-wide leading-tight">
+                            {activeTerritory.territoryTitle}
+                          </h2>
+                          <div className="text-xs text-[#c8a86b]">
+                            {activeTerritory.rulerName} · {activeTerritory.rulerTitle}
+                          </div>
+                        </div>
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
 
-              {/* Selected Region Dossier */}
-              <div className="lg:col-span-5 flex flex-col justify-between bg-[#121017]/90 border border-[#c8a86b]/18 p-6 space-y-5">
-                <div className="space-y-3">
-                  <div className="text-xs text-[#c8a86b]">{selectedRegion.actLabel}</div>
-                  <h2 className="font-display text-2xl font-semibold text-[#ece6dc] tracking-wide">
-                    {selectedRegion.name}
-                  </h2>
-                  <p className="text-sm text-[#b8afa2] leading-relaxed">
-                    {selectedRegion.description}
-                  </p>
+                      <p className="text-sm text-[#b8afa2] leading-relaxed">
+                        {activeTerritoryRegion ? activeTerritoryRegion.description : activeTerritory.description}
+                      </p>
 
-                  <div className="pt-4 border-t border-white/10 space-y-2.5 text-sm">
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[#9e968d]">Territory</span>
-                      <span className="text-[#ece6dc]">{selectedRegion.kingdom}</span>
+                      {activeTerritoryRegion ? (
+                        <>
+                          {/* Kingdom Stage Route */}
+                          <div className="space-y-1.5 pt-2 border-t border-white/10">
+                            <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8d847c]">
+                              Territory Progression Route
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                              {activeTerritoryRegion.stages.map((st, sIdx) => (
+                                <div
+                                  key={st.name}
+                                  className="px-2 py-1.5 bg-[#0b0910] border border-white/10 min-w-0"
+                                >
+                                  <div className="text-[9px] font-mono text-[#c8a86b]">STAGE {sIdx + 1}</div>
+                                  <div className="text-[#ece6dc] truncate font-medium">{st.name}</div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="pt-3 border-t border-white/10 space-y-2 text-sm">
+                            <div className="flex justify-between gap-4">
+                              <span className="text-[#9e968d]">Sovereign Seat</span>
+                              <span className="text-[#ece6dc]">{activeTerritoryRegion.kingdom}</span>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <span className="text-[#9e968d]">Commander</span>
+                              <span className="text-[#ece6dc] text-right">
+                                {activeTerritoryRegion.bossName}
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <span className="text-[#9e968d]">Recommended Level</span>
+                              <span className="font-mono tabular-nums text-[#ece6dc]">
+                                {activeTerritoryRegion.recommendedLevel}
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <span className="text-[#9e968d]">First Clear Spoils</span>
+                              <span className="font-mono tabular-nums text-[#c8a86b]">
+                                +{activeTerritoryRegion.essenceReward} Essence
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <span className="text-[#9e968d]">Fragment</span>
+                              <span className="text-[#5ec2d4]">{activeTerritoryRegion.fragmentName}</span>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="pt-3 border-t border-white/10 space-y-2.5 text-sm">
+                          <div className="flex justify-between gap-4">
+                            <span className="text-[#9e968d]">Demon King</span>
+                            <span className="text-[#ece6dc]">{activeTerritoryKing.name}</span>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-[#9e968d]">Domain</span>
+                            <span className="text-[#e6b84e]">{activeTerritoryKing.domain}</span>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-[#9e968d]">Armament</span>
+                            <span className="text-[#ece6dc] text-right">{activeTerritoryKing.signatureWeapon}</span>
+                          </div>
+                          <p className="text-xs text-[#d8c499] italic leading-relaxed pt-1">
+                            {activeTerritoryKing.quote}
+                          </p>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[#9e968d]">Commander</span>
-                      <span className="text-[#ece6dc] text-right">
-                        {selectedRegion.bossName}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[#9e968d]">Recommended Level</span>
-                      <span className="font-mono tabular-nums text-[#ece6dc]">
-                        {selectedRegion.recommendedLevel}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[#9e968d]">First Clear Spoils</span>
-                      <span className="font-mono tabular-nums text-[#c8a86b]">
-                        +{selectedRegion.essenceReward} Essence
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[#9e968d]">Fragment</span>
-                      <span className="text-[#5ec2d4]">{selectedRegion.fragmentName}</span>
+
+                    <div className="pt-2 flex flex-col gap-2">
+                      {activeTerritoryRegion ? (
+                        activeTerritoryUnlocked ? (
+                          <button
+                            onClick={() => onStartBattle(activeTerritoryRegion.id)}
+                            className="w-full py-3 text-sm font-semibold bg-[#c8382b] text-[#ece6dc] hover:bg-[#d94638] transition-colors cursor-pointer"
+                          >
+                            {activeTerritoryConquered
+                              ? 'Replay Territory'
+                              : `Deploy to ${activeTerritoryRegion.name}`}
+                          </button>
+                        ) : (
+                          <div className="w-full py-3 px-4 text-xs font-mono text-center bg-[#0b0910] border border-white/12 text-[#9e968d]">
+                            SEALED BORDER · CONQUER PRIOR KINGDOMS TO MARCH HERE
+                          </div>
+                        )
+                      ) : (
+                        <button
+                          onClick={() => onStartBattle(selectedRegion.id)}
+                          className="w-full py-3 text-sm font-semibold bg-[#1c1610] border border-[#c8a86b]/45 text-[#f0d28d] hover:border-[#f0d28d] transition-colors cursor-pointer"
+                        >
+                          Deploy to Active Front ({selectedRegion.name})
+                        </button>
+                      )}
+                      {activeTerritoryRegion?.isFinalBoss && (
+                        <p className="text-xs text-[#9e968d] text-center">
+                          Four-phase confrontation against the First Sovereign.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
-
-                <div className="pt-4 flex flex-col gap-2">
-                  <button
-                    onClick={() => onStartBattle(selectedRegion.id)}
-                    className="w-full py-3 text-sm font-semibold bg-[#c8382b] text-[#ece6dc] hover:bg-[#d94638] transition-colors cursor-pointer"
-                  >
-                    {save.conqueredRegions.includes(selectedRegion.id)
-                      ? 'Replay Territory'
-                      : 'Deploy to Territory'}
-                  </button>
-                  {selectedRegion.isFinalBoss && (
-                    <p className="text-xs text-[#9e968d] text-center">
-                      Four-phase confrontation against the First Sovereign.
-                    </p>
-                  )}
-                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* ROYAL COURT TAB */}
           {tab === 'court' && (
@@ -757,71 +854,199 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {WEAPONS.map((w) => {
-                  const owned = save.unlockedWeapons.includes(w.id);
-                  const equipped = save.weapon === w.id;
-                  const rank = save.weaponUpgrades[w.id] || 0;
-                  const upgCost = 90 + rank * 75;
-                  return (
-                    <div
-                      key={w.id}
-                      className={`p-4 border flex flex-col justify-between gap-3.5 bg-[#121017]/92 ${
-                        equipped ? 'border-[#c8a86b]' : 'border-white/12'
-                      }`}
-                    >
-                      <WeaponPortrait id={w.id} name={w.name} accentHex={w.colorHex} />
-                      <div className="space-y-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span
-                            className="text-[10px] font-mono uppercase tracking-[0.16em]"
-                            style={{ color: w.isRanged ? '#5ec2d4' : '#c8a86b' }}
-                          >
-                            {w.isRanged ? 'Ranged' : 'Melee'} · {w.category.replace(/^(Ranged|Melee)\s*·\s*/i, '')}
-                          </span>
-                          {owned && (
-                            <span className="font-mono text-xs text-[#c8a86b]">+{rank}</span>
-                          )}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Left Column: Clickable Arsenal Grid */}
+                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4 max-h-[72vh] overflow-y-auto pr-1">
+                  {WEAPONS.map((w) => {
+                    const owned = save.unlockedWeapons.includes(w.id);
+                    const equipped = save.weapon === w.id;
+                    const isSelected = w.id === selectedWeaponId;
+                    const rank = save.weaponUpgrades[w.id] || 0;
+                    const ws = getWeaponStrengths(w);
+                    return (
+                      <div
+                        key={w.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedWeaponId(w.id)}
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'Enter' || ev.key === ' ') {
+                            ev.preventDefault();
+                            setSelectedWeaponId(w.id);
+                          }
+                        }}
+                        className={`p-3.5 border text-left flex flex-col justify-between gap-2.5 transition-colors cursor-pointer bg-[#121017]/92 ${
+                          isSelected
+                            ? 'border-[#f5d68a] bg-[#1a1522]'
+                            : equipped
+                            ? 'border-[#c8a86b]/70 hover:border-[#f5d68a]'
+                            : 'border-white/12 hover:border-[#c8a86b]/45'
+                        }`}
+                      >
+                        <WeaponPortrait id={w.id} name={w.name} accentHex={w.colorHex} className="!h-24" />
+                        <div className="space-y-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span
+                              className="text-[9.5px] font-mono uppercase tracking-[0.14em]"
+                              style={{ color: w.isRanged ? '#5ec2d4' : '#c8a86b' }}
+                            >
+                              {w.isRanged ? 'Ranged' : 'Melee'} · {ws.label}
+                            </span>
+                            <span className="font-mono text-[10px] text-[#c8a86b]">
+                              {equipped ? `EQUIPPED +${rank}` : owned ? `OWNED +${rank}` : `${w.cost} Ess`}
+                            </span>
+                          </div>
+                          <h3 className="font-display text-base font-semibold text-[#ece6dc] leading-tight truncate">
+                            {w.name}
+                          </h3>
+                          <p className="text-[11px] text-[#9e968d] leading-snug line-clamp-2">{w.description}</p>
                         </div>
-                        <h3 className="font-display text-lg font-semibold text-[#ece6dc] leading-tight">
-                          {w.name}
-                        </h3>
-                        <p className="text-xs text-[#9e968d] leading-relaxed">{w.description}</p>
-                        <div className="pt-1.5 grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums text-[#c8beb0]">
+                        <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono tabular-nums text-[#c8beb0] pt-1 border-t border-white/8">
                           <div>Dmg {Math.round(w.damageMult * 100)}%</div>
                           <div>Spd {Math.round(w.speedMult * 100)}%</div>
                           <div>Reach {w.reach.toFixed(1)}</div>
                         </div>
                       </div>
+                    );
+                  })}
+                </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleWeaponAction(w.id, w.cost)}
-                          disabled={!owned && save.essence < w.cost}
-                          className={`flex-1 py-2 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
-                            equipped
-                              ? 'bg-[#2a2318] text-[#e6c88a] border border-[#c8a86b]/45'
-                              : owned
-                              ? 'bg-[#1c1824] text-[#ece6dc] border border-white/15 hover:border-[#c8a86b]/45'
-                              : 'bg-[#c8382b] text-[#ece6dc] hover:bg-[#d94638]'
-                          }`}
-                        >
-                          {equipped ? 'Equipped' : owned ? 'Equip' : `Forge (${w.cost} Ess)`}
-                        </button>
-                        {owned && rank < 5 && (
-                          <button
-                            onClick={() => upgradeWeapon(w.id)}
-                            disabled={save.essence < upgCost}
-                            className="px-3 py-2 text-xs font-medium bg-[#18141e] border border-[#c8a86b]/35 text-[#ece6dc] hover:bg-[#241e2e] disabled:opacity-35 transition-colors cursor-pointer tabular-nums whitespace-nowrap shrink-0"
-                          >
-                            <ArrowUpRight className="w-3.5 h-3.5 inline -mt-0.5 mr-0.5" />
-                            {upgCost}
-                          </button>
-                        )}
-                      </div>
+                {/* Right Column: Sticky Detailed Weapon Inspector */}
+                <aside className="lg:col-span-5 lg:sticky lg:top-6 bg-[#100d16]/95 border border-[#c8a86b]/38 p-5 space-y-4">
+                  <WeaponPortrait
+                    id={activeWeapon.id}
+                    name={activeWeapon.name}
+                    accentHex={activeWeapon.colorHex}
+                    className="!h-44"
+                  />
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.16em]">
+                      <span style={{ color: activeWeapon.isRanged ? '#5ec2d4' : '#c8a86b' }}>
+                        {activeWeapon.category}
+                      </span>
+                      <span style={{ color: activeWeaponStrength.hex }}>
+                        Element · {activeWeaponStrength.label}
+                      </span>
                     </div>
-                  );
-                })}
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="font-display text-2xl font-semibold text-[#ece6dc]">
+                        {activeWeapon.name}
+                      </h3>
+                      {activeWeaponOwned && (
+                        <span className="font-mono text-sm text-[#c8a86b]">+{activeWeaponRank}</span>
+                      )}
+                    </div>
+                    <div className="text-xs text-[#c8beb0] italic">{activeWeapon.style}</div>
+                  </div>
+
+                  {/* Full Lore & Combat Description */}
+                  <div className="pt-3 border-t border-white/10 space-y-1.5">
+                    <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#c8a86b]">
+                      Armament Lore &amp; Profile
+                    </div>
+                    <p className="text-xs text-[#d6cec2] leading-relaxed">
+                      {activeWeaponStrength.fullLore}
+                    </p>
+                  </div>
+
+                  {/* Status Effect & Elemental Affinity */}
+                  <div
+                    className="p-3 border space-y-1 bg-[#0a080f]/80"
+                    style={{ borderColor: `${activeWeaponStrength.hex}45` }}
+                  >
+                    <div
+                      className="text-[10px] font-mono uppercase tracking-[0.16em] font-semibold"
+                      style={{ color: activeWeaponStrength.hex }}
+                    >
+                      Status Effect · {activeWeaponStrength.label}
+                    </div>
+                    <p className="text-xs text-[#c8beb0] leading-relaxed">
+                      {activeWeaponStrength.statusDescription}
+                    </p>
+                  </div>
+
+                  {/* Right-Click Weapon Art */}
+                  <div className="p-3 border border-[#b47bff]/35 bg-[#120d1d]/80 space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.16em]">
+                      <span className="text-[#c8a0ff]">RMB Weapon Art</span>
+                      <span className="text-[#ece6dc]">{activeWeaponStrength.rmbName}</span>
+                    </div>
+                    <p className="text-xs text-[#c8beb0] leading-relaxed">
+                      {activeWeaponStrength.rmbDescription}
+                    </p>
+                  </div>
+
+                  {/* Full Numerical Breakdown */}
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] font-mono tabular-nums pt-2 border-t border-white/10">
+                    <div className="flex justify-between">
+                      <span className="text-[#8d847c]">Base Dmg</span>
+                      <span className="text-[#ece6dc]">{Math.round(activeWeapon.damageMult * 100)}%</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8d847c]">Elem Dmg</span>
+                      <span style={{ color: activeWeaponStrength.hex }}>
+                        +{Math.round((activeWeaponStrength.dmgBonus - 1) * 100)}%
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8d847c]">Tempo</span>
+                      <span className="text-[#ece6dc]">{Math.round(activeWeapon.speedMult * 100)}%</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8d847c]">Crit Bonus</span>
+                      <span className="text-[#ece6dc]">+{Math.round(activeWeaponStrength.critBonus * 100)}%</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8d847c]">Poise Break</span>
+                      <span className="text-[#ece6dc]">
+                        {Math.round(activeWeapon.staggerMult * activeWeaponStrength.staggerBonus * 100)}%
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8d847c]">Reach</span>
+                      <span className="text-[#ece6dc]">{activeWeapon.reach.toFixed(1)} m</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8d847c]">Sorrow Gain</span>
+                      <span className="text-[#b47bff]">{Math.round(activeWeapon.sorrowGainMult * 100)}%</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#8d847c]">Lifesteal</span>
+                      <span className="text-[#78e86e]">{Math.round(activeWeaponStrength.lifestealPct * 100)}%</span>
+                    </div>
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="flex items-center gap-2 pt-2">
+                    <button
+                      onClick={() => handleWeaponAction(activeWeapon.id, activeWeapon.cost)}
+                      disabled={!activeWeaponOwned && save.essence < activeWeapon.cost}
+                      className={`flex-1 py-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                        activeWeaponEquipped
+                          ? 'bg-[#2a2318] text-[#e6c88a] border border-[#c8a86b]/45'
+                          : activeWeaponOwned
+                          ? 'bg-[#1c1824] text-[#ece6dc] border border-white/15 hover:border-[#c8a86b]/45'
+                          : 'bg-[#c8382b] text-[#ece6dc] hover:bg-[#d94638]'
+                      }`}
+                    >
+                      {activeWeaponEquipped
+                        ? 'Equipped'
+                        : activeWeaponOwned
+                        ? 'Equip Weapon'
+                        : `Forge (${activeWeapon.cost} Ess)`}
+                    </button>
+                    {activeWeaponOwned && activeWeaponRank < 5 && (
+                      <button
+                        onClick={() => upgradeWeapon(activeWeapon.id)}
+                        disabled={save.essence < activeWeaponUpgCost}
+                        className="px-3.5 py-2.5 text-xs font-medium bg-[#18141e] border border-[#c8a86b]/35 text-[#ece6dc] hover:bg-[#241e2e] disabled:opacity-35 transition-colors cursor-pointer tabular-nums whitespace-nowrap shrink-0"
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5 inline -mt-0.5 mr-0.5" />
+                        Upgrade ({activeWeaponUpgCost})
+                      </button>
+                    )}
+                  </div>
+                </aside>
               </div>
             </div>
           )}
@@ -957,13 +1182,18 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   {BESTIARY_LORE.map((entry) => (
                     <div
-                      key={entry.kind}
-                      className="p-3.5 bg-[#121017]/88 border border-white/10 flex items-start gap-3.5 hover:border-[#c8a86b]/35 transition-colors"
+                      key={entry.id ?? entry.kind}
+                      className={`p-3.5 flex items-start gap-3.5 transition-colors border ${
+                        entry.tier === 'Boss'
+                          ? 'bg-[#17121c]/95 border-[#c8a86b]/45 hover:border-[#c8a86b]/75'
+                          : 'bg-[#121017]/88 border-white/10 hover:border-[#c8a86b]/35'
+                      }`}
                     >
                       <EnemyPortrait
                         kind={entry.kind}
                         name={entry.name}
                         accent={entry.accent}
+                        portraitSrc={entry.portraitSrc}
                         size="md"
                       />
                       <div className="flex-1 min-w-0 space-y-1">

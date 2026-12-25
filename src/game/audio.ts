@@ -1482,12 +1482,25 @@ export class DarkAudioEngine {
       | 'prism'
       | 'swarm'
       | 'spellsword'
-      | 'summon_swords',
+      | 'summon_swords'
+      | 'cards',
   ): void {
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
+    if (kind === 'cards') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1420, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.085);
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.11);
+      return;
+    }
     if (kind === 'staff' || kind === 'orb') {
       osc.type = kind === 'orb' ? 'square' : 'sawtooth';
       osc.frequency.setValueAtTime(kind === 'orb' ? 760 : 520, now);

@@ -1979,6 +1979,164 @@ export function buildWeaponMesh(
     }
     const handle = createLeatherGripWrap(-0.18, 0.36, 0.036, 8, leatherMat, silverTrim);
     g.add(handle);
+  } else if (weaponId === 'tarot_of_ash' || weaponId === 'phantom_deck') {
+    // Floating Royal Tarot Deck: fanned razor-iron cards hovering above an ornate gilded palm-cradle
+    const isVoid = weaponId === 'phantom_deck';
+    const cardFaceMat = new THREE.MeshStandardMaterial({
+      color: isVoid ? 0x160f26 : 0x2e0b14,
+      emissive: glowMat.emissive,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+      metalness: 0.65,
+    });
+    const palmFrame = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.025, 6, 18), brassTrim);
+    palmFrame.rotation.x = Math.PI / 2;
+    palmFrame.position.set(0, 0.24, 0);
+    g.add(palmFrame);
+    for (let i = 0; i < 5; i++) {
+      const f = (i - 2) * 0.28;
+      const card = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.5, 0.018), cardFaceMat);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.52, 0.01), glowMat);
+      const sigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), isVoid ? glowMat : brassTrim);
+      sigil.position.z = 0.016;
+      const cg = new THREE.Group();
+      cg.add(trim, card, sigil);
+      cg.position.set(Math.sin(f) * 0.46, 0.72 + Math.cos(f) * 0.14, 0.04 * i);
+      cg.rotation.z = -f * 0.85;
+      cg.rotation.y = f * 0.18;
+      g.add(cg);
+    }
+    const coreGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), glowMat);
+    coreGem.position.set(0, 0.34, 0);
+    g.add(coreGem);
+  } else if (weaponId === 'gilded_kunai_fan') {
+    // Triple fanned ringed throwing kunai gleaming with wind-silver edge runes
+    for (let i = 0; i < 3; i++) {
+      const ang = (i - 1) * 0.34;
+      const kg = new THREE.Group();
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.72, 4), silverTrim);
+      blade.scale.set(1.25, 1, 0.24);
+      blade.position.y = 0.68;
+      const edge = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.68, 4), glowMat);
+      edge.scale.set(1.2, 1, 0.28);
+      edge.position.y = 0.68;
+      const grip = createLeatherGripWrap(-0.08, 0.38, 0.028, 6, leatherMat, brassTrim);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.016, 6, 14), brassTrim);
+      ring.position.y = -0.14;
+      kg.add(blade, edge, grip, ring);
+      kg.position.set((i - 1) * 0.2, 0.28, (i === 1 ? 0.05 : -0.02));
+      kg.rotation.z = -ang;
+      g.add(kg);
+    }
+  } else if (weaponId === 'requiem_warbell') {
+    // Colossal Cathedral Greatbell mounted on an armored bronze war-haft
+    const shaft = createLeatherGripWrap(-0.28, 2.3, 0.058, 16, leatherMat, brassTrim);
+    const bellBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.68, 1.05, 16, 1, true), brassTrim);
+    bellBody.position.y = 2.15;
+    bellBody.material = brassTrim.clone();
+    bellBody.material.side = THREE.DoubleSide;
+    const bellTop = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 8), brassTrim);
+    bellTop.position.y = 2.66;
+    const bellLip = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.055, 8, 20), glowMat);
+    bellLip.rotation.x = Math.PI / 2;
+    bellLip.position.y = 1.64;
+    const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), glowMat);
+    clapper.position.y = 1.7;
+    const crownHalo = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 6, 18), glowMat);
+    crownHalo.position.y = 2.9;
+    crownHalo.rotation.x = Math.PI / 2;
+    g.add(shaft, bellBody, bellTop, bellLip, clapper, crownHalo);
+  } else if (weaponId === 'astral_grimoire') {
+    // Chained floating obsidian spellbook opened wide with glowing rune pages
+    const coverMat = new THREE.MeshStandardMaterial({ color: 0x1a1426, roughness: 0.4, metalness: 0.65 });
+    const pageMat = new THREE.MeshStandardMaterial({ color: 0xeadfb8, emissive: glowMat.emissive, emissiveIntensity: 0.35, roughness: 0.6 });
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 0.14), brassTrim);
+    spine.position.set(0, 0.78, 0);
+    [-1, 1].forEach((side) => {
+      const cover = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.74, 0.045), coverMat);
+      cover.position.set(side * 0.25, 0.78, 0.06);
+      cover.rotation.y = -side * 0.42;
+      const page = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.66, 0.035), pageMat);
+      page.position.set(side * 0.23, 0.78, 0.09);
+      page.rotation.y = -side * 0.34;
+      g.add(cover, page);
+    });
+    const sigil = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.018, 6, 20), glowMat);
+    sigil.position.set(0, 0.78, 0.28);
+    const orbitGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), glowMat);
+    orbitGem.position.set(0, 1.32, 0.14);
+    const grip = createLeatherGripWrap(-0.1, 0.4, 0.03, 6, leatherMat, brassTrim);
+    g.add(spine, sigil, orbitGem, grip);
+  } else if (weaponId === 'mirror_parasol') {
+    // Gothic razor-spoke frost parasol with sleek silver canopy and pointed ferrule
+    const shaft = createLeatherGripWrap(-0.24, 2.35, 0.032, 16, silverTrim, brassTrim);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.46, 6), glowMat);
+    tip.position.y = 2.32;
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2c44,
+      emissive: glowMat.emissive,
+      emissiveIntensity: 0.22,
+      roughness: 0.3,
+      metalness: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.92, 0.52, 10, 1, true), canopyMat);
+    canopy.position.y = 1.88;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.025, 6, 20), glowMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 1.62;
+    g.add(shaft, tip, canopy, rim);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const spoke = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.28, 4), silverTrim);
+      spoke.rotation.z = -Math.PI / 2;
+      spoke.rotation.y = a;
+      spoke.position.set(Math.cos(a) * 0.98, 1.62, Math.sin(a) * 0.98);
+      g.add(spoke);
+    }
+  } else if (weaponId === 'chain_chakram_twin') {
+    // Twin interlocked blazing eclipse ring-chakrams
+    [-1, 1].forEach((side, idx) => {
+      const ringGroup = new THREE.Group();
+      const outer = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.052, 8, 28), obsidianSteel);
+      const bladeEdge = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.022, 6, 28), glowMat);
+      ringGroup.add(outer, bladeEdge);
+      for (let t = 0; t < 10; t++) {
+        const a = (t / 10) * Math.PI * 2;
+        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.2, 4), idx === 0 ? brassTrim : glowMat);
+        tooth.position.set(Math.cos(a) * 0.62, Math.sin(a) * 0.62, 0);
+        tooth.rotation.z = a - Math.PI / 2;
+        ringGroup.add(tooth);
+      }
+      ringGroup.position.set(side * 0.26, 0.68 + idx * 0.22, idx * 0.08);
+      ringGroup.rotation.y = side * 0.25;
+      g.add(ringGroup);
+    });
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.06), brassTrim);
+    grip.position.y = 0.24;
+    g.add(grip);
+  } else if (weaponId === 'executioner_halberd') {
+    // Towering spiked royal headsman poleaxe with crescent beard blade and crimson fuller
+    const shaft = createLeatherGripWrap(-0.32, 3.25, 0.05, 20, leatherMat, brassTrim);
+    const axeShape = new THREE.Shape();
+    axeShape.moveTo(0, 0);
+    axeShape.quadraticCurveTo(0.88, 0.28, 0.94, 0.92);
+    axeShape.quadraticCurveTo(0.48, 0.66, 0.08, 0.62);
+    axeShape.lineTo(0, 0);
+    const axeGeo = new THREE.ExtrudeGeometry(axeShape, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.014 });
+    axeGeo.center();
+    const axe = new THREE.Mesh(axeGeo, obsidianSteel);
+    axe.position.set(0.48, 2.75, 0);
+    const axeEdge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.88, 0.06), glowMat);
+    axeEdge.position.set(0.88, 2.86, 0);
+    axeEdge.rotation.z = -0.18;
+    const rearHook = createCurvedHorn(-1, 0.56, 0.26, 0.07, 0.025, obsidianSteel);
+    rearHook.position.set(-0.08, 2.78, 0);
+    const topSpike = new THREE.Mesh(new THREE.ConeGeometry(0.09, 1.05, 4), glowMat);
+    topSpike.position.set(0, 3.56, 0);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.34, 8), brassTrim);
+    collar.position.set(0, 2.38, 0);
+    g.add(shaft, axe, axeEdge, rearHook, topSpike, collar);
   } else {
     const shaft = createLeatherGripWrap(-0.28, 3.35, 0.046, 20, leatherMat, silverTrim);
     const buttCap = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.28, 5), silverTrim);
@@ -2147,17 +2305,15 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
   const eyeMat = new THREE.MeshStandardMaterial({
     color: 0xe6294b, // glowing crimson irises
     emissive: 0xc81f3d,
-    emissiveIntensity: 3.8,
-    roughness: 0.1,
-    toneMapped: false,
+    emissiveIntensity: 1.45,
+    roughness: 0.22,
   });
   const bladeGlowMat = new THREE.MeshStandardMaterial({
     color: 0xb47bff, // amethyst Sorrow flame default
     emissive: 0x8f4de6,
-    emissiveIntensity: 3.2,
-    metalness: 0.35,
-    roughness: 0.18,
-    toneMapped: false,
+    emissiveIntensity: 1.25,
+    metalness: 0.4,
+    roughness: 0.26,
   });
   const wingMemMat = new THREE.MeshStandardMaterial({
     color: 0x260914,
@@ -3103,9 +3259,8 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef): EnemyRig {
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentHex,
     emissive: accentHex,
-    emissiveIntensity: kind === 'boss' ? 3.6 : 2.55,
-    roughness: 0.18,
-    toneMapped: false,
+    emissiveIntensity: kind === 'boss' ? 1.45 : 1.15,
+    roughness: 0.28,
   });
   const clothMat = new THREE.MeshStandardMaterial({
     color: kind === 'boss' ? kTheme.cloth : new THREE.Color(kTheme.cloth).multiplyScalar(0.85).getHex(),
@@ -4834,8 +4989,8 @@ export function buildSingleZoneEnvironment(
     bumpMap: floorTex.bumpMap,
     bumpScale: isBareEarth ? 0.28 : isMirrorGlass ? 0.04 : 0.18,
     roughnessMap: floorTex.roughnessMap,
-    roughness: isMirrorGlass ? 0.12 : isAlabaster ? 0.34 : isGildedHall ? 0.44 : 0.9,
-    metalness: isMirrorGlass ? 0.92 : isGildedHall ? 0.46 : isAlabaster ? 0.28 : 0.08,
+    roughness: isMirrorGlass ? 0.22 : isAlabaster ? 0.64 : isGildedHall ? 0.56 : 0.9,
+    metalness: isMirrorGlass ? 0.72 : isGildedHall ? 0.38 : isAlabaster ? 0.1 : 0.08,
   });
 
   const wallTex =
@@ -4897,8 +5052,7 @@ export function buildSingleZoneEnvironment(
     polygonOffsetUnits: -2,
   });
   const candleFlameMat = new THREE.MeshBasicMaterial({
-    color: 0xffc66e,
-    toneMapped: false,
+    color: 0xdca452,
   });
 
   // Reusable ornate gothic prop helpers
@@ -4990,14 +5144,12 @@ export function buildSingleZoneEnvironment(
   const flameMat = new THREE.MeshBasicMaterial({
     color: region.brazierColor,
     transparent: true,
-    opacity: 0.95,
-    toneMapped: false,
+    opacity: 0.85,
   });
   const flameCoreMat = new THREE.MeshBasicMaterial({
-    color: 0xfff2c6,
+    color: 0xe6be78,
     transparent: true,
-    opacity: 0.9,
-    toneMapped: false,
+    opacity: 0.78,
   });
 
   const addBrazier = (x: number, z: number, withLight: boolean) => {
@@ -5020,7 +5172,7 @@ export function buildSingleZoneEnvironment(
     group.add(stand, flame, core);
     flames.push(flame);
     if (withLight) {
-      const l = new THREE.PointLight(region.brazierColor, 20, 30, 1.7);
+      const l = new THREE.PointLight(region.brazierColor, 8.5, 24, 1.8);
       l.position.set(x, 3.4, z);
       group.add(l);
       brazierLights.push(l);
@@ -5084,11 +5236,10 @@ export function buildSingleZoneEnvironment(
       new THREE.MeshBasicMaterial({
         color: colHex,
         transparent: true,
-        opacity: isBoss ? 0.48 : 0.36,
+        opacity: isBoss ? 0.28 : 0.22,
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        toneMapped: false,
       }),
     );
     veil.position.set(0, archH * 0.33, 0);
@@ -5100,17 +5251,16 @@ export function buildSingleZoneEnvironment(
       new THREE.MeshBasicMaterial({
         color: colHex,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.48,
         side: THREE.DoubleSide,
         depthWrite: false,
-        toneMapped: false,
       }),
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(0, 0.08, door.side === 'north' ? 2.4 : -2.4);
     dg.add(ring);
 
-    const light = new THREE.PointLight(colHex, isBoss ? 28 : 20, 22, 1.5);
+    const light = new THREE.PointLight(colHex, isBoss ? 10.5 : 7.5, 18, 1.7);
     light.position.set(0, 3.8, door.side === 'north' ? 2.2 : -2.2);
     dg.add(light);
 
@@ -5743,12 +5893,12 @@ export function buildSingleZoneEnvironment(
         group.add(pile);
       }
     } else if (region.id === 'pale_kingdom') {
-      // Celestial Cathedral Rotunda: gleaming white marble columns with levitating golden halos + sun shafts
-      const marbleMat = new THREE.MeshStandardMaterial({ color: 0xe6e0d4, roughness: 0.35, metalness: 0.15 });
-      const haloGoldMat = new THREE.MeshBasicMaterial({ color: 0xffe49e, toneMapped: false });
+      // Celestial Cathedral Rotunda: weathered pale limestone columns with burnished halos & soft cathedral beams
+      const marbleMat = new THREE.MeshStandardMaterial({ color: 0xa69f93, roughness: 0.58, metalness: 0.08 });
+      const haloGoldMat = new THREE.MeshBasicMaterial({ color: 0xc8a45e });
       const sanctRing = new THREE.Mesh(
         new THREE.RingGeometry(13.5, 14.3, 64),
-        new THREE.MeshBasicMaterial({ color: 0xffebc2, transparent: true, opacity: 0.65, side: THREE.DoubleSide, toneMapped: false }),
+        new THREE.MeshBasicMaterial({ color: 0xd4be88, transparent: true, opacity: 0.36, side: THREE.DoubleSide }),
       );
       sanctRing.rotation.x = -Math.PI / 2;
       sanctRing.position.set(0, 0.15, sealZ);
@@ -5769,7 +5919,7 @@ export function buildSingleZoneEnvironment(
         group.add(pHalo);
         animatedProps.push({ obj: pHalo, kind: 'orb', phase: i * 0.8, baseY: 14.6 });
       }
-      const rayMat = new THREE.MeshBasicMaterial({ color: 0xfff0c8, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+      const rayMat = new THREE.MeshBasicMaterial({ color: 0xd8c9a8, transparent: true, opacity: 0.055, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
       for (let s = 0; s < 3; s++) {
         const ray = new THREE.Mesh(new THREE.ConeGeometry(4.6, 26, 12, 1, true), rayMat);
         ray.position.set((s - 1) * 9.5, 13.0, sealZ + (s === 1 ? -4 : 2));
@@ -7649,8 +7799,8 @@ export function buildSingleZoneEnvironment(
           });
         }
       } else if (region.id === 'pale_kingdom') {
-        const marbleM = new THREE.MeshStandardMaterial({ color: 0xe6e0d4, roughness: 0.35, metalness: 0.12 });
-        const haloM = new THREE.MeshBasicMaterial({ color: 0xffe6a6, toneMapped: false });
+        const marbleM = new THREE.MeshStandardMaterial({ color: 0xa69f93, roughness: 0.58, metalness: 0.08 });
+        const haloM = new THREE.MeshBasicMaterial({ color: 0xc8a45e });
         for (let z = -26; z <= 26; z += 18) {
           [-kEdgeX, kEdgeX].forEach((sx, si) => {
             const mCol = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 4.2, 10), marbleM);
@@ -7876,14 +8026,13 @@ export function buildSingleZoneEnvironment(
       g.add(ped);
     }
 
-    const colHex = isSanctuary ? 0xff9a44 : 0xb47bff;
+    const colHex = isSanctuary ? 0xd97b34 : 0x8f5ed4;
     const flame = new THREE.Mesh(
       new THREE.OctahedronGeometry(isSanctuary ? 0.36 : 0.42, 0),
       new THREE.MeshBasicMaterial({
         color: colHex,
         transparent: true,
-        opacity: isSanctuary ? 0.42 : 0.92,
-        toneMapped: false,
+        opacity: isSanctuary ? 0.38 : 0.78,
       }),
     );
     flame.position.y = isSanctuary ? 1.0 : 1.72;
@@ -7892,15 +8041,14 @@ export function buildSingleZoneEnvironment(
       new THREE.MeshBasicMaterial({
         color: colHex,
         transparent: true,
-        opacity: isSanctuary ? 0.28 : 0.62,
+        opacity: isSanctuary ? 0.24 : 0.46,
         side: THREE.DoubleSide,
         depthWrite: false,
-        toneMapped: false,
       }),
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
-    const light = new THREE.PointLight(colHex, isSanctuary ? 6 : 16, 18, 1.8);
+    const light = new THREE.PointLight(colHex, isSanctuary ? 4.5 : 8.0, 15, 1.8);
     light.position.y = 1.8;
 
     g.add(flame, ring, light);

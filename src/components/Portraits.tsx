@@ -830,6 +830,81 @@ export const WeaponPortrait: React.FC<{
             <circle cx="110" cy="66" r="5" fill="#09070d" />
           </g>
         );
+      case 'tarot_of_ash':
+      case 'phantom_deck':
+        return (
+          <g>
+            {[-28, -14, 0, 14, 28].map((deg, idx) => (
+              <g key={idx} transform={`translate(110 88) rotate(${deg})`}>
+                <rect x="-15" y="-58" width="30" height="48" rx="2.5" fill={id === 'phantom_deck' ? '#1a102b' : '#2e0b16'} stroke={accentHex} strokeWidth="1.8" />
+                <rect x="-10" y="-52" width="20" height="36" fill="none" stroke="#c8a86b" strokeWidth="0.9" opacity="0.8" />
+                <polygon points="0,-42 6,-34 0,-26 -6,-34" fill={accentHex} />
+              </g>
+            ))}
+          </g>
+        );
+      case 'gilded_kunai_fan':
+        return (
+          <g>
+            {[-22, 0, 22].map((deg, idx) => (
+              <g key={idx} transform={`translate(110 78) rotate(${deg})`}>
+                <polygon points="0,-54 9,-12 0,0 -9,-12" fill="url(#wpnSteel)" stroke={accentHex} strokeWidth="1.4" />
+                <rect x="-2.2" y="0" width="4.4" height="20" fill="#2b211a" />
+                <circle cx="0" cy="24" r="5.5" fill="none" stroke="#c8a86b" strokeWidth="2.2" />
+              </g>
+            ))}
+          </g>
+        );
+      case 'requiem_warbell':
+        return (
+          <g>
+            <line x1="110" y1="16" x2="110" y2="114" stroke="#8a6c40" strokeWidth="5.5" />
+            <path d="M90 36 Q110 24 130 36 L146 82 L74 82 Z" fill="url(#wpnSteel)" stroke="#f5be58" strokeWidth="2.2" />
+            <ellipse cx="110" cy="82" rx="36" ry="7" fill="#18120c" stroke={accentHex} strokeWidth="2.4" />
+            <circle cx="110" cy="85" r="7" fill={accentHex} />
+          </g>
+        );
+      case 'astral_grimoire':
+        return (
+          <g>
+            <path d="M58 40 L108 46 L108 98 L58 92 Z" fill="#181224" stroke={accentHex} strokeWidth="2" />
+            <path d="M162 40 L112 46 L112 98 L162 92 Z" fill="#181224" stroke={accentHex} strokeWidth="2" />
+            <path d="M64 46 L104 50 L104 92 L64 88 Z" fill="#e7dab2" opacity="0.88" />
+            <path d="M156 46 L116 50 L116 92 L156 88 Z" fill="#e7dab2" opacity="0.88" />
+            <circle cx="110" cy="64" r="14" fill="none" stroke={accentHex} strokeWidth="2" strokeDasharray="4 3" />
+            <polygon points="110,48 116,64 110,80 104,64" fill={accentHex} />
+          </g>
+        );
+      case 'mirror_parasol':
+        return (
+          <g>
+            <line x1="110" y1="20" x2="110" y2="112" stroke="#b9c6d8" strokeWidth="3.5" />
+            <path d="M56 64 Q110 20 164 64 Z" fill="#1e2c44" stroke={accentHex} strokeWidth="2.2" />
+            <line x1="110" y1="36" x2="82" y2="64" stroke={accentHex} strokeWidth="1.2" opacity="0.8" />
+            <line x1="110" y1="36" x2="138" y2="64" stroke={accentHex} strokeWidth="1.2" opacity="0.8" />
+            <polygon points="110,12 115,28 105,28" fill={accentHex} />
+          </g>
+        );
+      case 'chain_chakram_twin':
+        return (
+          <g>
+            {[94, 126].map((cx, idx) => (
+              <g key={idx}>
+                <circle cx={cx} cy="66" r="28" fill="none" stroke="#181216" strokeWidth="8" />
+                <circle cx={cx} cy="66" r="28" fill="none" stroke={idx === 0 ? '#f5be58' : accentHex} strokeWidth="2.6" strokeDasharray="10 5" />
+              </g>
+            ))}
+          </g>
+        );
+      case 'executioner_halberd':
+        return (
+          <g>
+            <line x1="94" y1="14" x2="94" y2="118" stroke="#6f5236" strokeWidth="6" />
+            <polygon points="94,10 102,42 86,42" fill={accentHex} />
+            <path d="M96 36 Q152 38 148 82 Q122 72 96 68 Z" fill="url(#wpnSteel)" stroke={accentHex} strokeWidth="2" />
+            <path d="M92 42 L68 50 L92 60 Z" fill="#2a242c" stroke="#c8a86b" strokeWidth="1.2" />
+          </g>
+        );
     }
   };
 
@@ -1090,8 +1165,9 @@ export const EnemyPortrait: React.FC<{
   accent?: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
-}> = ({ kind, name, accent = '#c8a86b', size = 'md', className = '' }) => {
-  const src = ENEMY_PORTRAIT_MAP[kind];
+  portraitSrc?: string;
+}> = ({ kind, name, accent = '#c8a86b', size = 'md', className = '', portraitSrc }) => {
+  const src = portraitSrc || ENEMY_PORTRAIT_MAP[kind];
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setFailed(false);
@@ -1262,7 +1338,10 @@ function resolveSpeakerPortraitSrc(speaker: string): string {
   if (s.includes('vyra') || s.includes('blighted') || s.includes('pestilence')) {
     return ASSETS.kingVyra;
   }
-  if (s.includes('seraphine') || s.includes('inquisitor')) {
+  if (s.includes('seraphine') || s.includes('arch-inquisitor')) {
+    return ASSETS.portraitSeraphine;
+  }
+  if (s.includes('inquisitor')) {
     return ASSETS.enemyExorcist;
   }
   if (s.includes('nyxara') || s.includes('mirror') || s.includes('abyss')) {

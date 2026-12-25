@@ -1,4 +1,4 @@
-import { EnemyKind, JourneyZoneDef, RegionDef, ZoneDoorDef, ZoneWalkSegment } from './types';
+import { EnemyKind, JourneyZoneDef, RegionDef, RegionId, ZoneDoorDef, ZoneWalkSegment } from './types';
 
 export interface JourneySpawn {
   kind: Exclude<EnemyKind, 'boss'>;
@@ -960,18 +960,80 @@ export function getDoorsForZone(zone: JourneyZoneDef): ZoneDoorDef[] {
   return list;
 }
 
+function clampToRegularPolygon(
+  x: number,
+  z: number,
+  sides: number,
+  radius: number,
+  angleOffset: number,
+  pad: number,
+): { x: number; z: number } {
+  const apothem = radius * Math.cos(Math.PI / sides) - pad;
+  let cx = x;
+  let cz = z;
+  for (let i = 0; i < sides; i++) {
+    const midAngle = ((i + 0.5) / sides) * Math.PI * 2 + angleOffset;
+    const nx = Math.cos(midAngle);
+    const nz = Math.sin(midAngle);
+    const d = cx * nx + cz * nz;
+    if (d > apothem) {
+      const push = d - apothem;
+      cx -= nx * push;
+      cz -= nz * push;
+    }
+  }
+  return { x: cx, z: cz };
+}
+
 export function clampPointToZone(
   x: number,
   z: number,
   zone: JourneyZoneDef,
   pad: number,
+  regionId?: RegionId,
 ): { x: number; z: number } {
   if (zone.isCircular || zone.kind === 'sanctum') {
-    const maxR = zone.halfWidth - pad;
+    const r = zone.halfWidth;
+    const wallPad = pad + 0.95; // account for solid wall thickness & player/camera radius
+
+    if (regionId === 'hollow_dominion') {
+      const wx = r * 0.94 - wallPad;
+      const wz = r * 1.12 - wallPad;
+      return { x: Math.max(-wx, Math.min(wx, x)), z: Math.max(-wz, Math.min(wz, z)) };
+    }
+    if (regionId === 'imperial_citadel') {
+      const wx = r * 0.88 - wallPad;
+      const wz = r * 1.18 - wallPad;
+      return { x: Math.max(-wx, Math.min(wx, x)), z: Math.max(-wz, Math.min(wz, z)) };
+    }
+    if (regionId === 'pale_kingdom') {
+      const wx = r * 1.16 - wallPad;
+      const wz = r * 1.16 - wallPad;
+      return { x: Math.max(-wx, Math.min(wx, x)), z: Math.max(-wz, Math.min(wz, z)) };
+    }
+    if (regionId === 'obsidian_depths') {
+      // Rotated diamond |x| + |z| <= rad - wallPad*sqrt(2)
+      const rad = r * 1.24 - wallPad * 1.42;
+      const sum = Math.abs(x) + Math.abs(z);
+      if (sum > rad && sum > 0.001) {
+        const s = rad / sum;
+        return { x: x * s, z: z * s };
+      }
+      return { x, z };
+    }
+    if (regionId === 'crimson_marches') {
+      return clampToRegularPolygon(x, z, 6, r + 1.8, 0, wallPad);
+    }
+    if (regionId === 'ashen_throne') {
+      return clampToRegularPolygon(x, z, 8, r + 1.6, Math.PI / 8, wallPad);
+    }
+
+    // weeping_forest & fallback circular sanctum
+    const maxR = Math.max(4, r - wallPad);
     if (z > zone.zStart - 12 && Math.abs(x) < 8.4) {
       return {
         x: Math.max(-8.4 + pad, Math.min(8.4 - pad, x)),
-        z: Math.max(-maxR, Math.min(zone.zStart - pad, z)),
+        z: Math.max(-maxR, Math.min(zone.zStart - wallPad, z)),
       };
     }
     const dist = Math.hypot(x, z);

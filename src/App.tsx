@@ -562,6 +562,7 @@ export default function App() {
         <CombatHud
           hud={hud}
           region={activeRegion}
+          conqueredRegions={save.conqueredRegions}
           onOpenCourt={openCourt}
           onOpenChronicle={openChronicle}
           onToggleMute={() => engineRef.current?.toggleMute()}

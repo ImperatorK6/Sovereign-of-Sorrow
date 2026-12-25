@@ -4,7 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { DarkAudioEngine } from './audio';
-import { computeDerivedStats, getRegionById, getWeaponById } from './data';
+import { computeDerivedStats, getRegionById, getWeaponById, getWeaponStrengths } from './data';
 import {
   AnimatedProp,
   buildEnemyRig,
@@ -163,6 +163,17 @@ interface CorpseEntity {
   bloodPool: THREE.Mesh | null;
 }
 
+interface DyingEnemyEntity {
+  enemy: EnemyEntity;
+  elapsed: number;
+  duration: number;
+  sideFall: number;
+  startRootY: number;
+  startBodyY: number;
+  goreScale: number;
+  beats: Set<number>;
+}
+
 interface Particle {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
@@ -265,6 +276,7 @@ export class SovereignEngine {
   private pendingTransitionDoor: ZoneDoorDef | null = null;
   private vfxObjects: VfxObject[] = [];
   private activeExec: ActiveExecution | null = null;
+  private dyingEnemies: DyingEnemyEntity[] = [];
   private corpses: CorpseEntity[] = [];
   private thrownWeaponTimer = 0;
   private sanctuaryRitualTimer = 0;
@@ -504,7 +516,7 @@ export class SovereignEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.28;
+    this.renderer.toneMappingExposure = 0.94;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -528,24 +540,24 @@ export class SovereignEngine {
 
     this.camera = new THREE.PerspectiveCamera(this.baseFov, w / Math.max(1, h), 0.55, 260);
 
-    // Post-processing Bloom on GPU only
+    // Post-processing Bloom on GPU only — calibrated high threshold so only bright focal embers subtly shimmer without eye glare
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, w / 2), Math.max(1, h / 2)),
-        0.56,
-        0.48,
-        0.78,
+        0.24,
+        0.34,
+        0.98,
       );
       this.composer.addPass(this.bloomPass);
     }
 
-    // Balanced warm/cool 3-point lighting rig
-    this.hemiLight = new THREE.HemisphereLight(this.region.hemiSky, this.region.hemiGround, 0.92);
+    // Balanced warm/cool 3-point lighting rig with rich gothic shadow depth
+    this.hemiLight = new THREE.HemisphereLight(this.region.hemiSky, this.region.hemiGround, 0.58);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(this.region.keyLightColor, this.region.keyLightIntensity * 1.1);
+    this.keyLight = new THREE.DirectionalLight(this.region.keyLightColor, this.region.keyLightIntensity * 0.74);
     this.keyLight.position.set(14, 24, 15);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(1024, 1024);
@@ -561,15 +573,15 @@ export class SovereignEngine {
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0xb47bff, 1.05);
+    this.rimLight = new THREE.DirectionalLight(0xb47bff, 0.62);
     this.rimLight.position.set(-14, 12, -22);
     this.scene.add(this.rimLight);
 
     this.bloodDecalTex = createBloodDecalTexture();
 
-    // Detailed Sovereign Rig + dynamic aura lantern light for wet PBR armor & stone reflections
+    // Detailed Sovereign Rig + subtle aura lantern light for PBR armor & stone depth
     this.playerRig = buildSovereignRig(this.save.weapon, this.maxAnisotropy);
-    this.playerLight = new THREE.PointLight(0xb47bff, 9.5, 16, 1.7);
+    this.playerLight = new THREE.PointLight(0xb47bff, 4.8, 14, 1.8);
     this.playerLight.position.set(0, 2.2, 0.9);
     this.playerRig.root.add(this.playerLight);
     this.scene.add(this.playerRig.root);
@@ -721,7 +733,7 @@ export class SovereignEngine {
     this.scene.background = new THREE.Color(this.region.skyColor);
     this.scene.fog = new THREE.FogExp2(this.region.fogColor, this.region.fogDensity * 0.72);
     this.keyLight.color.setHex(this.region.keyLightColor);
-    this.keyLight.intensity = this.region.keyLightIntensity * 1.15;
+    this.keyLight.intensity = this.region.keyLightIntensity * 0.74;
     this.hemiLight.color.setHex(this.region.hemiSky);
     this.hemiLight.groundColor.setHex(this.region.hemiGround);
     this.rimLight.color.setHex(this.region.brazierColor);
@@ -749,10 +761,10 @@ export class SovereignEngine {
     // Restore lit sanctuaries & claimed relics visually inside this zone
     for (const sv of this.shrineVisuals) {
       if (this.litShrines.has(sv.id)) {
-        (sv.flame.material as THREE.MeshBasicMaterial).opacity = 0.98;
-        sv.flame.scale.setScalar(1.38);
-        (sv.ring.material as THREE.MeshBasicMaterial).opacity = 0.72;
-        sv.light.intensity = 28;
+        (sv.flame.material as THREE.MeshBasicMaterial).opacity = 0.85;
+        sv.flame.scale.setScalar(1.32);
+        (sv.ring.material as THREE.MeshBasicMaterial).opacity = 0.52;
+        sv.light.intensity = 10.5;
       } else if (this.claimedRelics.has(sv.id)) {
         sv.flame.visible = false;
         sv.ring.visible = false;
@@ -763,9 +775,17 @@ export class SovereignEngine {
 
   private clampToJourney(pos: THREE.Vector3, pad: number): void {
     const zone = getZoneById(this.currentZoneId, this.layout);
-    const c = clampPointToZone(pos.x, pos.z, zone, pad);
+    const c = clampPointToZone(pos.x, pos.z, zone, pad, this.region.id);
     pos.x = c.x;
     pos.z = c.z;
+  }
+
+  private clampCameraToWall(pos: THREE.Vector3, minHeight = 1.25): void {
+    const zone = getZoneById(this.currentZoneId, this.layout);
+    const c = clampPointToZone(pos.x, pos.z, zone, 2.15, this.region.id);
+    pos.x = c.x;
+    pos.z = c.z;
+    if (pos.y < minHeight) pos.y = minHeight;
   }
 
   private getNearbyInteractable(): JourneyShrineSpec | null {
@@ -1072,6 +1092,10 @@ export class SovereignEngine {
       }
     }
     this.corpses = [];
+    for (const d of this.dyingEnemies) {
+      this.scene.remove(d.enemy.rig.root);
+    }
+    this.dyingEnemies = [];
     if (this.activeExec) {
       this.scene.remove(this.activeExec.enemy.rig.root);
       this.activeExec = null;
@@ -1104,44 +1128,44 @@ export class SovereignEngine {
         embMat.opacity = 0.78;
         break;
       case 'crimson_marches':
-        ashMat.color.setHex(0xff7438);
-        ashMat.size = 0.26;
-        ashMat.opacity = 0.68;
-        embMat.color.setHex(0xff3814);
-        embMat.size = 0.38;
-        embMat.opacity = 0.94;
+        ashMat.color.setHex(0xd96232);
+        ashMat.size = 0.24;
+        ashMat.opacity = 0.52;
+        embMat.color.setHex(0xd93414);
+        embMat.size = 0.32;
+        embMat.opacity = 0.68;
         break;
       case 'hollow_dominion':
-        ashMat.color.setHex(0xf2d179);
-        ashMat.size = 0.22;
-        ashMat.opacity = 0.58;
-        embMat.color.setHex(0xffe07a);
-        embMat.size = 0.3;
-        embMat.opacity = 0.86;
+        ashMat.color.setHex(0xc8ad64);
+        ashMat.size = 0.21;
+        ashMat.opacity = 0.45;
+        embMat.color.setHex(0xd8b85c);
+        embMat.size = 0.28;
+        embMat.opacity = 0.62;
         break;
       case 'pale_kingdom':
-        ashMat.color.setHex(0xfaf7f0);
-        ashMat.size = 0.28;
-        ashMat.opacity = 0.68;
-        embMat.color.setHex(0xffe8a6);
-        embMat.size = 0.28;
-        embMat.opacity = 0.76;
+        ashMat.color.setHex(0xbcb6ac);
+        ashMat.size = 0.24;
+        ashMat.opacity = 0.42;
+        embMat.color.setHex(0xc8b27c);
+        embMat.size = 0.25;
+        embMat.opacity = 0.48;
         break;
       case 'obsidian_depths':
-        ashMat.color.setHex(0xb88cff);
-        ashMat.size = 0.25;
-        ashMat.opacity = 0.6;
-        embMat.color.setHex(0x9b52ff);
-        embMat.size = 0.36;
-        embMat.opacity = 0.88;
+        ashMat.color.setHex(0x9a75d8);
+        ashMat.size = 0.23;
+        ashMat.opacity = 0.48;
+        embMat.color.setHex(0x8848db);
+        embMat.size = 0.31;
+        embMat.opacity = 0.64;
         break;
       case 'imperial_citadel':
-        ashMat.color.setHex(0xe8a256);
-        ashMat.size = 0.24;
-        ashMat.opacity = 0.56;
-        embMat.color.setHex(0xff3855);
-        embMat.size = 0.34;
-        embMat.opacity = 0.85;
+        ashMat.color.setHex(0xc88d48);
+        ashMat.size = 0.22;
+        ashMat.opacity = 0.45;
+        embMat.color.setHex(0xd6324a);
+        embMat.size = 0.3;
+        embMat.opacity = 0.62;
         break;
     }
   }
@@ -1256,7 +1280,7 @@ export class SovereignEngine {
     const zone = getZoneById(zoneId, this.layout);
     for (const sp of list) {
       const cfg = archetypeStats[sp.kind];
-      const clamped = clampPointToZone(sp.x, sp.z, zone, 1.8);
+      const clamped = clampPointToZone(sp.x, sp.z, zone, 2.1, this.region.id);
       const pos = new THREE.Vector3(clamped.x, 0, clamped.z);
 
       const rig = buildEnemyRig(sp.kind, this.region);
@@ -1313,7 +1337,7 @@ export class SovereignEngine {
     rig.root.position.set(x, 4.2, z);
     this.scene.add(rig.root);
 
-    const maxHp = Math.round(this.region.bossHp * scaleMult * 1.48 * 25);
+    const maxHp = Math.round(this.region.bossHp * scaleMult * 1.48 * 2.5);
     this.enemies.push({
       id: this.nextEnemyId++,
       kind: 'boss',
@@ -1401,12 +1425,12 @@ export class SovereignEngine {
     // Unmasked Sovereign always keeps iconic glowing crimson eyes!
     this.playerRig.eyeMat.color.setHex(0xe6294b);
     this.playerRig.eyeMat.emissive.setHex(0xc81f3d);
-    this.playerRig.eyeMat.emissiveIntensity = isApoc ? 5.2 : 3.6;
+    this.playerRig.eyeMat.emissiveIntensity = isApoc ? 2.1 : 1.45;
     this.playerRig.bladeGlowMat.color.setHex(hex);
     this.playerRig.bladeGlowMat.emissive.setHex(emissiveHex);
-    this.playerRig.bladeGlowMat.emissiveIntensity = isApoc ? 4.4 : 2.9;
+    this.playerRig.bladeGlowMat.emissiveIntensity = isApoc ? 1.8 : 1.25;
     this.playerRig.auraMat.color.setHex(hex);
-    this.playerRig.auraMat.opacity = isApoc ? 0.72 : 0.28;
+    this.playerRig.auraMat.opacity = isApoc ? 0.45 : 0.2;
     this.playerRig.apocalypseHalo.visible = isApoc;
     this.playerRig.apocalypseMask.visible = isApoc;
     for (const sg of this.playerRig.apocalypseSigils) {
@@ -1418,7 +1442,7 @@ export class SovereignEngine {
     this.playerRig.guardWardMat.color.setHex(hex);
     if (this.playerLight) {
       this.playerLight.color.setHex(hex);
-      this.playerLight.intensity = isApoc ? 18 : 9.5;
+      this.playerLight.intensity = isApoc ? 8.5 : 4.8;
     }
     if (this.slashArcMesh) {
       (this.slashArcMesh.material as THREE.MeshBasicMaterial).color.setHex(hex);
@@ -1439,8 +1463,8 @@ export class SovereignEngine {
 
   public triggerLightAttack(): void {
     if (this.mode !== 'playing' || this.battleEnded) return;
-    if (this.dodgeTimer > 0.08 || this.bossIntroTimer > 0.3) return;
-    if (this.attackTimer > 0.14) return;
+    if (this.dodgeTimer > 0.04 || this.bossIntroTimer > 0.25) return;
+    if (this.attackTimer > 0.09) return;
     this.audio.unlock();
 
     // True Ranged Weapons fire glowing arrows, heavy bolts, or arcane orbs toward forward / nearest aim!
@@ -1515,6 +1539,26 @@ export class SovereignEngine {
       } else if (style === 'spellsword') {
         this.firePlayerProjectile(aimYaw, dmg * 1.25, projColor, speed, 28 * this.weapon.staggerMult, true, isCrit, 'sorrow');
         this.triggerSlashArc((this.comboStep % 2 === 0 ? -1 : 1) * 0.42, 1.38);
+      } else if (style === 'cards') {
+        const count = this.weapon.projectileCount ?? 3;
+        const isHoming = this.weapon.id === 'phantom_deck';
+        const spread = isHoming ? 0.24 : 0.16;
+        for (let i = 0; i < count; i++) {
+          const off = (i - (count - 1) * 0.5) * spread;
+          this.firePlayerProjectile(
+            aimYaw + off,
+            dmg * 0.72,
+            projColor,
+            speed,
+            18 * this.weapon.staggerMult,
+            !isHoming,
+            isCrit,
+            isCrit ? 'crit' : isHoming ? 'sorrow' : 'normal',
+            isHoming ? 2.2 : 0,
+            isHoming,
+          );
+        }
+        this.spawnBurst(this.playerPos.x + Math.sin(aimYaw) * 1.1, this.playerPos.y + 1.45, this.playerPos.z + Math.cos(aimYaw) * 1.1, projColor, 8, 5.2);
       } else if (style === 'summon_swords') {
         const count = this.weapon.projectileCount ?? 3;
         for (let i = 0; i < count; i++) {
@@ -1566,55 +1610,29 @@ export class SovereignEngine {
       return;
     }
 
-    const speedBoost = (this.apocalypseActive ? 1.42 : this.form === 'sorrow' ? 1.12 : 0.94) * this.weapon.speedMult;
+    const speedBoost = (this.apocalypseActive ? 1.52 : this.form === 'sorrow' ? 1.2 : 1.04) * this.weapon.speedMult;
     this.comboStep = this.comboResetTimer > 0 ? (this.comboStep + 1) % 4 : 0;
-    this.comboResetTimer = 1.25;
+    this.comboResetTimer = 1.45;
     this.attackKind = 'light';
     const isFinisher = this.comboStep === 3;
-    this.attackDuration = (isFinisher ? 0.52 : this.comboStep === 2 ? 0.39 : 0.33) / speedBoost;
+    // Fast-paced hack-and-slash swing cadence
+    this.attackDuration = (isFinisher ? 0.39 : this.comboStep === 2 ? 0.3 : 0.24) / speedBoost;
     this.attackTimer = this.attackDuration;
     this.attackHitApplied = false;
 
     const fwdX = Math.sin(this.playerYaw);
     const fwdZ = Math.cos(this.playerYaw);
-    const lunge = isFinisher ? 14.2 : this.comboStep === 2 ? 10.6 : 8.2;
+    const lunge = isFinisher ? 17.5 : this.comboStep === 2 ? 12.8 : 9.8;
     this.playerVel.x = fwdX * lunge;
     this.playerVel.z = fwdZ * lunge;
 
     this.audio.playWeaponAttack(this.weapon.id, isFinisher || this.comboStep === 2);
     const arcTilt = this.comboStep === 0 ? -0.45 : this.comboStep === 1 ? 0.45 : this.comboStep === 2 ? 0.88 : 0;
-    this.triggerSlashArc(arcTilt, 0.92 + this.comboStep * 0.14);
+    this.triggerSlashArc(arcTilt, 1.0 + this.comboStep * 0.16);
   }
 
   private getWeaponRmbLabel(w: WeaponDef): string {
-    const id = w.id;
-    if (id === 'soul_flintlock') return 'Deadeye';
-    if (id === 'organ_pipe_cannon') return 'Crescendo';
-    if (id === 'clockwork_saw') return 'Overdrive';
-    if (id === 'ribcage_flail') return 'Cyclone';
-    if (id === 'parasite_symbiote') return 'Siphon';
-    if (id === 'prism_kaleidoscope') return 'Starburst';
-    if (id === 'swarm_urn') return 'Plague';
-    if (id === 'astral_spellsword') return 'Moonwave';
-    if (id === 'sovereign_arsenal' || id === 'eclipse_bladeswarm') return 'Gate Volley';
-    if (id === 'bone_shotgun') return 'Dragonsbreath';
-    if (id === 'soul_lance_rail') return 'Railbeam';
-    if (id === 'blood_scythe') return 'Harvest';
-    if (id === 'nightmare_claws' || id === 'ashfangs' || id === 'hollow_fists' || id === 'iron_tonfa') return 'Feral Rend';
-    if (id === 'cataclysm_maul' || id === 'ruinbreaker' || id === 'grave_anchor' || id === 'cinder_cleaver') return 'Crater';
-    if (id === 'chain_whip' || id === 'thorn_whip' || id === 'void_kusarigama') return 'Lash Pull';
-    if (id === 'eclipse_bow' || id === 'spine_greatbow' || id === 'obsidian_arbalest' || id === 'blood_crossbow') return 'Sky Rain';
-    if (id === 'abyssal_scepter' || id === 'storm_orb' || id === 'requiem_harp' || id === 'cinder_brazier' || id === 'seraph_fan' || id === 'blight_censer') return 'Nova';
-    if (id === 'thronepiercer' || id === 'starfall_lance' || id === 'seraph_rapier' || id === 'eclipse_trident') return 'Skewersurge';
-    if (id === 'mourning_edge') return 'Sorrow Arc';
-    if (id === 'dusk_claymore') return 'Dusk Wave';
-    if (id === 'phantom_chakram') return 'Ricochet';
-    if (id === 'ashen_handcannon') return 'Shellburst';
-    if (id === 'iron_glaive') return 'Tempest';
-    if (id === 'eclipse_twinaxes') return 'Rend Spin';
-    if (id === 'solar_javelin') return 'Sunfall';
-    if (id === 'astral_blades') return 'Starfall';
-    return w.isRanged ? 'Art Volley' : 'Blade Art';
+    return getWeaponStrengths(w).rmbName;
   }
 
   public triggerHeavyAttack(): void {
@@ -1634,6 +1652,162 @@ export class SovereignEngine {
     const apocMult = this.apocalypseActive ? 1.85 : 1.0;
 
     // UNIQUE RMB ABILITIES FOR EVERY WEAPON!
+    if (wid === 'tarot_of_ash' || wid === 'phantom_deck') {
+      const isVoid = wid === 'phantom_deck';
+      this.attackKind = 'ranged_deadeye';
+      this.attackDuration = 0.42;
+      this.attackTimer = 0.42;
+      this.attackHitApplied = true;
+      const aimYaw = this.findRangedAimYaw();
+      this.playerYaw = aimYaw;
+      const count = isVoid ? 10 : 7;
+      for (let i = 0; i < count; i++) {
+        const ang = isVoid
+          ? aimYaw + (i / count) * Math.PI * 2
+          : aimYaw + (i - (count - 1) * 0.5) * 0.14;
+        this.firePlayerProjectile(
+          ang,
+          this.stats.baseDamage * (isVoid ? 1.05 : 1.18) * apocMult,
+          projColor,
+          isVoid ? 36 : 46,
+          26,
+          !isVoid,
+          true,
+          isVoid ? 'sorrow' : 'crit',
+          isVoid ? 2.8 : 0,
+          isVoid,
+        );
+      }
+      const tp = this.getAbilityTargetPoint(14);
+      this.spawnVfxObject('sigil', tp.x, 0.08, tp.z, projColor, 0.85, 3.8);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.6, 8.2, 0.42);
+      this.audio.playRangedShot('cards');
+      this.shakeStrength = Math.max(this.shakeStrength, 0.36);
+      this.combatLogEvent = isVoid ? 'Royal Flush · Homing Arcana!' : 'Fate Draw · 7-Card Fan!';
+      return;
+    }
+
+    if (wid === 'gilded_kunai_fan') {
+      this.attackKind = 'weapon_cyclone';
+      this.attackDuration = 0.36;
+      this.attackTimer = 0.36;
+      this.attackHitApplied = true;
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + this.playerYaw;
+        this.firePlayerProjectile(ang, this.stats.baseDamage * 0.92 * apocMult, projColor, 46, 18, true, true, 'crit');
+      }
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.4, 9.2, 0.35);
+      this.audio.playRangedShot('twinblades');
+      this.combatLogEvent = 'Blade Tempest · 360° Kunai!';
+      return;
+    }
+
+    if (wid === 'requiem_warbell') {
+      this.attackKind = 'weapon_slam';
+      this.attackDuration = 0.56;
+      this.attackTimer = 0.56;
+      this.attackHitApplied = true;
+      this.audio.playShockwave();
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 0.9, 13.5, 0.62);
+      this.spawnVfxObject('ring', this.playerPos.x, 1.8, this.playerPos.z, 0xf5be58, 0.78, 3.6);
+      this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0xffe066, 0.95, 5.2);
+      this.spawnBurst(this.playerPos.x, 1.4, this.playerPos.z, 0xf5be58, 36, 11.2);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 12.6 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.85 * apocMult, 140, true, 'execute');
+        }
+      }
+      this.shakeStrength = Math.max(this.shakeStrength, 0.78);
+      this.combatLogEvent = 'Last Toll · Cathedral Shockwave!';
+      return;
+    }
+
+    if (wid === 'astral_grimoire') {
+      this.attackKind = 'weapon_nova';
+      this.attackDuration = 0.48;
+      this.attackTimer = 0.48;
+      this.attackHitApplied = true;
+      const tp = this.getAbilityTargetPoint(19);
+      this.playerYaw = Math.atan2(tp.x - this.playerPos.x, tp.z - this.playerPos.z);
+      this.spawnVfxObject('sigil', tp.x, 0.08, tp.z, 0xffe066, 0.95, 4.6);
+      this.spawnVfxObject('pillar', tp.x, 0, tp.z, 0xffe066, 0.75, 2.2);
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2;
+        this.spawnVfxObject('bolt', tp.x + Math.cos(a) * 3.2, 0, tp.z + Math.sin(a) * 3.2, 0xffe066, 0.6, 1.7);
+      }
+      this.spawnShockwave(tp.x, tp.z, 0xffe066, 0.6, 11.2, 0.52);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - tp.x, e.pos.z - tp.z) <= 10.2 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.65 * apocMult, 88, true, 'shock');
+        }
+      }
+      this.audio.playAbilitySfx('destruction', 4);
+      this.shakeStrength = Math.max(this.shakeStrength, 0.62);
+      this.combatLogEvent = 'Forbidden Chapter · Lightning Judgment!';
+      return;
+    }
+
+    if (wid === 'mirror_parasol') {
+      this.attackKind = 'weapon_cyclone';
+      this.attackDuration = 0.48;
+      this.attackTimer = 0.48;
+      this.attackHitApplied = true;
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd8ff, 0.6, 10.8, 0.46);
+      this.spawnVfxObject('ring', this.playerPos.x, 1.4, this.playerPos.z, 0x7fd8ff, 0.68, 2.9);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 10.0 + e.radius) {
+          if (e.kind !== 'boss') this.activePullTargets.push({ enemy: e, timer: 0.32 });
+          e.slowTimer = Math.max(e.slowTimer ?? 0, 3.6);
+          this.damageEnemy(e, this.stats.baseDamage * 2.2 * apocMult, 58, true, 'ice');
+        }
+      }
+      this.audio.playSorrowDrain();
+      this.combatLogEvent = 'Silver Petal · Frost Cyclone!';
+      return;
+    }
+
+    if (wid === 'chain_chakram_twin') {
+      this.attackKind = 'weapon_cyclone';
+      this.attackDuration = 0.44;
+      this.attackTimer = 0.44;
+      this.attackHitApplied = true;
+      const aimYaw = this.findRangedAimYaw();
+      this.playerYaw = aimYaw;
+      [-0.45, -0.15, 0.15, 0.45].forEach((off) => {
+        this.firePlayerProjectile(aimYaw + off, this.stats.baseDamage * 1.15 * apocMult, projColor, 36, 30, true, true, 'burn');
+      });
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.5, 7.6, 0.36);
+      this.audio.playRangedShot('chakram');
+      this.combatLogEvent = 'Orbit Rend · Twin Boomerangs!';
+      return;
+    }
+
+    if (wid === 'executioner_halberd') {
+      this.attackKind = 'weapon_slam';
+      this.attackDuration = 0.48;
+      this.attackTimer = 0.48;
+      this.attackHitApplied = true;
+      const aimYaw = this.findRangedAimYaw();
+      this.playerYaw = aimYaw;
+      this.playerPos.x += Math.sin(aimYaw) * 5.2;
+      this.playerPos.z += Math.cos(aimYaw) * 5.2;
+      this.clampToJourney(this.playerPos, 1.5);
+      this.firePlayerProjectile(aimYaw, this.stats.baseDamage * 1.8 * apocMult, 0xd92638, 34, 65, true, true, 'execute');
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xd92638, 0.6, 9.6, 0.44);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z) <= 8.8 + e.radius) {
+          this.damageEnemy(e, this.stats.baseDamage * 2.55 * apocMult, 92, true, 'execute');
+        }
+      }
+      this.audio.playWeaponAttack(wid, true);
+      this.combatLogEvent = 'Guillotine Arc · Guard Break!';
+      return;
+    }
+
     if (wid === 'soul_flintlock') {
       // DEADEYE: Auto-locks & blasts every enemy within 28m with twin homing shots!
       this.attackKind = 'ranged_deadeye';
@@ -2342,46 +2516,40 @@ export class SovereignEngine {
         return;
       }
       this.sorrow = Math.max(0, this.sorrow - cost);
-      this.drainCooldown = 4.2;
+      this.drainCooldown = 3.2;
       this.attackKind = 'crimson_lance';
-      this.attackDuration = 0.46;
-      this.attackTimer = 0.46;
+      this.attackDuration = 0.4;
+      this.attackTimer = 0.4;
       this.attackHitApplied = true;
       const aimYaw = this.findRangedAimYaw();
       this.playerYaw = aimYaw;
       this.audio.playRuinShatter();
-      this.triggerSlashArc(0, 1.65);
-      const dmg = this.stats.baseDamage * 3.45 * (this.apocalypseActive ? 1.5 : 1.0);
-      this.firePlayerProjectile(aimYaw, dmg, 0xff2848, 42.0, 72, true, true, 'execute');
-      this.firePlayerProjectile(aimYaw, dmg * 0.35, 0xf5be58, 46.0, 28, true, true, 'crit');
+      this.triggerSlashArc(0, 1.85);
+      const dmg = this.stats.baseDamage * 4.15 * (this.apocalypseActive ? 1.55 : 1.0);
+      [-0.08, 0, 0.08].forEach((off, idx) => {
+        this.firePlayerProjectile(aimYaw + off, idx === 1 ? dmg : dmg * 0.55, idx === 1 ? 0xff1e3c : 0xf5be58, 48.0, idx === 1 ? 95 : 42, true, true, 'execute');
+      });
       this.spawnShockwave(
-        this.playerPos.x + Math.sin(aimYaw) * 1.6,
-        this.playerPos.z + Math.cos(aimYaw) * 1.6,
-        0xff2848,
+        this.playerPos.x + Math.sin(aimYaw) * 1.8,
+        this.playerPos.z + Math.cos(aimYaw) * 1.8,
+        0xff1e3c,
         0.5,
-        6.2,
-        0.38,
+        8.6,
+        0.42,
       );
       this.spawnBurst(
-        this.playerPos.x + Math.sin(aimYaw) * 2.4,
-        this.playerPos.y + 1.4,
-        this.playerPos.z + Math.cos(aimYaw) * 2.4,
-        0xff3855,
-        28,
-        11.2,
-      );
-      this.spawnVfxObject(
-        'bolt',
         this.playerPos.x + Math.sin(aimYaw) * 2.8,
-        this.playerPos.y + 1.45,
+        this.playerPos.y + 1.4,
         this.playerPos.z + Math.cos(aimYaw) * 2.8,
-        0xff2848,
-        0.48,
-        1.5,
+        0xff3855,
+        42,
+        13.5,
       );
-      this.shakeStrength = Math.max(this.shakeStrength, 0.58);
-      this.hitstop = 0.055;
-      this.combatLogEvent = 'Crimson Lance · Direct Strike';
+      this.spawnVfxObject('bolt', this.playerPos.x + Math.sin(aimYaw) * 3.4, 0, this.playerPos.z + Math.cos(aimYaw) * 3.4, 0xff2848, 0.58, 2.2);
+      this.spawnVfxObject('ring', this.playerPos.x + Math.sin(aimYaw) * 2.2, 1.45, this.playerPos.z + Math.cos(aimYaw) * 2.2, 0xf5be58, 0.5, 2.1);
+      this.shakeStrength = Math.max(this.shakeStrength, 0.72);
+      this.hitstop = 0.048;
+      this.combatLogEvent = 'Crimson Lance · Triple Obliteration!';
     }
   }
 
@@ -2436,49 +2604,56 @@ export class SovereignEngine {
         }
       }
       if (pulled > 0) {
-        this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + pulled * 14 * this.stats.sorrowBonus);
+        this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + pulled * 18 * this.stats.sorrowBonus);
+        const wardHeal = Math.round(this.stats.maxHp * Math.min(0.22, 0.08 + pulled * 0.04));
+        this.hp = Math.min(this.stats.maxHp, this.hp + wardHeal);
+        this.spawnDamageNumber(this.playerPos, `+${wardHeal}`, 'sorrow');
         this.comboCount += pulled;
         this.comboDisplayTimer = 3.8;
       }
-      this.combatLogEvent = pulled > 0 ? `Wailing Chains · ${pulled} Pulled & Grounded!` : 'Wailing Chains';
+      this.combatLogEvent = pulled > 0 ? `Wailing Chains · ${pulled} Bound & Healed!` : 'Wailing Chains';
     } else {
-      // RUIN [2] · TARGETABLE AOE · BREAK: Ruin Shatter (strikes aimed/locked area!)
+      // RUIN [2] · TARGETABLE AOE · BREAK: Ruin Shatter (3 erupting crimson-gold destruction pillars!)
       const cost = this.apocalypseActive ? 0 : 16;
       if (this.sorrow < cost) {
         this.combatLogEvent = 'Requires 16 Sorrow';
         return;
       }
       this.sorrow = Math.max(0, this.sorrow - cost);
-      this.skill2Cooldown = 5.5;
+      this.skill2Cooldown = 4.6;
       this.attackKind = 'ruin_shatter';
-      this.attackDuration = 0.54;
-      this.attackTimer = 0.54;
+      this.attackDuration = 0.46;
+      this.attackTimer = 0.46;
       this.attackHitApplied = true;
-      const targetPt = this.getAbilityTargetPoint(17);
+      const targetPt = this.getAbilityTargetPoint(18);
       this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
       this.audio.playRuinShatter();
-      this.triggerSlashArc(0.22, 1.55);
-      this.spawnShockwave(targetPt.x, targetPt.z, 0xe6294b, 0.9, 11.6, 0.62);
-      this.spawnShockwave(targetPt.x, targetPt.z, 0xff7b39, 0.6, 7.8, 0.46);
-      this.spawnVfxObject('pillar', targetPt.x, 0, targetPt.z, 0xe6294b, 0.72, 1.9);
-      this.spawnVfxObject('sigil', targetPt.x, 0.08, targetPt.z, 0xff7b39, 0.85, 4.6);
-      this.spawnBurst(targetPt.x, 1.0, targetPt.z, 0xe6294b, 38, 11.4);
-      this.shakeStrength = Math.max(this.shakeStrength, 0.72);
-      this.hitstop = 0.068;
+      this.triggerSlashArc(0.22, 1.75);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xe6294b, 0.9, 13.6, 0.65);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xffaa33, 0.6, 9.8, 0.5);
+      this.spawnVfxObject('pillar', targetPt.x, 0, targetPt.z, 0xe6294b, 0.85, 2.5);
+      this.spawnVfxObject('sigil', targetPt.x, 0.08, targetPt.z, 0xff7b39, 0.95, 5.4);
+      for (let pi = 0; pi < 3; pi++) {
+        const ang = (pi / 3) * Math.PI * 2 + 0.3;
+        this.spawnVfxObject('pillar', targetPt.x + Math.cos(ang) * 3.8, 0, targetPt.z + Math.sin(ang) * 3.8, 0xff5a22, 0.68, 1.65);
+      }
+      this.spawnBurst(targetPt.x, 1.2, targetPt.z, 0xe6294b, 52, 13.8);
+      this.shakeStrength = Math.max(this.shakeStrength, 0.85);
+      this.hitstop = 0.056;
       let hitCount = 0;
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 10.6 + e.radius) {
-          const dmg = this.stats.baseDamage * 2.45 * (this.apocalypseActive ? 1.45 : 1.0);
-          this.damageEnemy(e, dmg, 95, true, 'crit');
+        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 12.2 + e.radius) {
+          const dmg = this.stats.baseDamage * 3.15 * (this.apocalypseActive ? 1.55 : 1.0);
+          this.damageEnemy(e, dmg, 125, true, 'execute');
           hitCount++;
         }
       }
       if (hitCount > 0) {
         this.comboCount += hitCount;
-        this.comboDisplayTimer = 4.0;
+        this.comboDisplayTimer = 4.2;
       }
-      this.combatLogEvent = 'Ruin Shatter · Targeted Blast';
+      this.combatLogEvent = 'Ruin Shatter · Cataclysmic Blast!';
     }
   }
 
@@ -2591,61 +2766,57 @@ export class SovereignEngine {
       this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd4ff, 0.6, 9.2, 0.56);
       this.spawnVfxObject('ring', this.playerPos.x, 1.3, this.playerPos.z, 0x7fd4ff, 0.58, 2.0);
       this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xb47bff, 30, 8.8);
-      const heal = Math.round(this.stats.maxHp * 0.18);
+      const heal = Math.round(this.stats.maxHp * 0.26);
       this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+      this.guardBreakTimer = 0;
+      this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0x7fd4ff, 1.0, 4.2);
       this.spawnDamageNumber(this.playerPos, `+${heal}`, 'sorrow');
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const e = this.enemies[i];
-        if (e.pos.distanceTo(this.playerPos) <= 8.8 + e.radius) {
-          e.slowTimer = Math.max(e.slowTimer ?? 0, 2.8);
-          this.damageEnemy(e, this.stats.baseDamage * 1.45 * this.stats.sorrowBonus, 44, false, 'sorrow');
+        if (e.pos.distanceTo(this.playerPos) <= 9.6 + e.radius) {
+          e.slowTimer = Math.max(e.slowTimer ?? 0, 3.8);
+          e.freezeTimer = Math.max(e.freezeTimer ?? 0, e.kind === 'boss' ? 0.8 : 1.6);
+          this.damageEnemy(e, this.stats.baseDamage * 1.45 * this.stats.sorrowBonus, 44, false, 'ice');
         }
       }
-      this.combatLogEvent = `Veil Step · +${heal} HP & Evade`;
+      this.combatLogEvent = `Veil Step · +${heal} HP & Sanctuary Ward`;
     } else {
-      // RUIN [4] · TARGETABLE AOE · STUN: Sovereign Wrath (drops judgment pillar storm right on target area!)
-      const cost = this.apocalypseActive ? 0 : 28;
+      // RUIN [4] · TARGETABLE AOE · APOCALYPTIC JUDGMENT: 7-pillar crimson-gold storm!
+      const cost = this.apocalypseActive ? 0 : 26;
       if (this.sorrow < cost) {
-        this.combatLogEvent = 'Requires 28 Sorrow';
+        this.combatLogEvent = 'Requires 26 Sorrow';
         return;
       }
       this.sorrow = Math.max(0, this.sorrow - cost);
       this.skill4Cooldown = this.skill4MaxCd;
       this.attackKind = 'sovereign_wrath';
-      this.attackDuration = 0.72;
-      this.attackTimer = 0.72;
+      this.attackDuration = 0.62;
+      this.attackTimer = 0.62;
       this.attackHitApplied = true;
-      const targetPt = this.getAbilityTargetPoint(20);
+      const targetPt = this.getAbilityTargetPoint(22);
       this.playerYaw = Math.atan2(targetPt.x - this.playerPos.x, targetPt.z - this.playerPos.z);
       this.audio.playAbilitySfx('destruction', 4);
-      this.spawnShockwave(targetPt.x, targetPt.z, 0xe6294b, 1.0, 15.2, 0.78);
-      this.spawnShockwave(targetPt.x, targetPt.z, 0xf5be58, 0.6, 11.2, 0.62);
-      this.spawnShockwave(targetPt.x, targetPt.z, 0xffffff, 0.4, 7.2, 0.38);
-      this.spawnVfxObject('pillar', targetPt.x, 0, targetPt.z, 0xf5be58, 0.92, 2.8);
-      this.spawnVfxObject('ring', targetPt.x, 2.2, targetPt.z, 0xe6294b, 0.84, 3.8);
-      this.spawnVfxObject('sigil', targetPt.x, 0.08, targetPt.z, 0xf5be58, 1.05, 6.2);
-      for (let bi = 0; bi < 4; bi++) {
-        const ang = (bi / 4) * Math.PI * 2;
-        this.spawnVfxObject(
-          'bolt',
-          targetPt.x + Math.cos(ang) * 4.2,
-          0,
-          targetPt.z + Math.sin(ang) * 4.2,
-          0xf5be58,
-          0.65,
-          1.8,
-        );
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xc82442, 1.0, 17.6, 0.82);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xd4a24a, 0.6, 13.0, 0.68);
+      this.spawnShockwave(targetPt.x, targetPt.z, 0xc9b48a, 0.4, 8.8, 0.42);
+      this.spawnVfxObject('pillar', targetPt.x, 0, targetPt.z, 0xf5be58, 1.05, 3.4);
+      this.spawnVfxObject('ring', targetPt.x, 2.5, targetPt.z, 0xe6294b, 0.92, 4.6);
+      this.spawnVfxObject('sigil', targetPt.x, 0.08, targetPt.z, 0xf5be58, 1.15, 7.2);
+      for (let bi = 0; bi < 6; bi++) {
+        const ang = (bi / 6) * Math.PI * 2;
+        this.spawnVfxObject('pillar', targetPt.x + Math.cos(ang) * 5.2, 0, targetPt.z + Math.sin(ang) * 5.2, bi % 2 === 0 ? 0xe6294b : 0xffaa33, 0.78, 1.9);
+        this.spawnVfxObject('bolt', targetPt.x + Math.cos(ang) * 4.4, 0, targetPt.z + Math.sin(ang) * 4.4, 0xf5be58, 0.72, 2.1);
       }
-      this.spawnBurst(targetPt.x, 1.8, targetPt.z, 0xf5be58, 54, 14.2);
-      this.shakeStrength = Math.max(this.shakeStrength, 0.88);
-      this.hitstop = 0.088;
+      this.spawnBurst(targetPt.x, 2.0, targetPt.z, 0xf5be58, 68, 16.0);
+      this.shakeStrength = Math.max(this.shakeStrength, 1.02);
+      this.hitstop = 0.072;
       let hitCount = 0;
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const e = this.enemies[i];
-        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 13.8 + e.radius) {
-          const dmg = this.stats.baseDamage * 3.25 * (this.apocalypseActive ? 1.5 : 1.0);
-          this.damageEnemy(e, dmg, 120, true, 'execute');
-          e.staggerTimer = Math.max(e.staggerTimer, e.kind === 'boss' ? 1.8 : 2.6);
+        if (Math.hypot(e.pos.x - targetPt.x, e.pos.z - targetPt.z) <= 15.2 + e.radius) {
+          const dmg = this.stats.baseDamage * 4.25 * (this.apocalypseActive ? 1.65 : 1.0);
+          this.damageEnemy(e, dmg, 155, true, 'execute');
+          e.staggerTimer = Math.max(e.staggerTimer, e.kind === 'boss' ? 2.1 : 2.8);
           if (e.telegraphRing) {
             this.scene.remove(e.telegraphRing);
             e.telegraphRing = null;
@@ -2655,9 +2826,9 @@ export class SovereignEngine {
       }
       if (hitCount > 0) {
         this.comboCount += hitCount;
-        this.comboDisplayTimer = 4.6;
+        this.comboDisplayTimer = 5.0;
       }
-      this.combatLogEvent = 'Sovereign Wrath · Stunned!';
+      this.combatLogEvent = 'Sovereign Wrath · Sevenfold Ruin!';
     }
   }
 
@@ -3123,32 +3294,16 @@ export class SovereignEngine {
     staggerBonus: number;
     lifestealPct: number;
   } {
-    const key = `${w.id} ${w.name} ${w.category} ${w.description}`.toLowerCase();
-    if (/frost|ice|winter|glacier|chill|cryo|rime|snow|hail|cold|mourning_bow/.test(key)) {
-      return { element: 'ice', color: 0x7fd8ff, label: 'FROST', dmgBonus: 1.06, critBonus: 0.08, staggerBonus: 1.12, lifestealPct: 0 };
-    }
-    if (/storm|thunder|lightning|volt|railgun|tempest|spark|arc|shock|clockwork/.test(key)) {
-      return { element: 'lightning', color: 0xffe96e, label: 'SHOCK', dmgBonus: 1.1, critBonus: 0.14, staggerBonus: 1.24, lifestealPct: 0 };
-    }
-    if (/plague|blight|poison|venom|rot|parasite|spore|acid|pest|moth|swarm|fung/.test(key)) {
-      return { element: 'poison', color: 0x78e86e, label: 'POISON', dmgBonus: 1.04, critBonus: 0.04, staggerBonus: 1.0, lifestealPct: 0.04 };
-    }
-    if (/thorn|vine|root|anchor|chain|ribcage|snare|web|grave|prison|shackle|flail|kusarigama/.test(key)) {
-      return { element: 'root', color: 0x5fd49a, label: 'ROOTED', dmgBonus: 1.08, critBonus: 0.06, staggerBonus: 1.38, lifestealPct: 0 };
-    }
-    if (/blood|crimson|bleed|scythe|fang|claw|rend|carve|katana|guillotine|sanguine|butcher/.test(key)) {
-      return { element: 'bleed', color: 0xd92638, label: 'BLEED', dmgBonus: 1.12, critBonus: 0.16, staggerBonus: 1.05, lifestealPct: 0.06 };
-    }
-    if (/flame|fire|hell|cinder|ember|pyro|ash|sun|solar|inferno|magma|slag|burn|ruinbreaker|cataclysm/.test(key)) {
-      return { element: 'fire', color: 0xff7a24, label: 'BURN', dmgBonus: 1.18, critBonus: 0.08, staggerBonus: 1.22, lifestealPct: 0 };
-    }
-    if (/seraph|holy|radiant|saint|halo|bell|organ|harp|gold|gilded|divine|judgment/.test(key)) {
-      return { element: 'holy', color: 0xf5d678, label: 'SMITE', dmgBonus: 1.14, critBonus: 0.12, staggerBonus: 1.15, lifestealPct: 0.03 };
-    }
-    if (/fan|wind|gale|zephyr|feather|wing|cyclon/.test(key)) {
-      return { element: 'wind', color: 0x9ef0e8, label: 'GALE', dmgBonus: 1.05, critBonus: 0.18, staggerBonus: 1.08, lifestealPct: 0 };
-    }
-    return { element: 'void', color: 0xb47bff, label: 'VOID', dmgBonus: 1.1, critBonus: 0.1, staggerBonus: 1.15, lifestealPct: 0.03 };
+    const s = getWeaponStrengths(w);
+    return {
+      element: s.element,
+      color: s.color,
+      label: s.label,
+      dmgBonus: s.dmgBonus,
+      critBonus: s.critBonus,
+      staggerBonus: s.staggerBonus,
+      lifestealPct: s.lifestealPct,
+    };
   }
 
   private applyWeaponElement(e: EnemyEntity, w: WeaponDef, scale = 1): void {
@@ -3287,7 +3442,7 @@ export class SovereignEngine {
         if (targetPhase === 3) {
           e.rig.accentMat.color.setHex(0xe84026);
           e.rig.accentMat.emissive.setHex(0xc8382b);
-          e.rig.accentMat.emissiveIntensity = 4.2;
+          e.rig.accentMat.emissiveIntensity = 1.65;
           this.sorrow = this.stats.maxSorrow;
           this.combatLogEvent = 'The Mourning Apocalypse is ready';
         }
@@ -3299,24 +3454,46 @@ export class SovereignEngine {
     }
   }
 
-  private turnIntoCorpse(e: EnemyEntity, goreScale = 1.0): void {
-    // Keep victim's physical body slumped & drenched in blood on the battlefield!
+  private turnIntoCorpse(e: EnemyEntity, goreScale = 1.0, sideFallOverride?: number): void {
+    // Keep victim's physical body GROUNDED FLAT & drenched in blood — NEVER floating weapons or hovering rigs!
     if (e.telegraphRing) {
       this.scene.remove(e.telegraphRing);
       e.telegraphRing = null;
     }
     e.rig.hpBarGroup.visible = false;
+    if (e.rig.shieldGuard) e.rig.shieldGuard.visible = false;
+    if (e.rig.bossHalo) e.rig.bossHalo.visible = false;
     e.rig.bodyMat.emissive.setHex(0x280306);
-    e.rig.bodyMat.emissiveIntensity = 0.2;
-    e.rig.bodyMat.color.lerp(new THREE.Color(0x4a080c), 0.62);
-    const sideFall = Math.random() > 0.5 ? 1 : -1;
-    e.rig.root.position.set(e.pos.x, 0.02, e.pos.z);
-    e.rig.bodyPivot.position.y = e.kind === 'boss' ? 0.58 : 0.24;
-    e.rig.bodyPivot.rotation.set(sideFall * (Math.PI * 0.48), (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.45);
-    e.rig.rightArm.rotation.set(-0.6, 0.2, 1.1 * sideFall);
-    e.rig.leftArm.rotation.set(-0.4, -0.3, -1.0 * sideFall);
-    e.rig.leftLeg.rotation.set(0.32, 0, -0.2);
-    e.rig.rightLeg.rotation.set(-0.28, 0, 0.24);
+    e.rig.bodyMat.emissiveIntensity = 0.18;
+    e.rig.bodyMat.color.lerp(new THREE.Color(0x4a080c), 0.65);
+
+    const sideFall = sideFallOverride ?? (Math.random() > 0.5 ? 1 : -1);
+    // Detach any weapon/tool child (index >= 1) from rightArm and drop it FLAT on the stone floor beside the corpse!
+    const arm = e.rig.rightArm;
+    while (arm.children.length > 1) {
+      const weap = arm.children[1];
+      arm.remove(weap);
+      e.rig.root.add(weap);
+      const dropAngle = Math.random() * Math.PI * 2;
+      weap.position.set(Math.cos(dropAngle) * (e.kind === 'boss' ? 1.85 : 1.05), 0.09, Math.sin(dropAngle) * (e.kind === 'boss' ? 1.85 : 1.05));
+      weap.rotation.set(Math.PI / 2, dropAngle, 0.25);
+    }
+
+    // Ground the root flat at y = 0 (fixes flying/hovering enemies turning into floating corpses!)
+    e.rig.root.position.set(e.pos.x, 0, e.pos.z);
+    e.rig.bodyPivot.position.set(0, e.kind === 'boss' ? 0.34 : 0.16, 0);
+    // Sprawl corpse naturally flat onto its back/side with limp arms, legs, and folded wings
+    e.rig.bodyPivot.rotation.set(-Math.PI * 0.49, (Math.random() - 0.5) * 0.35, sideFall * 0.22);
+    e.rig.rightArm.rotation.set(0.25, 0.15, 1.35 * sideFall);
+    e.rig.leftArm.rotation.set(0.18, -0.2, -1.25 * sideFall);
+    e.rig.leftLeg.rotation.set(0.08, 0, -0.28);
+    e.rig.rightLeg.rotation.set(-0.08, 0, 0.24);
+    if (e.rig.wings) {
+      e.rig.wings.forEach((w, idx) => {
+        const s = idx % 2 === 0 ? -1 : 1;
+        w.rotation.set(0.18, s * 0.28, s * -1.05);
+      });
+    }
     this.scene.add(e.rig.root);
 
     // Thick crimson gore pool + splatter satellites beneath the fallen body
@@ -3324,7 +3501,7 @@ export class SovereignEngine {
       map: this.bloodDecalTex,
       color: 0x6e060b,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -3,
@@ -3334,12 +3511,12 @@ export class SovereignEngine {
     bloodPool.rotation.x = -Math.PI / 2;
     bloodPool.rotation.z = Math.random() * Math.PI * 2;
     bloodPool.position.set(e.pos.x, 0.055, e.pos.z);
-    bloodPool.scale.setScalar((e.kind === 'boss' ? 2.8 : 1.55) * goreScale);
+    bloodPool.scale.setScalar((e.kind === 'boss' ? 3.1 : 1.65) * goreScale);
     bloodPool.renderOrder = 4;
     this.scene.add(bloodPool);
 
-    this.spawnBloodDecal(e.pos.x + (Math.random() - 0.5) * 1.4, e.pos.z + (Math.random() - 0.5) * 1.4, 0.9 * goreScale);
-    this.spawnBloodDecal(e.pos.x + (Math.random() - 0.5) * 1.6, e.pos.z + (Math.random() - 0.5) * 1.6, 0.72 * goreScale);
+    this.spawnBloodDecal(e.pos.x + (Math.random() - 0.5) * 1.4, e.pos.z + (Math.random() - 0.5) * 1.4, 0.95 * goreScale);
+    this.spawnBloodDecal(e.pos.x + (Math.random() - 0.5) * 1.6, e.pos.z + (Math.random() - 0.5) * 1.6, 0.78 * goreScale);
 
     this.corpses.push({ root: e.rig.root, life: 120, bloodPool });
     while (this.corpses.length > 28) {
@@ -3358,7 +3535,25 @@ export class SovereignEngine {
     const idx = this.enemies.indexOf(e);
     if (idx !== -1) this.enemies.splice(idx, 1);
     else if (!skipRemnantRemove) return;
-    this.turnIntoCorpse(e, skipRemnantRemove ? 1.45 : 1.0);
+
+    if (e.telegraphRing) {
+      this.scene.remove(e.telegraphRing);
+      e.telegraphRing = null;
+    }
+    e.rig.hpBarGroup.visible = false;
+    if (e.rig.shieldGuard) e.rig.shieldGuard.visible = false;
+
+    // Launch choreographed multi-stage dying animation before settling as a grounded corpse!
+    this.dyingEnemies.push({
+      enemy: e,
+      elapsed: 0,
+      duration: e.kind === 'boss' ? 2.4 : 0.92,
+      sideFall: Math.random() > 0.5 ? 1 : -1,
+      startRootY: e.rig.root.position.y,
+      startBodyY: e.rig.bodyPivot.position.y,
+      goreScale: skipRemnantRemove ? 1.45 : 1.0,
+      beats: new Set<number>(),
+    });
 
     this.sessionKills++;
     const ess = Math.round(e.essenceValue * this.stats.harvestBonus);
@@ -3730,37 +3925,165 @@ export class SovereignEngine {
       const bp = 1 - this.bossIntroTimer / Math.max(0.01, this.cinematicDuration);
       const introBoss = this.enemies.find((e) => e.kind === 'boss');
       if (introBoss) {
-        // Choreograph dramatic boss awakening roar -> weapon raise -> crater slam!
-        if (bp < 0.36) {
-          const rise = bp / 0.36;
-          introBoss.rig.rightArm.rotation.set(-2.3 * rise, 0.22, 0.65 * rise);
-          introBoss.rig.leftArm.rotation.set(-2.3 * rise, -0.22, -0.65 * rise);
-          introBoss.rig.bodyPivot.rotation.x = -0.26 * rise;
-        } else if (bp < 0.66) {
-          const hold = (bp - 0.36) / 0.3;
-          introBoss.rig.rightArm.rotation.set(-2.3 - Math.sin(hold * Math.PI * 2) * 0.2, 0.25, 0.72);
-          introBoss.rig.leftArm.rotation.set(-2.3 + Math.sin(hold * Math.PI * 2) * 0.2, -0.25, -0.72);
-          introBoss.rig.bodyPivot.rotation.x = -0.3;
+        const rid = this.region.id;
+        const br = introBoss.rig;
+        // 7 Unique Demon King Intro Choreographies!
+        if (rid === 'weeping_forest') {
+          // Briar Emergence: rise out of twisting emerald roots with open crooked embrace
+          const rise = Math.min(1, bp / 0.58);
+          br.root.position.y = THREE.MathUtils.lerp(-2.8, 0, rise * rise * (3 - 2 * rise));
+          br.bodyPivot.rotation.x = -0.35 * (1 - rise) + Math.sin(bp * Math.PI * 3) * 0.08;
+          br.rightArm.rotation.set(-2.0 * rise, 0.45, 0.9 * rise);
+          br.leftArm.rotation.set(-2.0 * rise, -0.45, -0.9 * rise);
+          br.bodyPivot.rotation.y = Math.sin(bp * Math.PI) * 0.4;
+        } else if (rid === 'crimson_marches') {
+          // Forge War-Leap: beat chest, coil down, leap skyward, slam crater!
+          if (bp < 0.38) {
+            const p1 = bp / 0.38;
+            br.rightArm.rotation.set(-1.35 + Math.sin(p1 * Math.PI * 4) * 0.4, -0.5, 0.4);
+            br.leftArm.rotation.set(-1.35 - Math.sin(p1 * Math.PI * 4) * 0.4, 0.5, -0.4);
+            br.bodyPivot.rotation.x = 0.25 * p1;
+          } else if (bp < 0.68) {
+            const p2 = (bp - 0.38) / 0.3;
+            br.root.position.y = Math.sin(p2 * Math.PI) * 6.5;
+            br.rightArm.rotation.set(-2.7, 0.1, 0.3);
+            br.leftArm.rotation.set(-2.7, -0.1, -0.3);
+            br.bodyPivot.rotation.x = -0.32 + p2 * 0.68;
+          } else {
+            br.root.position.y = 0;
+            br.rightArm.rotation.set(0.35, 0.1, 0.2);
+            br.leftArm.rotation.set(0.35, -0.1, -0.2);
+            br.bodyPivot.rotation.x = 0.48 * (1 - (bp - 0.68) / 0.32);
+          }
+        } else if (rid === 'hollow_dominion') {
+          // Gilded Ascension: regal spinning levitation halo & sweeping golden bow
+          br.root.position.y = Math.sin(bp * Math.PI) * 3.8;
+          br.bodyPivot.rotation.y = bp * Math.PI * 2;
+          br.rightArm.rotation.set(-1.65, 0.65, 1.15);
+          br.leftArm.rotation.set(-1.65, -0.65, -1.15);
+          if (br.bossHalo) br.bossHalo.rotation.z += rawDt * 4.5;
+        } else if (rid === 'pale_kingdom') {
+          // Seraphic Descent: wide slow wingbeats descending gracefully into radiant stillness
+          br.root.position.y = Math.max(0, (1 - bp / 0.72) * 7.8);
+          br.bodyPivot.rotation.x = -0.15 * (1 - bp);
+          br.rightArm.rotation.set(-1.8 + bp * 0.5, 0.4, 1.2);
+          br.leftArm.rotation.set(-1.8 + bp * 0.5, -0.4, -1.2);
+          if (br.wings) {
+            br.wings.forEach((w, idx) => {
+              const s = idx % 2 === 0 ? -1 : 1;
+              w.rotation.y = s * (0.2 + Math.sin(bp * Math.PI * 6) * 0.45);
+            });
+          }
+        } else if (rid === 'obsidian_depths') {
+          // Void Rift Manifest: rapid phase jitter + vertical rise with spinning halo
+          br.root.position.y = Math.sin(bp * Math.PI) * 2.8;
+          br.bodyPivot.position.x = bp < 0.55 ? Math.sin(bp * 45) * 0.45 * (1 - bp / 0.55) : 0;
+          br.bodyPivot.rotation.z = Math.sin(bp * Math.PI * 4) * 0.14;
+          br.rightArm.rotation.set(-2.2, 0.35, 0.85);
+          br.leftArm.rotation.set(-2.2, -0.35, -0.85);
+        } else if (rid === 'imperial_citadel') {
+          // Sovereign Cataclysm: twin-phase levitation roar & world-shaking hammer drop
+          if (bp < 0.65) {
+            br.root.position.y = Math.sin((bp / 0.65) * Math.PI * 0.5) * 4.6;
+            br.bodyPivot.rotation.x = -0.34;
+            br.bodyPivot.rotation.y = bp * Math.PI * 2;
+            br.rightArm.rotation.set(-2.6, 0.25, 0.9);
+            br.leftArm.rotation.set(-2.6, -0.25, -0.9);
+          } else {
+            const drop = Math.min(1, (bp - 0.65) / 0.16);
+            br.root.position.y = 4.6 * (1 - drop * drop);
+            br.bodyPivot.rotation.x = -0.34 + drop * 0.86;
+            br.rightArm.rotation.set(-2.6 + drop * 3.1, 0.1, 0.2);
+            br.leftArm.rotation.set(-2.6 + drop * 3.1, -0.1, -0.2);
+          }
         } else {
-          const slam = Math.min(1, (bp - 0.66) / 0.14);
-          introBoss.rig.rightArm.rotation.set(-2.3 + slam * 2.8, 0.1, 0.2);
-          introBoss.rig.leftArm.rotation.set(-2.3 + slam * 2.8, -0.1, -0.2);
-          introBoss.rig.bodyPivot.rotation.x = -0.3 + slam * 0.56;
+          // ashen_throne: Ash-Crowned Descent crashing from blazing skies
+          br.root.position.y = bp < 0.64 ? Math.max(0, (1 - bp / 0.64) * 8.4) : 0;
+          br.rightArm.rotation.set(bp < 0.64 ? -2.45 : -2.45 + Math.min(1, (bp - 0.64) / 0.15) * 2.95, 0.2, 0.65);
+          br.leftArm.rotation.set(bp < 0.64 ? -2.45 : -2.45 + Math.min(1, (bp - 0.64) / 0.15) * 2.95, -0.2, -0.65);
+          br.bodyPivot.rotation.x = bp < 0.64 ? -0.26 : 0.42;
         }
         if (bp >= 0.36 && this.bossIntroBeat < 1) {
           this.bossIntroBeat = 1;
           this.audio.playBossRoar();
           this.spawnShockwave(introBoss.pos.x, introBoss.pos.z, this.region.bossAccent, 1.5, 20, 0.95);
+          this.spawnVfxObject('sigil', introBoss.pos.x, 0.08, introBoss.pos.z, this.region.bossAccent, 1.4, 6.2);
+          this.spawnVfxObject('pillar', introBoss.pos.x, 0, introBoss.pos.z, this.region.bossAccent, 1.1, 2.8);
           this.shakeStrength = Math.max(this.shakeStrength, 0.55);
         }
         if (bp >= 0.68 && this.bossIntroBeat < 2) {
           this.bossIntroBeat = 2;
+          introBoss.rig.root.position.y = 0;
+          introBoss.rig.bodyPivot.position.x = 0;
           this.audio.playShockwave();
           this.spawnShockwave(introBoss.pos.x, introBoss.pos.z, 0xf5be58, 1.4, 24, 1.05);
           this.spawnBurst(introBoss.pos.x, 1.2, introBoss.pos.z, this.region.bossAccent, 60, 14.5);
           this.shakeStrength = Math.max(this.shakeStrength, 1.05);
           this.hitstop = 0.06;
         }
+      }
+    }
+    // Choreographed Dying Animations for every enemy & boss -> settles cleanly into flat grounded corpse!
+    for (let i = this.dyingEnemies.length - 1; i >= 0; i--) {
+      const d = this.dyingEnemies[i];
+      d.elapsed += rawDt;
+      const dp = THREE.MathUtils.clamp(d.elapsed / Math.max(0.01, d.duration), 0, 1);
+      const r = d.enemy.rig;
+      const ep = d.enemy.pos;
+      const isBoss = d.enemy.kind === 'boss';
+
+      // Drop hovering/flying bodies swiftly down to floor y = 0
+      r.root.position.y = THREE.MathUtils.lerp(d.startRootY, 0, Math.min(1, dp * 1.45));
+
+      if (dp < 0.34) {
+        // Beat 1: violent recoil stagger backward
+        const b = dp / 0.34;
+        r.bodyPivot.rotation.x = -0.35 * b;
+        r.bodyPivot.rotation.z = d.sideFall * 0.14 * b;
+        r.rightArm.rotation.set(-0.9 - b * 0.6, 0.25, d.sideFall * 0.45 * b);
+        r.leftArm.rotation.set(-0.8 - b * 0.5, -0.25, -d.sideFall * 0.4 * b);
+        r.bodyPivot.position.y = THREE.MathUtils.lerp(d.startBodyY, isBoss ? 1.15 : 0.72, b * 0.35);
+      } else if (dp < 0.68) {
+        // Beat 2: buckle to knees & gasp skyward
+        const b = (dp - 0.34) / 0.34;
+        r.bodyPivot.position.y = THREE.MathUtils.lerp(isBoss ? 1.15 : 0.72, isBoss ? 0.68 : 0.36, b);
+        r.bodyPivot.rotation.x = THREE.MathUtils.lerp(-0.35, isBoss ? -0.65 : -0.78, b);
+        r.leftLeg.rotation.x = 0.85 * b;
+        r.rightLeg.rotation.x = 0.65 * b;
+        if (isBoss && !d.beats.has(1)) {
+          d.beats.add(1);
+          this.audio.playBossRoar();
+          this.spawnShockwave(ep.x, ep.z, this.region.bossAccent, 0.8, 12.0, 0.75);
+          this.spawnBurst(ep.x, 2.0, ep.z, 0xc8121c, 32, 10.5);
+        }
+      } else {
+        // Beat 3: thunderous collapse flat onto stone floor
+        const b = (dp - 0.68) / 0.32;
+        const ease = b * b;
+        r.bodyPivot.position.y = THREE.MathUtils.lerp(isBoss ? 0.68 : 0.36, isBoss ? 0.34 : 0.16, ease);
+        r.bodyPivot.rotation.x = THREE.MathUtils.lerp(isBoss ? -0.65 : -0.78, -Math.PI * 0.49, ease);
+        r.bodyPivot.rotation.z = THREE.MathUtils.lerp(d.sideFall * 0.14, d.sideFall * 0.22, ease);
+        r.rightArm.rotation.set(0.25 * ease, 0.15, 1.35 * d.sideFall * ease);
+        r.leftArm.rotation.set(0.18 * ease, -0.2, -1.25 * d.sideFall * ease);
+        if (r.wings) {
+          r.wings.forEach((w, idx) => {
+            const s = idx % 2 === 0 ? -1 : 1;
+            w.rotation.z = THREE.MathUtils.lerp(w.rotation.z, s * -1.05, ease);
+          });
+        }
+        if (b >= 0.82 && !d.beats.has(2)) {
+          d.beats.add(2);
+          this.spawnBloodDecal(ep.x, ep.z, isBoss ? 2.4 : 1.15);
+          this.spawnBurst(ep.x, 0.45, ep.z, 0x8f0810, isBoss ? 36 : 12, isBoss ? 9.5 : 4.8);
+          if (isBoss) {
+            this.shakeStrength = Math.max(this.shakeStrength, 0.95);
+            this.spawnShockwave(ep.x, ep.z, 0xf5be58, 1.0, 18.0, 0.95);
+          }
+        }
+      }
+      if (dp >= 1) {
+        this.dyingEnemies.splice(i, 1);
+        this.turnIntoCorpse(d.enemy, d.goreScale, d.sideFall);
       }
     }
     // Active Weapon-Specific Execution Choreographer — keeps VICTIM BODY VISIBLE, gushing blood, then leaves persistent corpse!
@@ -4722,10 +5045,32 @@ export class SovereignEngine {
           r.bodyPivot.position.y = 0.18 * swing;
         }
       } else {
-        // Weapon-specific organic melee combo choreography
+        // Weapon-specific organic melee combo choreography (including new weapons!)
         const wid = this.weapon.id;
         const step = this.comboStep % 4;
-        if (wid === 'nightmare_claws' || wid === 'ashfangs' || wid === 'hollow_fists' || wid === 'iron_tonfa') {
+        if (wid === 'mirror_parasol') {
+          // Graceful aristocratic twirl slashes & spinning umbrella shield thrust
+          const dir = step % 2 === 0 ? 1 : -1;
+          r.bodyPivot.rotation.y = step === 3 ? p * Math.PI * 3 : dir * (p * 1.9 - 0.95);
+          r.rightArm.rotation.set(-1.35 + Math.sin(p * Math.PI) * 0.6, dir * (1.2 - p * 2.4), 0.72 * dir);
+          r.leftArm.rotation.set(-0.9, -dir * 0.45, -0.55 * dir);
+          r.bodyPivot.position.y = Math.sin(p * Math.PI) * (step === 3 ? 0.55 : 0.22);
+        } else if (wid === 'requiem_warbell') {
+          // Thunderous bell toll overhead heave and resounding bell-lip slam
+          const heave = p < 0.42 ? p / 0.42 : 1 - (p - 0.42) / 0.58;
+          r.rightArm.rotation.set(p < 0.42 ? -2.75 * heave : -2.75 + ((p - 0.42) / 0.58) * 3.85, 0.12, 0.15);
+          r.leftArm.rotation.set(p < 0.42 ? -2.35 * heave : -2.35 + ((p - 0.42) / 0.58) * 3.4, -0.12, -0.15);
+          r.bodyPivot.rotation.x = p < 0.42 ? -0.34 * heave : 0.48 * (1 - p);
+          r.bodyPivot.position.y = p < 0.48 ? Math.sin(p * Math.PI * 2) * 0.45 : 0;
+        } else if (wid === 'executioner_halberd') {
+          // Sweeping cavalry poleaxe lunges with heavy rear counterbalance
+          const dir = step % 2 === 0 ? 1 : -1;
+          r.bodyPivot.rotation.y = step === 3 ? p * Math.PI * 2.2 : dir * (p * 1.75 - 0.88);
+          r.rightArm.rotation.set(-1.42 + swing * 0.9, dir * (1.65 - p * 3.3), 0.48 * dir);
+          r.leftArm.rotation.set(-1.18, -dir * 0.72, -0.35 * dir);
+          r.bodyPivot.rotation.x = 0.26 * swing;
+          r.bodyPivot.position.y = Math.sin(p * Math.PI) * (step === 3 ? 0.44 : 0.14);
+        } else if (wid === 'nightmare_claws' || wid === 'ashfangs' || wid === 'hollow_fists' || wid === 'iron_tonfa') {
           // Savage dual-claw / fist / tonfa cross-shred combo
           const dir = step % 2 === 0 ? 1 : -1;
           if (step === 3) {
@@ -4982,11 +5327,11 @@ export class SovereignEngine {
       const isSlowed = !!(e.slowTimer && e.slowTimer > 0);
       if (e.hitFlash > 0) {
         e.hitFlash -= dt;
-        e.rig.bodyMat.emissive.setHex(0xffffff);
-        e.rig.bodyMat.emissiveIntensity = e.hitFlash * 5.0;
+        e.rig.bodyMat.emissive.setHex(0xd4a288);
+        e.rig.bodyMat.emissiveIntensity = e.hitFlash * 1.4;
       } else if (isFrozen) {
         e.rig.bodyMat.emissive.setHex(0x6ee7ff);
-        e.rig.bodyMat.emissiveIntensity = 1.15;
+        e.rig.bodyMat.emissiveIntensity = 0.72;
       } else if (e.burnTimer && e.burnTimer > 0) {
         e.rig.bodyMat.emissive.setHex(0xff5a18);
         e.rig.bodyMat.emissiveIntensity = 0.52;
@@ -6289,6 +6634,9 @@ export class SovereignEngine {
     } else if (style === 'summon_swords') {
       // Sleek flying summoned greatsword!
       geo = new THREE.ConeGeometry(0.12, 1.95, 4);
+    } else if (style === 'cards') {
+      // Razor-edged flat throwing tarot card geometry!
+      geo = new THREE.BoxGeometry(0.42, 0.03, 0.64);
     } else if (style === 'prism') {
       geo = new THREE.OctahedronGeometry(0.28, 0);
     } else if (style === 'swarm') {
@@ -6306,7 +6654,9 @@ export class SovereignEngine {
       geo,
       new THREE.MeshBasicMaterial({ color, toneMapped: false }),
     );
-    if (style === 'chakram' || style === 'harp' || style === 'spellsword') {
+    if (style === 'cards') {
+      mesh.rotation.y = -yaw;
+    } else if (style === 'chakram' || style === 'harp' || style === 'spellsword') {
       mesh.rotation.x = Math.PI / 2;
       mesh.rotation.z = -yaw - (style === 'spellsword' ? Math.PI * 0.42 : 0);
     } else {
@@ -6352,7 +6702,7 @@ export class SovereignEngine {
       isBoomerang,
       returning: false,
       age: 0,
-      spinSpeed: isBoomerang ? 24.0 : style === 'harp' || style === 'organ' ? 12.0 : 0,
+      spinSpeed: isBoomerang ? 24.0 : style === 'cards' ? 28.0 : style === 'harp' || style === 'organ' ? 12.0 : 0,
       hideHand: isBoomerang,
     });
   }
@@ -6364,9 +6714,16 @@ export class SovereignEngine {
       p.age = (p.age ?? 0) + dt;
       // Realistic high-RPM spinning animation for thrown chakrams & razor discs!
       if (p.spinSpeed && p.spinSpeed > 0) {
-        p.mesh.rotation.z += dt * p.spinSpeed;
-        if (p.isBoomerang && Math.random() < 0.45) {
-          this.spawnBurst(p.pos.x, p.pos.y, p.pos.z, p.color, 1, 2.2);
+        if (p.mesh.geometry instanceof THREE.BoxGeometry) {
+          p.mesh.rotation.y += dt * p.spinSpeed;
+          if (Math.random() < 0.35) {
+            this.spawnBurst(p.pos.x, p.pos.y, p.pos.z, p.color, 1, 1.8);
+          }
+        } else {
+          p.mesh.rotation.z += dt * p.spinSpeed;
+          if (p.isBoomerang && Math.random() < 0.45) {
+            this.spawnBurst(p.pos.x, p.pos.y, p.pos.z, p.color, 1, 2.2);
+          }
         }
       }
       // Boomerang return flight: fly outward, decelerate, curve smoothly back into player's hand & slash both ways!
@@ -6539,11 +6896,10 @@ export class SovereignEngine {
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: kind === 'pillar' ? 0.72 : 0.9,
+      opacity: kind === 'pillar' ? 0.48 : 0.65,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      toneMapped: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
     if (kind === 'pillar') {
@@ -6670,6 +7026,7 @@ export class SovereignEngine {
           height,
           this.bossFocusPos.z + Math.cos(orbitAngle) * radius,
         );
+        this.clampCameraToWall(_camDesired, 1.35);
         _camLook.set(this.bossFocusPos.x, lookY, this.bossFocusPos.z);
         this.camera.position.lerp(_camDesired, Math.min(1, dt * 4.8));
         this.camLookSmooth.lerp(_camLook, Math.min(1, dt * 6.5));
@@ -6721,6 +7078,7 @@ export class SovereignEngine {
           h,
           this.execFocusPos.z + Math.cos(sweep) * rad,
         );
+        this.clampCameraToWall(_camDesired, 1.25);
         this.camera.position.lerp(_camDesired, Math.min(1, dt * 8.2));
         this.camLookSmooth.lerp(this.execFocusPos, Math.min(1, dt * 11.0));
         this.camera.lookAt(this.camLookSmooth);
@@ -6784,6 +7142,7 @@ export class SovereignEngine {
       offY,
       this.playerPos.z + offZ + rightZ,
     );
+    this.clampCameraToWall(_camDesired, 1.2);
     _camLook.set(
       this.playerPos.x + rightX * 0.45 - Math.sin(effYaw) * 0.85,
       this.playerPos.y + 1.95 - this.cursorPitchOffset * 0.65 + bobY * 0.4,

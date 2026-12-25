@@ -37,6 +37,7 @@ export const ASSETS = {
   enemyInfantry: assetPath('enemy_infantry_1797996273645.jpg'),
   enemyArcher: assetPath('enemy_archer_1797996272213.jpg'),
   enemyExorcist: assetPath('enemy_exorcist_1797996273506.jpg'),
+  portraitSeraphine: assetPath('portrait_inquisitor_seraphine_1798195273686.jpg'),
   enemyKnight: assetPath('enemy_knight_1797996182631.jpg'),
   enemyBerserker: assetPath('enemy_berserker_1797996273189.jpg'),
   enemyWarden: assetPath('enemy_warden_1797996186808.jpg'),
@@ -1003,6 +1004,191 @@ export const WEAPONS: WeaponDef[] = [
     description:
       'Twin void-runed scabbards suspended in perpetual orbit. Summons merciless volleys of spinning obsidian blades that curve relentlessly toward airborne and grounded prey.',
   },
+  {
+    id: 'tarot_of_ash',
+    name: 'Crimson Tarot',
+    category: 'Ranged · Throwing Cards',
+    style: 'Razor-edged spinning tarot fan arcs',
+    cost: 680,
+    damageMult: 1.24,
+    speedMult: 1.38,
+    reach: 28.0,
+    arcAngle: 1.5,
+    sorrowGainMult: 1.48,
+    staggerMult: 0.96,
+    colorHex: '#ff3b5c',
+    isRanged: true,
+    rangedStyle: 'cards',
+    projectileColor: 0xff3b5c,
+    projectileSpeed: 42,
+    projectileCount: 3,
+    rmbName: 'Fate Draw',
+    rmbDescription: 'Deals a razor-sharp 7-card destiny fan that pierces lines of enemies and ignites a crimson sigil where the spread converges.',
+    description:
+      'A royal deck of gilded iron tarot blades steeped in blood-ink. Flicks spinning triple arcs across the battlefield to bleed and scorch entire formations.',
+    longDescription:
+      'Forged for the Sovereign’s court astrologer on the night the seven kings broke their oath, each card in the Crimson Tarot bears a blood-etched omen pressed from hammered razor-iron. A snap of the wrist sends three blazing cards spinning horizontally like miniature guillotines, capable of slicing straight through armored ranks before triggering bleeding gashes. Drawing the full spread on Right-Click deals seven cursed arcana at once in an expanding fan of ruby embers.',
+  },
+  {
+    id: 'phantom_deck',
+    name: 'Void Arcana Deck',
+    category: 'Ranged · Cursed Cards',
+    style: 'Homing occult shadow card volleys',
+    cost: 960,
+    damageMult: 1.32,
+    speedMult: 1.32,
+    reach: 31.0,
+    arcAngle: 1.65,
+    sorrowGainMult: 1.62,
+    staggerMult: 1.08,
+    colorHex: '#c46bff',
+    isRanged: true,
+    rangedStyle: 'cards',
+    projectileColor: 0xc46bff,
+    projectileSpeed: 39,
+    projectileCount: 3,
+    rmbName: 'Royal Flush',
+    rmbDescription: 'Launches an orbiting vortex of 10 homing void cards that spiral outward, curving relentlessly toward airborne and retreating foes.',
+    description:
+      'Black-edged cards painted with hollow crowns and weeping moons. Every card curves through the air toward nearby souls, draining essence and slowing their stride.',
+    longDescription:
+      'Bound in moth-eaten velvet silk and sealed beneath three silver pins, the Void Arcana Deck refuses to stay stacked inside its case. Every dealt card hovers for a heartbeat, fixes its painted eyes upon the nearest beating heart, and whips along curved trajectories to pierce shields and curse flesh with violet sorrow. Unleashing Royal Flush spirals ten sovereign arcana outward in a relentless storm.',
+  },
+  {
+    id: 'gilded_kunai_fan',
+    name: 'Starlight Kunai',
+    category: 'Ranged · Throwing Knives',
+    style: 'Blistering rapid triple dagger throws',
+    cost: 620,
+    damageMult: 1.18,
+    speedMult: 1.48,
+    reach: 26.0,
+    arcAngle: 1.4,
+    sorrowGainMult: 1.36,
+    staggerMult: 0.92,
+    colorHex: '#9ef0e8',
+    isRanged: true,
+    rangedStyle: 'twinblades',
+    projectileColor: 0x9ef0e8,
+    projectileSpeed: 48,
+    projectileCount: 3,
+    rmbName: 'Blade Tempest',
+    rmbDescription: 'Spins mid-step to fling a blistering 360° ring of wind-charged kunai that slice surrounding enemies with elevated critical strike chance.',
+    description:
+      'Feather-light ringed throwing blades tempered in gale-wind silver. Rapid bursts shred advancing packs and carve high-crit openings in boss armor.',
+    longDescription:
+      'Carried by the silent couriers of the Pale Kingdom, these hollow-ringed kunai scream like torn silk as they cross the courtyard. Their extreme throwing cadence turns the Sovereign into a blur of silver steel, stacking devastating critical strikes before foes can raise their halberds. Triggering Blade Tempest whips a gale-charged ring of knives in every direction.',
+  },
+  {
+    id: 'requiem_warbell',
+    name: 'Requiem War-Bell',
+    category: 'Melee · Sacred Greatbell',
+    style: 'Heavy resonance slams & golden shockwaves',
+    cost: 880,
+    damageMult: 1.46,
+    speedMult: 0.88,
+    reach: 4.5,
+    arcAngle: 2.0,
+    sorrowGainMult: 1.28,
+    staggerMult: 1.72,
+    colorHex: '#f5be58',
+    rmbName: 'Last Toll',
+    rmbDescription: 'Slams the bell lip into the stone floor, unleashing a colossal golden shockwave ring that shatters enemy poise and calls down radiant smite.',
+    description:
+      'A colossal fractured cathedral bell mounted to a bronze war-haft. Every crushing blow rings with blinding golden shockwaves that crack poise and smite the wicked.',
+    longDescription:
+      'Prized down from the shattered belfry of the Imperial Citadel after its chime cracked the marble pillars below, this immense bronze bell tolls with punishing weight. Swings arrive with thunderous resonance that shakes armor plates loose and exposes even armored colossi for swift execution. Calling the Last Toll fractures the floor beneath you in an overwhelming golden peal.',
+  },
+  {
+    id: 'astral_grimoire',
+    name: 'Tome of Ruin',
+    category: 'Ranged · Spellbook',
+    style: 'Floating runic bolts & lightning judgments',
+    cost: 1020,
+    damageMult: 1.34,
+    speedMult: 1.2,
+    reach: 32.0,
+    arcAngle: 1.7,
+    sorrowGainMult: 1.7,
+    staggerMult: 1.18,
+    colorHex: '#ffe066',
+    isRanged: true,
+    rangedStyle: 'prism',
+    projectileColor: 0xffe066,
+    projectileSpeed: 46,
+    projectileCount: 2,
+    rmbName: 'Forbidden Chapter',
+    rmbDescription: 'Snaps the iron clasps open to rain crackling golden lightning pillars directly upon the aimed or locked target cluster.',
+    description:
+      'Chained obsidian codex that hovers open before the Sovereign. Turns its own gilded pages to fire piercing prismatic lightning arcs that shock and stun.',
+    longDescription:
+      'Only three chapters of the Tome of Ruin remain legible; the rest were burned to silence the thunder trapped inside its vellum. Held aloft by magnetic brass chains, it casts twin arcs of blinding lightning at every flick of the wrist, disrupting enemy casts and cracking shields. Right-Click tears open the Forbidden Chapter to call down judgment bolts where you aim.',
+  },
+  {
+    id: 'mirror_parasol',
+    name: 'Shattered Parasol',
+    category: 'Melee · Blade-Umbrella',
+    style: 'Acrobatic spinning frost-edge canopy cuts',
+    cost: 760,
+    damageMult: 1.22,
+    speedMult: 1.32,
+    reach: 4.1,
+    arcAngle: 1.9,
+    sorrowGainMult: 1.42,
+    staggerMult: 1.14,
+    colorHex: '#7fd8ff',
+    rmbName: 'Silver Petal',
+    rmbDescription: 'Whirls the bladed canopy into a freezing cyclone, slicing close-range foes, dragging minor enemies inward, and slowing survivors.',
+    description:
+      'Aristocratic dark-lace parasol ribbed with razor-edged frost silver. Blends graceful spinning slashes with sudden chilling thrusts.',
+    longDescription:
+      'Once held above the Pale Empress as she walked through ash storms, the Shattered Parasol conceals twelve honed icicle-steel ribs inside its silk canopy. Its rapid twirling combos cut wide graceful arcs while coating blades and armor in biting rime. Invoking Silver Petal whips the canopy into a tight freezing cyclone that draws attackers straight into its teeth.',
+  },
+  {
+    id: 'chain_chakram_twin',
+    name: 'Twin Eclipse Rings',
+    category: 'Ranged · Boomerang Rings',
+    style: 'Dual spinning fire-edged boomerang discs',
+    cost: 1120,
+    damageMult: 1.36,
+    speedMult: 1.34,
+    reach: 28.0,
+    arcAngle: 1.75,
+    sorrowGainMult: 1.5,
+    staggerMult: 1.22,
+    colorHex: '#ff7a24',
+    isRanged: true,
+    rangedStyle: 'chakram',
+    projectileColor: 0xff7a24,
+    projectileSpeed: 34,
+    projectileCount: 2,
+    rmbName: 'Orbit Rend',
+    rmbDescription: 'Hurls twin solar-rimmed rings on a sweeping dual arc that scorch enemies on the way out and tear through them a second time on return.',
+    description:
+      'Paired obsidian-and-gold throwing chakrams rimmed with molten teeth. Spin violently through crowds, ignite flesh, and boomerang straight back to your hands.',
+    longDescription:
+      'Engineered in the iron foundry of the Crimson Marches, these twin ring-blades lock together into a glowing eclipse until flung. Each throw leaves your grasp completely, whirling at blistering speed to slice through ranks twice—first as they streak outward trailing embers, and again as they curve straight back into your palm. Orbit Rend widens their blazing return arc across the arena.',
+  },
+  {
+    id: 'executioner_halberd',
+    name: 'Oathbreaker Poleaxe',
+    category: 'Melee · Royal Halberd',
+    style: 'Long lunging cleaves & high-bleed sweeps',
+    cost: 820,
+    damageMult: 1.42,
+    speedMult: 1.06,
+    reach: 5.2,
+    arcAngle: 1.65,
+    sorrowGainMult: 1.24,
+    staggerMult: 1.5,
+    colorHex: '#d92638',
+    rmbName: 'Guillotine Arc',
+    rmbDescription: 'Vaults forward into a vicious overhead poleaxe drop, cleaving a wide crimson crescent wave that breaks guards and causes heavy bleeding.',
+    description:
+      'Towering spiked executioner halberd balanced for relentless forward momentum. Wide lunging sweeps keep packs bleeding and open bosses to devastating finishers.',
+    longDescription:
+      'Issued to the royal headsmen tasked with striking down traitorous dukes, the Oathbreaker Poleaxe marries the crushing hook of a heavy axe with the reach of a cavalry spear. Its balanced counterweight lets the Sovereign chain rapid sweeping arcs without losing momentum, carving deep arterial wounds into every target. Guillotine Arc drops its gilded edge cleanly through raised shields.',
+  },
 ];
 
 export const RETAINERS: RetainerDef[] = [
@@ -1863,13 +2049,13 @@ export const REGIONS: RegionDef[] = [
     skyColor: 0x1f1e22,
     fogColor: 0x29272b,
     fogDensity: 0.022,
-    groundBase: '#333130',
-    groundAccent: '#524e4b',
-    keyLightColor: 0xf5efe0,
-    keyLightIntensity: 2.4,
-    hemiSky: 0x8f8a82,
-    hemiGround: 0x232120,
-    brazierColor: 0xe6d39c,
+    groundBase: '#272526',
+    groundAccent: '#403c3a',
+    keyLightColor: 0xe6dcc8,
+    keyLightIntensity: 1.58,
+    hemiSky: 0x736f68,
+    hemiGround: 0x1e1c1b,
+    brazierColor: 0xd4be88,
     arenaRadius: 25,
     stages: [
       {
@@ -2242,18 +2428,19 @@ export const DEMON_KING_LORE: DemonKingEntry[] = [
 ];
 
 export interface BestiaryEntry {
-  kind: Exclude<import('./types').EnemyKind, 'boss'>;
+  id?: string;
+  kind: import('./types').EnemyKind;
+  portraitSrc?: string;
   name: string;
   title: string;
-  tier: 'Common' | 'Specialist' | 'Elite';
+  tier: 'Common' | 'Specialist' | 'Elite' | 'Boss';
   habitat: string;
   accent: string;
   description: string;
   tactic: string;
 }
 
-// Complete Imperial Bestiary: ALL 28 non-boss kingdom-exclusive enemies.
-// (Demon Kings & The Demon Emperor are strictly excluded and chronicled under Demon Kings.)
+// Complete Imperial Bestiary: kingdom-exclusive enemies & Inquisitor Seraphine.
 export const BESTIARY_LORE: BestiaryEntry[] = [
   // Kingdom I: The Ashen Throne (Kingdom of Sorrow — Betrayed Traitors)
   {
@@ -2424,6 +2611,20 @@ export const BESTIARY_LORE: BestiaryEntry[] = [
   },
 
   // Kingdom V: The Pale Kingdom (Pale Crusade & Ruin Front)
+  {
+    id: 'arch_inquisitor_seraphine',
+    kind: 'boss',
+    portraitSrc: ASSETS.portraitSeraphine,
+    name: 'Arch-Inquisitor Seraphine',
+    title: 'Scourge of the Ashen Court · Kingdom V Boss',
+    tier: 'Boss',
+    habitat: 'The Pale Kingdom',
+    accent: '#e6d39c',
+    description:
+      'High executioner of the Pale Crusade who sealed an unholy pact with Morvath. Clad in cracked ivory plate beneath a spiked bronze sun-halo and bladed wings, she swings a smoking silver censer-mace through the marble nave.',
+    tactic:
+      'Watch for her diving seraph-lance thrust and silver scripture beams; guard her sweeping censer combo and shatter her poise inside the Sanctum of Ash.',
+  },
   {
     kind: 'exorcist',
     name: 'Inquisitor Exorcist',
@@ -2722,6 +2923,137 @@ export function xpForLevel(level: number): number {
 
 export function getWeaponById(id: WeaponId): WeaponDef {
   return WEAPONS.find((w) => w.id === id) || WEAPONS[0];
+}
+
+export interface WeaponStrengthProfile {
+  element: 'fire' | 'ice' | 'lightning' | 'poison' | 'bleed' | 'root' | 'void' | 'holy' | 'wind';
+  color: number;
+  hex: string;
+  label: string;
+  dmgBonus: number;
+  critBonus: number;
+  staggerBonus: number;
+  lifestealPct: number;
+  statusDescription: string;
+  rmbName: string;
+  rmbDescription: string;
+  fullLore: string;
+}
+
+export function getWeaponStrengths(w: WeaponDef): WeaponStrengthProfile {
+  const key = `${w.id} ${w.name} ${w.category} ${w.description}`.toLowerCase();
+  const baseRmbName =
+    w.rmbName ??
+    (w.id === 'tarot_of_ash'
+      ? 'Fate Draw'
+      : w.id === 'phantom_deck'
+      ? 'Royal Flush'
+      : w.id === 'soul_flintlock'
+      ? 'Deadeye'
+      : w.id === 'organ_pipe_cannon'
+      ? 'Crescendo'
+      : w.id === 'clockwork_saw'
+      ? 'Overdrive'
+      : w.id === 'ribcage_flail'
+      ? 'Cyclone'
+      : w.id === 'parasite_symbiote'
+      ? 'Siphon'
+      : w.id === 'prism_kaleidoscope'
+      ? 'Starburst'
+      : w.id === 'swarm_urn'
+      ? 'Plague'
+      : w.id === 'astral_spellsword'
+      ? 'Moonwave'
+      : w.id === 'sovereign_arsenal' || w.id === 'eclipse_bladeswarm'
+      ? 'Gate Volley'
+      : w.id === 'bone_shotgun'
+      ? 'Dragonsbreath'
+      : w.id === 'soul_lance_rail'
+      ? 'Railbeam'
+      : w.id === 'blood_scythe'
+      ? 'Harvest'
+      : w.id === 'phantom_chakram' || w.id === 'chain_chakram_twin'
+      ? 'Orbit Rend'
+      : w.isRanged
+      ? 'Art Volley'
+      : 'Blade Art');
+
+  const baseRmbDesc =
+    w.rmbDescription ??
+    (w.rangedStyle === 'cards'
+      ? 'Deals an explosive fanned spread of razor-edged cards that slice straight through advancing lines and trigger bonus elemental effects.'
+      : w.rangedStyle === 'chakram'
+      ? 'Launches spinning boomerang rings that carve through targets on the outward arc and tear back through them on return.'
+      : w.rangedStyle === 'summon_swords'
+      ? 'Calls forth a floating storm of phantom blades that streak outward and curve relentlessly toward locked targets.'
+      : w.rangedStyle === 'spellsword'
+      ? 'Unleashes a wide soaring crescent wave of arcane steel that cleaves every enemy downrange.'
+      : w.isRanged
+      ? `Releases a heightened ${baseRmbName} barrage scaled to your damage and sorcery, shattering guard stances and stacking status.`
+      : `Executes ${baseRmbName}, breaking active enemy shields, staggering armored foes, and triggering a sweeping shockwave.`);
+
+  let element: WeaponStrengthProfile['element'] = 'void';
+  let color = 0xb47bff;
+  let hex = '#b47bff';
+  let label = 'VOID';
+  let dmgBonus = 1.1;
+  let critBonus = 0.1;
+  let staggerBonus = 1.15;
+  let lifestealPct = 0.03;
+  let statusDescription = 'Inflicts Void Curse: erodes enemy defenses, grants bonus Sorrow essence, and siphons 3% damage back as health.';
+
+  if (/frost|ice|winter|glacier|chill|cryo|rime|snow|hail|cold|mourning_bow|parasol/.test(key)) {
+    element = 'ice'; color = 0x7fd8ff; hex = '#7fd8ff'; label = 'FROST';
+    dmgBonus = 1.06; critBonus = 0.08; staggerBonus = 1.12; lifestealPct = 0;
+    statusDescription = 'Inflicts Frost: slows movement and attack speed heavily, with a strong chance to encase enemies solid in ice spikes.';
+  } else if (/storm|thunder|lightning|volt|railgun|tempest|spark|arc|shock|clockwork|grimoire/.test(key)) {
+    element = 'lightning'; color = 0xffe96e; hex = '#ffe96e'; label = 'SHOCK';
+    dmgBonus = 1.1; critBonus = 0.14; staggerBonus = 1.24; lifestealPct = 0;
+    statusDescription = 'Inflicts Shock: interrupts enemy casting, shreds poise bars rapidly, and chains arcs of bonus lightning damage.';
+  } else if (/plague|blight|poison|venom|rot|parasite|spore|acid|pest|moth|swarm|fung/.test(key)) {
+    element = 'poison'; color = 0x78e86e; hex = '#78e86e'; label = 'POISON';
+    dmgBonus = 1.04; critBonus = 0.04; staggerBonus = 1.0; lifestealPct = 0.04;
+    statusDescription = 'Inflicts Poison: stacks venomous damage-over-time that melts high-health foes while draining 4% life per hit.';
+  } else if (/thorn|vine|root|anchor|chain|ribcage|snare|web|grave|prison|shackle|flail|kusarigama/.test(key)) {
+    element = 'root'; color = 0x5fd49a; hex = '#5fd49a'; label = 'ROOTED';
+    dmgBonus = 1.08; critBonus = 0.06; staggerBonus = 1.38; lifestealPct = 0;
+    statusDescription = 'Inflicts Rooted: snares enemies to the stone floor in spectral shackles, preventing dodges and delivering heavy stagger.';
+  } else if (/blood|crimson|bleed|scythe|fang|claw|rend|carve|katana|guillotine|sanguine|butcher|tarot|oathbreaker/.test(key)) {
+    element = 'bleed'; color = 0xd92638; hex = '#d92638'; label = 'BLEED';
+    dmgBonus = 1.12; critBonus = 0.16; staggerBonus = 1.05; lifestealPct = 0.06;
+    statusDescription = 'Inflicts Bleed: opens rapid arterial hemorrhage damage-over-time, raises crit chance markedly, and heals 6% of damage dealt.';
+  } else if (/flame|fire|hell|cinder|ember|pyro|ash|sun|solar|inferno|magma|slag|burn|ruinbreaker|cataclysm|twin eclipse/.test(key)) {
+    element = 'fire'; color = 0xff7a24; hex = '#ff7a24'; label = 'BURN';
+    dmgBonus = 1.18; critBonus = 0.08; staggerBonus = 1.22; lifestealPct = 0;
+    statusDescription = 'Inflicts Burn: sears armor with persistent flames that deal heavy damage-over-time and boost raw strike output by +18%.';
+  } else if (/seraph|holy|radiant|saint|halo|bell|organ|harp|gold|gilded|divine|judgment/.test(key)) {
+    element = 'holy'; color = 0xf5d678; hex = '#f5d678'; label = 'SMITE';
+    dmgBonus = 1.14; critBonus = 0.12; staggerBonus = 1.15; lifestealPct = 0.03;
+    statusDescription = 'Inflicts Smite: calls down radiant judgment sparks that punish unholy foes, shatter poise, and restore 3% HP on hit.';
+  } else if (/fan|wind|gale|zephyr|feather|wing|cyclon|kunai/.test(key)) {
+    element = 'wind'; color = 0x9ef0e8; hex = '#9ef0e8'; label = 'GALE';
+    dmgBonus = 1.05; critBonus = 0.18; staggerBonus = 1.08; lifestealPct = 0;
+    statusDescription = 'Inflicts Gale: grants blistering attack cadence, +18% critical chance, and sweeping knockback gusts on combo finishers.';
+  }
+
+  const fullLore =
+    w.longDescription ??
+    `${w.description} Balanced for ${w.style.toLowerCase()}, this ${w.isRanged ? 'ranged armament' : 'close-quarters relic'} channels ${label.toLowerCase()} resonance across every strike. ${statusDescription} In battle it excels with ${Math.round(w.damageMult * 100)}% base damage scaling, ${Math.round(w.speedMult * 100)}% attack tempo, and ${Math.round(w.staggerMult * 100)}% poise break power.`;
+
+  return {
+    element,
+    color,
+    hex,
+    label,
+    dmgBonus,
+    critBonus,
+    staggerBonus,
+    lifestealPct,
+    statusDescription,
+    rmbName: baseRmbName,
+    rmbDescription: baseRmbDesc,
+    fullLore,
+  };
 }
 
 export function getRegionById(id: RegionId): RegionDef {

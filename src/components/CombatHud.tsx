@@ -22,7 +22,7 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
-import { HudSnapshot, RegionDef } from '../game/types';
+import { HudSnapshot, RegionDef, RegionId } from '../game/types';
 import { JourneyMap } from './JourneyMap';
 
 const STAGE_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
@@ -30,6 +30,7 @@ const STAGE_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 interface CombatHudProps {
   hud: HudSnapshot;
   region: RegionDef;
+  conqueredRegions?: RegionId[];
   onOpenCourt: () => void;
   onOpenChronicle: () => void;
   onToggleMute: () => void;
@@ -56,6 +57,7 @@ interface CombatHudProps {
 export const CombatHud: React.FC<CombatHudProps> = ({
   hud,
   region,
+  conqueredRegions = [],
   onOpenCourt,
   onOpenChronicle,
   onToggleMute,
@@ -217,9 +219,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
       <div
         className="fixed inset-0 pointer-events-none transition-opacity duration-100"
         style={{
-          opacity: hud.parryFlash * 0.65,
+          opacity: hud.parryFlash * 0.34,
           background:
-            'radial-gradient(circle at center, transparent 42%, rgba(245, 190, 88, 0.55) 100%)',
+            'radial-gradient(circle at center, transparent 48%, rgba(212, 164, 72, 0.42) 100%)',
         }}
       />
 
@@ -227,9 +229,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
       <div
         className="fixed inset-0 transition-opacity duration-150 pointer-events-none"
         style={{
-          opacity: Math.max(hud.playerHitFlash * 2.4, hud.lowHpVignette * 0.65),
+          opacity: Math.max(hud.playerHitFlash * 1.45, hud.lowHpVignette * 0.5),
           background:
-            'radial-gradient(circle at center, transparent 46%, rgba(152, 14, 14, 0.68) 100%)',
+            'radial-gradient(circle at center, transparent 50%, rgba(128, 14, 14, 0.55) 100%)',
         }}
       />
 
@@ -461,6 +463,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             <JourneyMap
               hud={hud}
               region={region}
+              conqueredRegions={conqueredRegions}
               isOpen={mapOpen}
               onToggleOpen={() => setMapOpen((v) => !v)}
             />

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -6,15 +6,26 @@ import {
   Crown,
   DoorOpen,
   Flame,
+  Globe,
   Map as MapIcon,
+  RotateCcw,
   Sparkles,
   X,
 } from 'lucide-react';
-import { HudSnapshot, JourneyZoneDef, RegionDef } from '../game/types';
+import { ASSETS, getRegionById } from '../game/data';
+import { HudSnapshot, JourneyZoneDef, RegionDef, RegionId } from '../game/types';
+import {
+  getDemonKingForTerritory,
+  SevenKingdomsMap,
+  TerritorySelectionId,
+  WORLD_TERRITORIES,
+} from './SevenKingdomsMap';
+import { DemonKingPortrait } from './Portraits';
 
 interface JourneyMapProps {
   hud: HudSnapshot;
   region: RegionDef;
+  conqueredRegions?: RegionId[];
   isOpen: boolean;
   onToggleOpen: () => void;
 }
@@ -534,20 +545,53 @@ function renderZoneMarkers(
   );
 }
 
-export const JourneyMap: React.FC<JourneyMapProps> = ({ hud, region, isOpen, onToggleOpen }) => {
-  const zone = hud.currentZoneDef ?? hud.journeyZones[0] ?? FALLBACK_ZONE;
-  const pal = getZonePalette(zone.kind);
+export const JourneyMap: React.FC<JourneyMapProps> = ({
+  hud,
+  region,
+  conqueredRegions = [],
+  isOpen,
+  onToggleOpen,
+}) => {
+  const activeZone = hud.currentZoneDef ?? hud.journeyZones[0] ?? FALLBACK_ZONE;
   const zones = hud.journeyZones;
   const visitedSet = new Set(hud.visitedZoneIds);
+  const [mapView, setMapView] = useState<'zone' | 'world'>('zone');
+  const [inspectedZoneId, setInspectedZoneId] = useState<string>(activeZone.id);
+  const [selectedTerritoryId, setSelectedTerritoryId] = useState<TerritorySelectionId>(region.id);
+
+  useEffect(() => {
+    setInspectedZoneId(activeZone.id);
+  }, [activeZone.id]);
+
+  useEffect(() => {
+    setSelectedTerritoryId(region.id);
+  }, [region.id]);
+
+  const zone = zones.find((z) => z.id === inspectedZoneId) ?? activeZone;
+  const isInspectingCurrent = zone.id === activeZone.id;
+  const pal = getZonePalette(zone.kind);
+  const activePal = getZonePalette(activeZone.kind);
   const zoneNum = ZONE_NUMERALS[zone.index] ?? `${zone.index + 1}`;
+  const activeZoneNum = ZONE_NUMERALS[activeZone.index] ?? `${activeZone.index + 1}`;
   const totalNum = ZONE_NUMERALS[zones.length - 1] ?? `${zones.length || 7}`;
+
+  const selectedTerritory =
+    WORLD_TERRITORIES.find((t) => t.id === selectedTerritoryId) ?? WORLD_TERRITORIES[0];
+  const selectedTerritoryRegion = selectedTerritory.regionId
+    ? getRegionById(selectedTerritory.regionId)
+    : null;
+  const selectedTerritoryKing = getDemonKingForTerritory(selectedTerritory.id);
+  const territoryPortraitSrc =
+    selectedTerritory.id === 'pale_kingdom'
+      ? ASSETS.portraitSeraphine
+      : selectedTerritoryKing.portraitSrc;
 
   return (
     <>
       {/* Corner Isolated Zone Minimap (top-right) */}
       <button
         onClick={onToggleOpen}
-        title="Open Zone Map & Linked Passages (M)"
+        title="Open Zone & Seven Kingdoms Atlas (M)"
         className="pointer-events-auto group relative w-[148px] bg-[#07050a]/92 border border-[#c8a86b]/42 hover:border-[#f0d28d]/85 p-1.5 transition-colors cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.9)]"
       >
         <span className="absolute -left-px -top-px w-2 h-2 border-t border-l border-[#d8bc82]" />
@@ -559,7 +603,7 @@ export const JourneyMap: React.FC<JourneyMapProps> = ({ hud, region, isOpen, onT
           <span className="flex items-center gap-1 text-[#d8bc82]">
             <Compass className="w-2.5 h-2.5" />
             <span>
-              ZONE {zoneNum}/{totalNum}
+              ZONE {activeZoneNum}/{totalNum}
             </span>
           </span>
           <span className="text-[#9e968d] group-hover:text-[#ece6dc] transition-colors">
@@ -569,18 +613,18 @@ export const JourneyMap: React.FC<JourneyMapProps> = ({ hud, region, isOpen, onT
 
         <svg viewBox="0 0 132 132" className="w-full h-[132px] block border border-white/10">
           <defs>
-            <linearGradient id={`zoneBg-${zone.id}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={pal.bgTop} />
-              <stop offset="100%" stopColor={pal.bgBot} />
+            <linearGradient id={`zoneBg-${activeZone.id}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={activePal.bgTop} />
+              <stop offset="100%" stopColor={activePal.bgBot} />
             </linearGradient>
           </defs>
-          <rect width="132" height="132" fill={`url(#zoneBg-${zone.id})`} />
-          {renderIsolatedZoneBlueprint(zone, 132, 132, 14, 14, false)}
-          {renderZoneMarkers(hud, zone, 132, 132, 14, 14, false)}
+          <rect width="132" height="132" fill={`url(#zoneBg-${activeZone.id})`} />
+          {renderIsolatedZoneBlueprint(activeZone, 132, 132, 14, 14, false)}
+          {renderZoneMarkers(hud, activeZone, 132, 132, 14, 14, false)}
         </svg>
 
         <div className="flex items-center justify-between gap-1 px-1 pt-1 text-[9px] font-mono tabular-nums text-[#b8afa2]">
-          <span className="truncate text-[#e6dfd2]">{zone.kind.toUpperCase()}</span>
+          <span className="truncate text-[#e6dfd2]">{activeZone.kind.toUpperCase()}</span>
           <span className="flex items-center gap-1.5 shrink-0">
             <span className="text-[#ff6a78]">{hud.enemiesRemaining}</span>
             <span className="text-[#ffae42]">
@@ -590,172 +634,332 @@ export const JourneyMap: React.FC<JourneyMapProps> = ({ hud, region, isOpen, onT
         </div>
       </button>
 
-      {/* Full-Screen Zone Blueprint & Linked Passages Modal (toggle with M or click minimap) */}
+      {/* Full-Screen Zone Blueprint & Seven Kingdoms Atlas Modal */}
       {isOpen && (
-        <div className="fixed inset-0 z-50 pointer-events-auto flex items-center justify-center p-4 sm:p-8 bg-[#050408]/90">
-          <div className="relative w-full max-w-5xl bg-[#0c0a10] border border-[#c8a86b]/45 shadow-[0_24px_64px_rgba(0,0,0,0.96)] p-5 sm:p-7 flex flex-col gap-5 max-h-[92vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 pointer-events-auto flex items-center justify-center p-4 sm:p-7 bg-[#050408]/92">
+          <div className="relative w-full max-w-6xl bg-[#0c0a10] border border-[#c8a86b]/45 shadow-[0_24px_64px_rgba(0,0,0,0.96)] p-5 sm:p-6 flex flex-col gap-4 max-h-[92vh] overflow-y-auto">
             <span className="absolute -left-px -top-px w-3 h-3 border-t-2 border-l-2 border-[#f0d28d]" />
             <span className="absolute -right-px -top-px w-3 h-3 border-t-2 border-r-2 border-[#f0d28d]" />
             <span className="absolute -left-px -bottom-px w-3 h-3 border-b-2 border-l-2 border-[#f0d28d]" />
             <span className="absolute -right-px -bottom-px w-3 h-3 border-b-2 border-r-2 border-[#f0d28d]" />
 
-            {/* Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-3.5">
-              <div>
+            {/* Header + View Switcher */}
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-3.5">
+              <div className="min-w-0">
                 <div className="flex items-center gap-2 text-[10px] font-mono tracking-[0.22em] text-[#c8a86b] uppercase">
                   <MapIcon className="w-3.5 h-3.5" />
                   <span>
-                    {region.kingdom} · Zone {zoneNum} of {totalNum}
+                    {mapView === 'world'
+                      ? `Infernal Empire · Currently in ${region.name}`
+                      : `${region.kingdom} · Zone ${zoneNum} of ${totalNum}`}
                   </span>
                 </div>
-                <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-[0.08em] text-[#f2ece1] mt-1">
-                  {zone.name}
+                <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-[0.06em] text-[#f2ece1] mt-1">
+                  {mapView === 'world' ? 'Seven Kingdoms & Demon Kings' : zone.name}
                 </h2>
                 <p className="text-xs text-[#b8afa2] mt-0.5">
-                  {zone.subtitle} — Traverse the glowing passages and gothic doors to move between adjacent realms.
+                  {mapView === 'world'
+                    ? 'Survey all seven Demon Kingdoms and enemy territories across the Infernal Empire.'
+                    : `${zone.subtitle} — Click any connected zone on the right to inspect its blueprint and sanctuaries.`}
                 </p>
               </div>
-              <button
-                onClick={onToggleOpen}
-                className="h-9 px-3 flex items-center gap-1.5 bg-[#16131c] border border-[#c8a86b]/35 hover:border-[#f0d28d] text-xs font-mono text-[#ece6dc] cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-                <span>ESC / M</span>
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex items-center border border-[#c8a86b]/35 bg-[#09070d]">
+                  <button
+                    onClick={() => setMapView('zone')}
+                    className={`px-3 py-2 text-xs font-mono flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      mapView === 'zone'
+                        ? 'bg-[#c8a86b] text-[#09080c] font-semibold'
+                        : 'text-[#d8cfc2] hover:text-[#f2ece1]'
+                    }`}
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>Zone Map</span>
+                  </button>
+                  <button
+                    onClick={() => setMapView('world')}
+                    className={`px-3 py-2 text-xs font-mono flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      mapView === 'world'
+                        ? 'bg-[#c8a86b] text-[#09080c] font-semibold'
+                        : 'text-[#d8cfc2] hover:text-[#f2ece1]'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Seven Kingdoms</span>
+                  </button>
+                </div>
+
+                <button
+                  onClick={onToggleOpen}
+                  className="h-9 px-3 flex items-center gap-1.5 bg-[#16131c] border border-[#c8a86b]/35 hover:border-[#f0d28d] text-xs font-mono text-[#ece6dc] cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                  <span>ESC / M</span>
+                </button>
+              </div>
             </div>
 
-            {/* Body: Dedicated Active Zone Floorplan + Right Linked Passages Atlas */}
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-5 items-stretch">
-              {/* Left: Current Zone Floorplan ONLY */}
-              <div className="bg-[#08060c] border border-[#c8a86b]/30 p-3 flex flex-col justify-between gap-2">
-                <div className="flex items-center justify-between text-[10px] font-mono text-[#b8afa2] px-1">
-                  <span className="flex items-center gap-1.5 text-[#f0d28d]">
-                    <ArrowUp className="w-3 h-3" />
-                    <span>{zone.northDoor ? `NORTH: ${zone.northDoor.label}` : 'SEALED SANCTUM WALL'}</span>
-                  </span>
-                  <span className="text-[#8d847c]">ISOLATED ZONE MAP</span>
-                </div>
+            {mapView === 'world' ? (
+              <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 items-stretch">
+                <SevenKingdomsMap
+                  selectedId={selectedTerritoryId}
+                  onSelect={setSelectedTerritoryId}
+                  conqueredRegions={conqueredRegions}
+                  activeBattleRegionId={region.id}
+                  compact
+                />
 
-                <svg viewBox="0 0 420 420" className="w-full h-[340px] sm:h-[400px] block border border-white/8">
-                  <rect width="420" height="420" fill={pal.bgTop} />
-                  {[1, 2, 3, 4].map((i) => (
-                    <g key={`grid-${i}`}>
-                      <line x1={0} y1={i * 84} x2={420} y2={i * 84} stroke="rgba(200,168,107,0.06)" strokeDasharray="4 6" />
-                      <line x1={i * 84} y1={0} x2={i * 84} y2={420} stroke="rgba(200,168,107,0.06)" strokeDasharray="4 6" />
-                    </g>
-                  ))}
-                  {renderIsolatedZoneBlueprint(zone, 420, 420, 48, 48, true)}
-                  {renderZoneMarkers(hud, zone, 420, 420, 48, 48, true)}
-                </svg>
+                {/* Territory Inspector Sidebar */}
+                <div className="bg-[#110e17] border border-white/10 p-4 flex flex-col justify-between gap-4">
+                  <div className="space-y-3.5">
+                    <div className="flex items-start gap-3 pb-3 border-b border-white/10">
+                      <DemonKingPortrait
+                        src={territoryPortraitSrc}
+                        name={selectedTerritory.rulerName}
+                        accent={selectedTerritory.accent}
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <div
+                          className="text-[10px] font-mono uppercase tracking-[0.14em]"
+                          style={{ color: selectedTerritory.accent }}
+                        >
+                          {selectedTerritory.kingdomName}
+                        </div>
+                        <div className="font-display text-lg font-semibold text-[#ece6dc] leading-tight">
+                          {selectedTerritory.territoryTitle}
+                        </div>
+                        <div className="text-xs text-[#c8a86b]">{selectedTerritory.rulerName}</div>
+                        <div className="text-[11px] text-[#9e968d]">{selectedTerritory.rulerTitle}</div>
+                      </div>
+                    </div>
 
-                <div className="flex items-center justify-between text-[10px] font-mono text-[#b8afa2] px-1">
-                  <span className="flex items-center gap-1.5 text-[#b47bff]">
-                    <ArrowDown className="w-3 h-3" />
-                    <span>{zone.southDoor ? `SOUTH: ${zone.southDoor.label}` : 'EXPEDITION START'}</span>
-                  </span>
-                  <span className="text-[#c8a86b]">
-                    {hud.enemiesRemaining === 0 ? 'ZONE CLEARED' : `${hud.enemiesRemaining} HOSTILES HERE`}
-                  </span>
-                </div>
-              </div>
+                    <p className="text-xs text-[#c8beb0] leading-relaxed">
+                      {selectedTerritory.description}
+                    </p>
 
-              {/* Right: Discrete Zone-by-Zone Door Atlas + Counters + Legend */}
-              <div className="flex flex-col justify-between gap-4 bg-[#110e17] border border-white/10 p-4">
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2 text-[10px] font-mono tracking-[0.2em] text-[#c8a86b] uppercase">
-                    <DoorOpen className="w-3.5 h-3.5" />
-                    <span>Connected Zones &amp; Doors</span>
-                  </div>
-
-                  {/* Discrete room list reversed so North (Sanctum) is on top */}
-                  <div className="flex flex-col gap-1">
-                    {[...zones].reverse().map((z, idx) => {
-                      const isCurrent = z.id === zone.id;
-                      const isVisited = visitedSet.has(z.id);
-                      const isBoss = z.kind === 'sanctum';
-                      return (
-                        <React.Fragment key={z.id}>
-                          <div
-                            className={`px-2.5 py-1.5 border text-left transition-colors ${
-                              isCurrent
-                                ? 'bg-[#2a2016] border-[#f0d28d] text-[#f5efe6]'
-                                : isVisited
-                                ? 'bg-[#171222] border-[#b47bff]/40 text-[#d5cdc2]'
-                                : 'bg-[#0b0910] border-white/8 text-[#787069]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                              <span className={isCurrent ? 'text-[#f0d28d]' : isBoss ? 'text-[#e6294b]' : ''}>
-                                {ZONE_NUMERALS[z.index] ?? z.index + 1} · {z.kind.toUpperCase()}
-                              </span>
-                              {isCurrent && <span className="text-[#f0d28d]">HERE</span>}
-                              {!isCurrent && isVisited && <span className="text-[#b47bff]">VISITED</span>}
-                              {!isCurrent && !isVisited && isBoss && <span className="text-[#e6294b]">BOSS</span>}
-                            </div>
-                            <div className="font-display text-xs tracking-wide truncate mt-0.5">
-                              {z.name}
-                            </div>
+                    <div className="space-y-2 pt-2 border-t border-white/10 text-xs">
+                      <div className="flex justify-between gap-3">
+                        <span className="text-[#8d847c]">Domain</span>
+                        <span className="text-[#ece6dc] text-right">{selectedTerritoryKing.domain}</span>
+                      </div>
+                      {selectedTerritoryRegion ? (
+                        <>
+                          <div className="flex justify-between gap-3">
+                            <span className="text-[#8d847c]">Commander</span>
+                            <span className="text-[#ece6dc] text-right">{selectedTerritoryRegion.bossName}</span>
                           </div>
-                          {idx < zones.length - 1 && (
-                            <div className="flex items-center justify-center h-2.5">
-                              <span className="w-px h-full bg-[#c8a86b]/45" />
-                            </div>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
+                          <div className="flex justify-between gap-3">
+                            <span className="text-[#8d847c]">Recommended Level</span>
+                            <span className="font-mono text-[#ece6dc]">
+                              {selectedTerritoryRegion.recommendedLevel}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-3">
+                            <span className="text-[#8d847c]">Fragment</span>
+                            <span className="text-[#5ec2d4]">{selectedTerritoryRegion.fragmentName}</span>
+                          </div>
+                          <div className="flex justify-between gap-3">
+                            <span className="text-[#8d847c]">Campaign Status</span>
+                            <span
+                              className="font-mono"
+                              style={{
+                                color:
+                                  selectedTerritoryRegion.id === region.id
+                                    ? '#f0d28d'
+                                    : conqueredRegions.includes(selectedTerritoryRegion.id)
+                                    ? '#5ec2d4'
+                                    : '#b8afa2',
+                              }}
+                            >
+                              {selectedTerritoryRegion.id === region.id
+                                ? 'ACTIVE EXPEDITION'
+                                : conqueredRegions.includes(selectedTerritoryRegion.id)
+                                ? 'CONQUERED'
+                                : 'HOSTILE REALM'}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-[11px] text-[#c8a86b] leading-snug pt-1">
+                          Malthor’s mercenary steel and debt contracts reinforce garrisons across the seven realms.
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Expedition Totals */}
-                  <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/10 text-center text-[10px] font-mono">
-                    <div className="bg-[#09070c] border border-white/8 p-1.5">
-                      <div className="flex items-center justify-center gap-1 text-[#ffae42]">
-                        <Flame className="w-3 h-3" />
-                        <span>{hud.shrinesLit}/{hud.shrinesTotal}</span>
-                      </div>
-                      <div className="text-[8px] text-[#8d847c] mt-0.5">FIRES</div>
+                  <button
+                    onClick={() => setMapView('zone')}
+                    className="w-full py-2 text-xs font-mono border border-[#c8a86b]/45 bg-[#18141f] hover:border-[#f0d28d] text-[#ece6dc] cursor-pointer transition-colors"
+                  >
+                    Return to Active Zone Blueprint
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* Body: Dedicated Zone Floorplan + Interactive Right Linked Zones Atlas */
+              <div className="grid grid-cols-1 lg:grid-cols-[1fr_305px] gap-5 items-stretch">
+                {/* Left: Zone Floorplan (Live player/enemy markers if viewing active zone) */}
+                <div className="bg-[#08060c] border border-[#c8a86b]/30 p-3 flex flex-col justify-between gap-2">
+                  <div className="flex items-center justify-between text-[10px] font-mono text-[#b8afa2] px-1">
+                    <span className="flex items-center gap-1.5 text-[#f0d28d]">
+                      <ArrowUp className="w-3 h-3" />
+                      <span>{zone.northDoor ? `NORTH: ${zone.northDoor.label}` : 'SEALED SANCTUM WALL'}</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {!isInspectingCurrent && (
+                        <button
+                          onClick={() => setInspectedZoneId(activeZone.id)}
+                          className="px-2 py-0.5 border border-[#c8a86b]/55 text-[#f0d28d] hover:bg-[#1e1824] cursor-pointer flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          <span>Locate Sovereign</span>
+                        </button>
+                      )}
+                      <span className="text-[#8d847c]">
+                        {isInspectingCurrent ? 'LIVE ZONE FLOORPLAN' : 'BLUEPRINT PREVIEW'}
+                      </span>
                     </div>
-                    <div className="bg-[#09070c] border border-white/8 p-1.5">
-                      <div className="flex items-center justify-center gap-1 text-[#b47bff]">
-                        <Sparkles className="w-3 h-3" />
-                        <span>{hud.relicsClaimed}/{hud.relicsTotal}</span>
-                      </div>
-                      <div className="text-[8px] text-[#8d847c] mt-0.5">RELICS</div>
-                    </div>
-                    <div className="bg-[#09070c] border border-white/8 p-1.5">
-                      <div className="flex items-center justify-center gap-1 text-[#e6294b]">
-                        <Crown className="w-3 h-3" />
-                        <span>{hud.enemiesRemaining}</span>
-                      </div>
-                      <div className="text-[8px] text-[#8d847c] mt-0.5">FOES</div>
-                    </div>
+                  </div>
+
+                  <svg viewBox="0 0 420 420" className="w-full h-[340px] sm:h-[400px] block border border-white/8">
+                    <rect width="420" height="420" fill={pal.bgTop} />
+                    {[1, 2, 3, 4].map((i) => (
+                      <g key={`grid-${i}`}>
+                        <line x1={0} y1={i * 84} x2={420} y2={i * 84} stroke="rgba(200,168,107,0.06)" strokeDasharray="4 6" />
+                        <line x1={i * 84} y1={0} x2={i * 84} y2={420} stroke="rgba(200,168,107,0.06)" strokeDasharray="4 6" />
+                      </g>
+                    ))}
+                    {renderIsolatedZoneBlueprint(zone, 420, 420, 48, 48, true)}
+                    {isInspectingCurrent && renderZoneMarkers(hud, zone, 420, 420, 48, 48, true)}
+                    {!isInspectingCurrent && (
+                      <text x="210" y="34" textAnchor="middle" fill="#b8afa2" fontSize="10" className="font-mono">
+                        PREVIEWING {zone.name.toUpperCase()}
+                      </text>
+                    )}
+                  </svg>
+
+                  <div className="flex items-center justify-between text-[10px] font-mono text-[#b8afa2] px-1">
+                    <span className="flex items-center gap-1.5 text-[#b47bff]">
+                      <ArrowDown className="w-3 h-3" />
+                      <span>{zone.southDoor ? `SOUTH: ${zone.southDoor.label}` : 'EXPEDITION START'}</span>
+                    </span>
+                    <span className="text-[#c8a86b]">
+                      {isInspectingCurrent
+                        ? hud.enemiesRemaining === 0
+                          ? 'ZONE CLEARED'
+                          : `${hud.enemiesRemaining} HOSTILES HERE`
+                        : `${region.name.toUpperCase()} · STAGE ${zoneNum}`}
+                    </span>
                   </div>
                 </div>
 
-                {/* Legend */}
-                <div className="space-y-1.5 border-t border-white/10 pt-2.5 text-[10px] text-[#b8afa2]">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 bg-[#f2ece1] border border-[#b47bff] rotate-45 inline-block shrink-0" />
-                    <span>The Forsaken Sovereign</span>
+                {/* Right: Clickable Zone-by-Zone Door Atlas + Counters + Legend */}
+                <div className="flex flex-col justify-between gap-4 bg-[#110e17] border border-white/10 p-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono tracking-[0.18em] text-[#c8a86b] uppercase">
+                      <span className="flex items-center gap-2">
+                        <DoorOpen className="w-3.5 h-3.5" />
+                        <span>Kingdom Route &amp; Zones</span>
+                      </span>
+                      <span className="text-[#8d847c]">{Math.round(hud.journeyProgress * 100)}%</span>
+                    </div>
+
+                    {/* Clickable zone chain reversed so North (Sanctum) is on top */}
+                    <div className="flex flex-col gap-1">
+                      {[...zones].reverse().map((z, idx) => {
+                        const isCurrent = z.id === activeZone.id;
+                        const isSelected = z.id === zone.id;
+                        const isVisited = visitedSet.has(z.id);
+                        const isBoss = z.kind === 'sanctum';
+                        return (
+                          <React.Fragment key={z.id}>
+                            <button
+                              onClick={() => setInspectedZoneId(z.id)}
+                              className={`w-full px-2.5 py-1.5 border text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#2a2016] border-[#f0d28d] text-[#f5efe6]'
+                                  : isCurrent
+                                  ? 'bg-[#221914] border-[#c8a86b] text-[#f5efe6]'
+                                  : isVisited
+                                  ? 'bg-[#171222] border-[#b47bff]/40 text-[#d5cdc2] hover:border-[#b47bff]'
+                                  : 'bg-[#0b0910] border-white/8 text-[#787069] hover:border-white/25'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                                <span className={isCurrent ? 'text-[#f0d28d]' : isBoss ? 'text-[#e6294b]' : ''}>
+                                  {ZONE_NUMERALS[z.index] ?? z.index + 1} · {z.kind.toUpperCase()}
+                                </span>
+                                {isCurrent && <span className="text-[#f0d28d]">HERE</span>}
+                                {!isCurrent && isVisited && <span className="text-[#b47bff]">VISITED</span>}
+                                {!isCurrent && !isVisited && isBoss && <span className="text-[#e6294b]">BOSS</span>}
+                              </div>
+                              <div className="font-display text-xs tracking-wide truncate mt-0.5">
+                                {z.name}
+                              </div>
+                            </button>
+                            {idx < zones.length - 1 && (
+                              <div className="flex items-center justify-center h-2">
+                                <span className="w-px h-full bg-[#c8a86b]/45" />
+                              </div>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </div>
+
+                    {/* Expedition Totals */}
+                    <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/10 text-center text-[10px] font-mono">
+                      <div className="bg-[#09070c] border border-white/8 p-1.5">
+                        <div className="flex items-center justify-center gap-1 text-[#ffae42]">
+                          <Flame className="w-3 h-3" />
+                          <span>{hud.shrinesLit}/{hud.shrinesTotal}</span>
+                        </div>
+                        <div className="text-[8px] text-[#8d847c] mt-0.5">FIRES</div>
+                      </div>
+                      <div className="bg-[#09070c] border border-white/8 p-1.5">
+                        <div className="flex items-center justify-center gap-1 text-[#b47bff]">
+                          <Sparkles className="w-3 h-3" />
+                          <span>{hud.relicsClaimed}/{hud.relicsTotal}</span>
+                        </div>
+                        <div className="text-[8px] text-[#8d847c] mt-0.5">RELICS</div>
+                      </div>
+                      <div className="bg-[#09070c] border border-white/8 p-1.5">
+                        <div className="flex items-center justify-center gap-1 text-[#e6294b]">
+                          <Crown className="w-3 h-3" />
+                          <span>{hud.enemiesRemaining}</span>
+                        </div>
+                        <div className="text-[8px] text-[#8d847c] mt-0.5">FOES</div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-3.5 h-2 bg-[#352612] border border-[#f0d28d] inline-block shrink-0" />
-                    <span>North / South Door Passage (Walk or V)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#ffae42] border border-[#fff2c6] inline-block shrink-0" />
-                    <span>Sanctuary Bonfire · Relic Shrine</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#ff3b5c] inline-block shrink-0" />
-                    <span>Hostile · Sanctum Boss</span>
+
+                  {/* Legend */}
+                  <div className="space-y-1.5 border-t border-white/10 pt-2.5 text-[10px] text-[#b8afa2]">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 bg-[#f2ece1] border border-[#b47bff] rotate-45 inline-block shrink-0" />
+                      <span>The Forsaken Sovereign</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-3.5 h-2 bg-[#352612] border border-[#f0d28d] inline-block shrink-0" />
+                      <span>North / South Door Passage (Walk or V)</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#ffae42] border border-[#fff2c6] inline-block shrink-0" />
+                      <span>Sanctuary Bonfire · Relic Shrine</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#ff3b5c] inline-block shrink-0" />
+                      <span>Hostile · Sanctum Boss</span>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}
     </>
   );
 };
+
