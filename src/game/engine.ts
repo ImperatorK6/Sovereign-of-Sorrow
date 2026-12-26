@@ -36,6 +36,7 @@ import {
   FortressWallCollider,
   ShrineVisual,
   TrapVisual,
+  ZoneObstacleCollider,
 } from './models';
 import {
   buildJourneyLayout,
@@ -360,6 +361,7 @@ export class SovereignEngine {
   private fortressInteractables: FortressInteractable[] = [];
   private fortressDoors: FortressDoorVisual[] = [];
   private fortressWallColliders: FortressWallCollider[] = [];
+  private zoneObstacles: ZoneObstacleCollider[] = [];
   private fortressNpcMotions: FortressNpcMotion[] = [];
   private fortressRetainerRigs: Array<{ id: string; rig: AllyRig; baseYaw: number }> = [];
   private trainingDummy: { root: THREE.Group; pivot: THREE.Group; x: number; y: number; z: number; shake: number } | null = null;
@@ -821,6 +823,7 @@ export class SovereignEngine {
     this.fortressInteractables = [];
     this.fortressDoors = [];
     this.fortressWallColliders = [];
+    this.zoneObstacles = [];
     this.fortressNpcMotions = [];
     this.fortressRetainerRigs = [];
     this.trainingDummy = null;
@@ -903,6 +906,7 @@ export class SovereignEngine {
     this.animatedProps = built.animatedProps ?? [];
     this.shrineVisuals = built.shrineVisuals;
     this.doorVisuals = built.doorVisuals;
+    this.zoneObstacles = built.obstacles ?? [];
     this.skyDome = built.skyDome;
     this.audio.setRegion(this.region.id);
     this.scene.add(this.arenaGroup);
@@ -968,6 +972,206 @@ export class SovereignEngine {
     const c = clampPointToZone(pos.x, pos.z, zone, pad, this.region.id);
     pos.x = c.x;
     pos.z = c.z;
+  }
+
+  private pushOutOfAabb(
+    pos: THREE.Vector3,
+    pad: number,
+    xMin: number,
+    xMax: number,
+    zMin: number,
+    zMax: number,
+  ): void {
+    if (pos.x > xMin - pad && pos.x < xMax + pad && pos.z > zMin - pad && pos.z < zMax + pad) {
+      const penLeft = pos.x - (xMin - pad);
+      const penRight = xMax + pad - pos.x;
+      const penTop = pos.z - (zMin - pad);
+      const penBot = zMax + pad - pos.z;
+      const minPen = Math.min(penLeft, penRight, penTop, penBot);
+      if (minPen === penLeft) pos.x = xMin - pad;
+      else if (minPen === penRight) pos.x = xMax + pad;
+      else if (minPen === penTop) pos.z = zMin - pad;
+      else pos.z = zMax + pad;
+    }
+  }
+
+  private resolveObstacleCollisions(
+    pos: THREE.Vector3,
+    radius: number,
+    entityY: number,
+    isPlayer: boolean,
+  ): void {
+    if (this.isFortress) {
+      for (let i = 0; i < this.fortressWallColliders.length; i++) {
+        const wc = this.fortressWallColliders[i];
+        this.pushOutOfAabb(pos, radius, wc.xMin, wc.xMax, wc.zMin, wc.zMax);
+      }
+      for (let i = 0; i < this.fortressDoors.length; i++) {
+        const d = this.fortressDoors[i];
+        if (d.isOpen) continue;
+        this.pushOutOfAabb(pos, radius, d.x - d.colliderHalfW, d.x + d.colliderHalfW, d.z - d.colliderHalfD, d.z + d.colliderHalfD);
+      }
+      return;
+    }
+
+    if (isPlayer && this.isFlying) return;
+
+    for (let i = 0; i < this.zoneObstacles.length; i++) {
+      const obs = this.zoneObstacles[i];
+      if (obs.maxY !== undefined && entityY > obs.maxY - 0.35) continue;
+      if (obs.minY !== undefined && entityY < obs.minY) continue;
+      this.pushOutOfAabb(pos, radius, obs.xMin, obs.xMax, obs.zMin, obs.zMax);
+    }
+
+    for (let i = 0; i < this.traps.length; i++) {
+      const tr = this.traps[i];
+      if (tr.destroyed) continue;
+      if (tr.spec.kind !== 'oil_cask' && tr.spec.kind !== 'crumbling_pillar') continue;
+      const minD = radius + (tr.spec.kind === 'crumbling_pillar' ? 1.05 : 0.72);
+      const dx = pos.x - tr.spec.x;
+      const dz = pos.z - tr.spec.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.001 && d < minD) {
+        pos.x = tr.spec.x + (dx / d) * minD;
+        pos.z = tr.spec.z + (dz / d) * minD;
+      }
+    }
+
+    const zone = this.getActiveZoneDef();
+    for (let i = 0; i < this.currentBuildings.length; i++) {
+      const b = this.currentBuildings[i];
+      const baseY = sampleTerrainBaseY(zone, b.x, b.z);
+      const roofY = baseY + b.height;
+      if (entityY >= roofY - 1.35) continue;
+      const hw = b.width * 0.5;
+      const hd = b.depth * 0.5;
+      const onRampLane =
+        (b.rampSide === 'south' && Math.abs(pos.x - b.x) <= 2.15 && pos.z >= b.z + hd - 1.15) ||
+        (b.rampSide === 'north' && Math.abs(pos.x - b.x) <= 2.15 && pos.z <= b.z - hd + 1.15) ||
+        (b.rampSide === 'east' && Math.abs(pos.z - b.z) <= 2.15 && pos.x >= b.x + hw - 1.15) ||
+        (b.rampSide === 'west' && Math.abs(pos.z - b.z) <= 2.15 && pos.x <= b.x - hw + 1.15);
+      if (onRampLane) continue;
+      this.pushOutOfAabb(pos, radius, b.x - hw, b.x + hw, b.z - hd, b.z + hd);
+    }
+  }
+
+  private resolveCharacterSeparation(): void {
+    const separatePair = (
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number,
+      minD: number,
+    ): [number, number] | null => {
+      const dx = ax - bx;
+      const dz = az - bz;
+      const d = Math.hypot(dx, dz);
+      if (d <= 0.0001) {
+        return [minD * 0.707, minD * 0.707];
+      }
+      if (d >= minD) return null;
+      const overlap = minD - d;
+      return [(dx / d) * overlap, (dz / d) * overlap];
+    };
+
+    if (this.isFortress) {
+      if (this.trainingDummy) {
+        const td = this.trainingDummy;
+        const sep = separatePair(this.playerPos.x, this.playerPos.z, td.x, td.z, 1.05);
+        if (sep) {
+          this.playerPos.x += sep[0];
+          this.playerPos.z += sep[1];
+        }
+      }
+      for (let i = 0; i < this.fortressNpcMotions.length; i++) {
+        const m = this.fortressNpcMotions[i];
+        const sep = separatePair(this.playerPos.x, this.playerPos.z, m.x, m.z, 1.05);
+        if (sep) {
+          this.playerPos.x += sep[0] * 0.38;
+          this.playerPos.z += sep[1] * 0.38;
+          m.x -= sep[0] * 0.62;
+          m.z -= sep[1] * 0.62;
+        }
+        for (let j = i + 1; j < this.fortressNpcMotions.length; j++) {
+          const o = this.fortressNpcMotions[j];
+          const s2 = separatePair(m.x, m.z, o.x, o.z, 1.12);
+          if (s2) {
+            m.x += s2[0] * 0.5;
+            m.z += s2[1] * 0.5;
+            o.x -= s2[0] * 0.5;
+            o.z -= s2[1] * 0.5;
+          }
+        }
+        _v1.set(m.x, 0, m.z);
+        this.clampToJourney(_v1, 0.9);
+        this.resolveObstacleCollisions(_v1, 0.48, 0, false);
+        m.x = _v1.x;
+        m.z = _v1.z;
+        m.rig.root.position.set(m.x, sampleTerrainBaseY(FORTRESS_ZONE_DEF, m.x, m.z), m.z);
+      }
+      this.resolveObstacleCollisions(this.playerPos, 0.56, this.playerPos.y, true);
+      this.clampToJourney(this.playerPos, 1.2);
+      return;
+    }
+
+    // Field Mode: prevent Sovereign, Allies, and Enemies from walking through one another!
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.rig.root.visible) continue;
+      if (e.kind === 'boss' && (e.bossLeapTimer ?? 0) > 0) continue;
+      const eWorldY = e.pos.y + e.rig.bodyPivot.position.y;
+      if (Math.abs(eWorldY - this.playerPos.y) <= 2.3) {
+        const minD = 0.65 + e.radius * 0.78;
+        const sep = separatePair(this.playerPos.x, this.playerPos.z, e.pos.x, e.pos.z, minD);
+        if (sep) {
+          const pWeight = e.kind === 'boss' ? 0.78 : 0.45;
+          const eWeight = 1 - pWeight;
+          this.playerPos.x += sep[0] * pWeight;
+          this.playerPos.z += sep[1] * pWeight;
+          e.pos.x -= sep[0] * eWeight;
+          e.pos.z -= sep[1] * eWeight;
+        }
+      }
+      for (let ai = 0; ai < this.allies.length; ai++) {
+        const a = this.allies[ai];
+        if (!a.alive) continue;
+        if (Math.abs(eWorldY - a.pos.y) > 2.3) continue;
+        const minD = 0.62 + e.radius * 0.72;
+        const sep = separatePair(a.pos.x, a.pos.z, e.pos.x, e.pos.z, minD);
+        if (sep) {
+          const aW = e.kind === 'boss' ? 0.75 : 0.5;
+          a.pos.x += sep[0] * aW;
+          a.pos.z += sep[1] * aW;
+          e.pos.x -= sep[0] * (1 - aW);
+          e.pos.z -= sep[1] * (1 - aW);
+        }
+      }
+      this.resolveObstacleCollisions(e.pos, e.radius * 0.75, e.pos.y, false);
+      this.clampToJourney(e.pos, 1.3);
+      e.rig.root.position.copy(e.pos);
+    }
+
+    for (let ai = 0; ai < this.allies.length; ai++) {
+      const a = this.allies[ai];
+      if (!a.alive) continue;
+      if (Math.abs(a.pos.y - this.playerPos.y) <= 2.2) {
+        const sep = separatePair(this.playerPos.x, this.playerPos.z, a.pos.x, a.pos.z, 0.96);
+        if (sep) {
+          this.playerPos.x += sep[0] * 0.22;
+          this.playerPos.z += sep[1] * 0.22;
+          a.pos.x -= sep[0] * 0.78;
+          a.pos.z -= sep[1] * 0.78;
+        }
+      }
+      this.resolveObstacleCollisions(a.pos, 0.52, a.pos.y, false);
+      this.clampToJourney(a.pos, 1.3);
+      a.pos.y = this.getGroundY(a.pos.x, a.pos.z, a.pos.y);
+      a.rig.root.position.copy(a.pos);
+    }
+
+    this.resolveObstacleCollisions(this.playerPos, 0.56, this.playerPos.y, true);
+    this.clampToJourney(this.playerPos, 1.35);
+    this.playerRig.root.position.copy(this.playerPos);
   }
 
   private clampCameraToWall(pos: THREE.Vector3, minHeight = 1.25): void {
@@ -1938,6 +2142,13 @@ export class SovereignEngine {
     this.spawnBurst(x, ty + 1.0, z, col, 24, 8.8);
     this.shakeStrength = Math.max(this.shakeStrength, kind === 'water_pool' ? 0.22 : 0.42);
     this.audio.playShockwave();
+    if (kind === 'oil_cask' || kind === 'flame_grate' || kind === 'flame_fissure' || kind === 'crumbling_pillar') {
+      this.audio.playExplosion(kind === 'crumbling_pillar' ? 1.25 : 0.95);
+    } else if (kind === 'spore_vent' || kind === 'vine_snare') {
+      this.audio.playMagicCast('blight');
+    } else if (kind === 'water_pool') {
+      this.audio.playMagicCast('frost');
+    }
 
     let hitEnemyCount = 0;
     let hitBoss = false;
@@ -2099,9 +2310,19 @@ export class SovereignEngine {
         const dist = Math.hypot(target.pos.x - a.pos.x, target.pos.z - a.pos.z);
         const engageRange =
           a.role === 'arbalest' ? 15.5 : a.role === 'mage' ? 16.5 : a.role === 'halberd' ? 3.5 : 2.85;
-        if (dist > engageRange) {
-          desiredX = target.pos.x;
-          desiredZ = target.pos.z;
+        const kiteMin = a.role === 'arbalest' || a.role === 'mage' ? 4.4 : 0;
+        if (kiteMin > 0 && dist < kiteMin) {
+          // Ranged units kite backward & strafe laterally when closed in!
+          const awayAng = Math.atan2(a.pos.x - target.pos.x, a.pos.z - target.pos.z) + (a.slotIndex % 2 === 0 ? 0.45 : -0.45);
+          desiredX = a.pos.x + Math.sin(awayAng) * 4.5;
+          desiredZ = a.pos.z + Math.cos(awayAng) * 4.5;
+        } else if (dist > engageRange) {
+          // Flanking surround spread angle so allies envelop enemies rather than stacking
+          const toTargetAng = Math.atan2(a.pos.x - target.pos.x, a.pos.z - target.pos.z);
+          const flankOff = ((a.slotIndex % 5) - 2) * 0.48;
+          const standoff = Math.max(1.3, engageRange * 0.72);
+          desiredX = target.pos.x + Math.sin(toTargetAng + flankOff) * standoff;
+          desiredZ = target.pos.z + Math.cos(toTargetAng + flankOff) * standoff;
         } else {
           desiredX = a.pos.x;
           desiredZ = a.pos.z;
@@ -2122,32 +2343,46 @@ export class SovereignEngine {
             if (a.role === 'mage') {
               // Battle Mage casts frost-slow bolt + periodic AoE heal/ward for Sovereign & nearby allies
               this.damageEnemy(target, hitDmg, 32, false, 'ice');
+              this.audio.playMagicCast('frost');
               target.slowTimer = Math.max(target.slowTimer ?? 0, 3.6);
               this.spawnBurst(target.pos.x, target.pos.y + 1.4, target.pos.z, 0x64d2ff, 12, 5.2);
               this.spawnShockwave(target.pos.x, target.pos.z, 0x64d2ff, 0.3, 2.8, 0.35);
               if (this.hp < this.stats.maxHp && this.hp > 0) {
-                this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.012));
+                this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.015));
+              }
+              for (const injured of this.allies) {
+                if (injured.alive && injured.hp < injured.maxHp && Math.hypot(injured.pos.x - a.pos.x, injured.pos.z - a.pos.z) < 9.5) {
+                  injured.hp = Math.min(injured.maxHp, injured.hp + Math.round(injured.maxHp * 0.03));
+                }
               }
             } else if (a.role === 'commander') {
               // Commander shock-slam staggers enemies and rallies nearby troops
               this.damageEnemy(target, hitDmg, 54, false, 'shock');
+              this.audio.playSteelSlash(true, a.slotIndex % 4);
+              if (Math.random() < 0.25) this.audio.playAllyBattleCry();
               target.slowTimer = Math.max(target.slowTimer ?? 0, 2.0);
               this.spawnShockwave(target.pos.x, target.pos.z, 0xf2b458, 0.4, 3.2, 0.36);
               this.spawnBurst(target.pos.x, target.pos.y + 1.2, target.pos.z, 0xf2b458, 8, 4.4);
             } else if (a.role === 'veydran') {
               // Veydran heavy shock cleave with knockback CC
               this.damageEnemy(target, hitDmg, 64, true, 'shock');
+              this.audio.playSteelSlash(true, 3);
+              if (Math.random() < 0.28) this.audio.playAllyBattleCry();
               target.staggerTimer = Math.max(target.staggerTimer, target.kind === 'boss' ? 0.55 : 1.0);
               this.spawnBurst(target.pos.x, target.pos.y + 1.2, target.pos.z, 0xffd27a, 9, 4.8);
             } else if (a.role === 'halberd') {
               // Halberdier snare sweep slows targets
               this.damageEnemy(target, hitDmg, 34, false, 'normal');
+              this.audio.playSteelSlash(false, a.slotIndex % 4);
               target.slowTimer = Math.max(target.slowTimer ?? 0, 2.2);
             } else {
               this.damageEnemy(target, hitDmg, 22, false, 'normal');
               if (a.role === 'arbalest') {
+                this.audio.playEnemyAttackSfx('arrow');
                 target.slowTimer = Math.max(target.slowTimer ?? 0, 1.4);
                 this.spawnBurst(target.pos.x, target.pos.y + 1.3, target.pos.z, 0x85d4e8, 5, 4.0);
+              } else {
+                this.audio.playSteelSlash(false, a.slotIndex % 4);
               }
             }
           }
@@ -2171,12 +2406,13 @@ export class SovereignEngine {
         const ox = a.pos.x - other.pos.x;
         const oz = a.pos.z - other.pos.z;
         const od = Math.hypot(ox, oz);
-        if (od > 0.01 && od < 1.35) {
-          a.pos.x += (ox / od) * (1.35 - od) * dt * 3.2;
-          a.pos.z += (oz / od) * (1.35 - od) * dt * 3.2;
+        if (od > 0.01 && od < 1.45) {
+          a.pos.x += (ox / od) * (1.45 - od) * dt * 3.4;
+          a.pos.z += (oz / od) * (1.45 - od) * dt * 3.4;
         }
       }
 
+      this.resolveObstacleCollisions(a.pos, 0.52, a.pos.y, false);
       this.clampToJourney(a.pos, 1.4);
       a.pos.y = this.getGroundY(a.pos.x, a.pos.z, a.pos.y);
       a.rig.root.position.copy(a.pos);
@@ -4308,13 +4544,15 @@ export class SovereignEngine {
     this.slashArcMesh.position.set(this.playerPos.x, this.playerPos.y + 1.38, this.playerPos.z);
     this.slashArcMesh.rotation.set(-Math.PI / 2, tilt, -this.playerYaw + Math.PI / 2);
     this.slashArcMesh.scale.setScalar(scale * (this.weapon.reach / 3.9));
-    const colHex = this.form === 'destruction' ? 0xff6b44 : 0xb47bff;
+    const colHex = this.apocalypseActive ? 0xf52855 : this.form === 'destruction' ? 0xff6b44 : 0xb47bff;
     (this.slashArcMesh.material as THREE.MeshBasicMaterial).color.setHex(colHex);
     (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0.96;
-    // Directional blade sparks along swing arc
-    const fwdX = this.playerPos.x + Math.sin(this.playerYaw) * 2.1;
-    const fwdZ = this.playerPos.z + Math.cos(this.playerYaw) * 2.1;
-    this.spawnBurst(fwdX, this.playerPos.y + 1.4, fwdZ, colHex, 7, 5.8);
+    // Steel slash resonance + secondary inner shock crescent + swept blade sparks
+    this.audio.playSteelSlash(scale > 1.35, this.comboStep);
+    const fwdX = this.playerPos.x + Math.sin(this.playerYaw) * 2.25;
+    const fwdZ = this.playerPos.z + Math.cos(this.playerYaw) * 2.25;
+    this.spawnShockwave(fwdX, fwdZ, colHex, 0.35, 2.2 * scale, 0.22);
+    this.spawnBurst(fwdX, this.playerPos.y + 1.42, fwdZ, colHex, 11, 6.8);
   }
 
   private findExecutableEnemy(): EnemyEntity | null {
@@ -4693,6 +4931,7 @@ export class SovereignEngine {
     e.vel.addScaledVector(_v3, kb);
 
     this.spawnBurst(e.pos.x, 1.3, e.pos.z, crit ? 0xf5be58 : 0xa31412, crit ? 16 : 9, 7.2);
+    this.audio.playArmorImpact(stagger >= 45 || tone === 'execute', crit);
     if (crit || tone === 'execute') {
       this.spawnBloodDecal(e.pos.x, e.pos.z, 0.78);
     }
@@ -5116,6 +5355,9 @@ export class SovereignEngine {
       } else if (ap.kind === 'spin') {
         ap.obj.rotation.z += dt * (ap.amp ?? 0.6);
         ap.obj.rotation.y += dt * 0.45;
+      } else if (ap.kind === 'sway') {
+        ap.obj.rotation.z = (ap.baseRotZ ?? 0) + Math.sin(this.elapsed * 1.85 + ap.phase) * (ap.amp ?? 0.08);
+        ap.obj.rotation.x = (ap.baseRotX ?? 0) + Math.cos(this.elapsed * 1.4 + ap.phase) * (ap.amp ?? 0.05);
       }
     }
 
@@ -5867,6 +6109,7 @@ export class SovereignEngine {
       this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, groundYHere, 18, dt);
     }
 
+    this.resolveObstacleCollisions(this.playerPos, 0.56, this.playerPos.y, true);
     this.clampToJourney(this.playerPos, 1.35);
 
     // Tick HUD notifications queue (shown below the Hits box)
@@ -5958,39 +6201,11 @@ export class SovereignEngine {
     this.updateTraps(dt);
     this.updateAllies(dt);
     if (this.isFortress) {
-      // Solid interior & curtain wall collision (minimum-penetration push-out)
-      const pPad = 0.56;
-      for (const wc of this.fortressWallColliders) {
-        if (
-          this.playerPos.x > wc.xMin - pPad &&
-          this.playerPos.x < wc.xMax + pPad &&
-          this.playerPos.z > wc.zMin - pPad &&
-          this.playerPos.z < wc.zMax + pPad
-        ) {
-          const penLeft = this.playerPos.x - (wc.xMin - pPad);
-          const penRight = wc.xMax + pPad - this.playerPos.x;
-          const penTop = this.playerPos.z - (wc.zMin - pPad);
-          const penBot = wc.zMax + pPad - this.playerPos.z;
-          const minPen = Math.min(penLeft, penRight, penTop, penBot);
-          if (minPen === penLeft) this.playerPos.x = wc.xMin - pPad;
-          else if (minPen === penRight) this.playerPos.x = wc.xMax + pPad;
-          else if (minPen === penTop) this.playerPos.z = wc.zMin - pPad;
-          else this.playerPos.z = wc.zMax + pPad;
-        }
-      }
       // Smooth hinged Bastion room doors
       for (const d of this.fortressDoors) {
         const target = d.isOpen ? d.openAngle : d.closedAngle;
         d.currentAngle = THREE.MathUtils.damp(d.currentAngle, target, 7.5, dt);
         d.pivot.rotation.y = d.currentAngle;
-        // Closed doors gently block passage
-        if (!d.isOpen && Math.abs(this.playerPos.x - d.x) < d.colliderHalfW + 0.55 && Math.abs(this.playerPos.z - d.z) < d.colliderHalfD + 0.55) {
-          if (d.colliderHalfW > d.colliderHalfD) {
-            this.playerPos.z = this.playerPos.z > d.z ? d.z + d.colliderHalfD + 0.58 : d.z - d.colliderHalfD - 0.58;
-          } else {
-            this.playerPos.x = this.playerPos.x > d.x ? d.x + d.colliderHalfW + 0.58 : d.x - d.colliderHalfW - 0.58;
-          }
-        }
       }
       // Natural NPC wandering, pacing, facing player, & per-role idle animations inside Bastion rooms
       for (const m of this.fortressNpcMotions) {
@@ -6010,7 +6225,6 @@ export class SovereignEngine {
           if (dd > 0.25) {
             m.x += (dx / dd) * Math.min(dd, m.speed * dt);
             m.z += (dz / dd) * Math.min(dd, m.speed * dt);
-            m.rig.root.position.set(m.x, sampleTerrainBaseY(FORTRESS_ZONE_DEF, m.x, m.z), m.z);
             m.rig.root.rotation.y = THREE.MathUtils.damp(m.rig.root.rotation.y, Math.atan2(dx, dz), 7, dt);
             isWalking = true;
           } else {
@@ -6061,6 +6275,8 @@ export class SovereignEngine {
         }
       }
     }
+    // Non-pass-through collision separation across all active characters & obstacles
+    this.resolveCharacterSeparation();
     this.updatePullTethersAndHazards(dt);
     this.updateProjectiles(dt);
     this.updateRemnants(dt);
@@ -6886,8 +7102,20 @@ export class SovereignEngine {
             ? 32
             : 22;
         if (dist < wakeDist) {
-          if (e.kind === 'boss') this.awakenBoss(e);
-          else e.aggro = true;
+          if (e.kind === 'boss') {
+            this.awakenBoss(e);
+          } else {
+            e.aggro = true;
+            const gTier =
+              e.kind === 'hound' || e.kind === 'briar_maw' || e.kind === 'void_arachnid' || e.kind === 'cinder_scarab' || e.kind === 'imperial_manticore' || e.kind === 'ash_maggot'
+                ? 'beast'
+                : e.kind === 'wraith' || e.kind === 'necromancer' || e.kind === 'thrall' || e.kind === 'rot_monk'
+                ? 'undead'
+                : e.kind === 'behemoth' || e.kind === 'gilded_colossus' || e.kind === 'slag_brute' || e.kind === 'juggernaut'
+                ? 'colossus'
+                : 'demon';
+            if (Math.random() < 0.48) this.audio.playEnemyGrowl(gTier);
+          }
         } else {
           // Organic idle breathing & subtle sentry weight shift before aggro
           e.rig.bodyPivot.position.y = baseHoverY;
@@ -7404,13 +7632,15 @@ export class SovereignEngine {
         } else {
           const spdMult = isRooted ? 0 : isSlowed ? 0.48 : 1.0;
           if (dist > e.attackRange * 0.85) {
-            // Subtle flanking weave for agile hunters/assassins
+            // Coordinated horde flanking: assign angular sector spread around Sovereign so foes surround rather than conga-line
+            const spreadRad = ((e.id % 5) - 2) * 0.42;
+            const surroundMix = dist < 8.5 && e.kind !== 'boss' ? Math.sin(spreadRad) * 0.55 : 0;
             const weave =
-              e.kind === 'assassin' || e.kind === 'hound'
-                ? Math.sin(this.elapsed * 3.1 + e.id) * 0.42
+              e.kind === 'assassin' || e.kind === 'hound' || e.kind === 'mirror_stalker'
+                ? Math.sin(this.elapsed * 3.1 + e.id) * 0.45 + surroundMix
                 : e.kind === 'gargoyle'
-                ? Math.sin(this.elapsed * 2.2 + e.id) * 0.28
-                : 0;
+                ? Math.sin(this.elapsed * 2.2 + e.id) * 0.3 + surroundMix
+                : surroundMix;
             e.pos.x += (dir.x + perpX * weave) * e.speed * spdMult * dt;
             e.pos.z += (dir.z + perpZ * weave) * e.speed * spdMult * dt;
             e.walkPhase +=
@@ -7589,36 +7819,44 @@ export class SovereignEngine {
           }
           if (e.kind === 'exorcist') {
             this.fireProjectile(e.pos, targetYaw, e.damage, 0xe8d08e, 11.5);
+            this.audio.playEnemyAttackSfx('magic');
           } else if (e.kind === 'archer') {
             this.fireProjectile(e.pos, targetYaw, e.damage, 0xe6a844, 16.5);
+            this.audio.playEnemyAttackSfx('arrow');
           } else if (e.kind === 'wraith') {
             // Aerial downward triple spectral sorrow orb fan
+            this.audio.playEnemyAttackSfx('magic');
             const shotOriginY = e.rig.bodyPivot.position.y + 1.45;
             [-0.18, 0, 0.18].forEach((spread) => {
               this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.72, 0x7fd4ff, 11.0, shotOriginY, this.playerPos.y + 1.15);
             });
           } else if (e.kind === 'necromancer') {
             // Five-orb dark curse fan
+            this.audio.playEnemyAttackSfx('magic');
             [-0.36, -0.18, 0, 0.18, 0.36].forEach((spread) => {
               this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.68, 0x9b5bff, 9.8);
             });
           } else if (e.kind === 'pyromancer') {
             // Triple scorching fireball fan
+            this.audio.playMagicCast('fire');
             [-0.2, 0, 0.2].forEach((spread) => {
               this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.85, 0xff7a24, 13.5);
             });
           } else if (e.kind === 'iron_arbiter') {
             // Twin heavy repeating crossbow bolts
+            this.audio.playEnemyAttackSfx('arrow');
             [-0.08, 0.08].forEach((spread) => {
               this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.82, 0xe3bc68, 17.5);
             });
           } else if (e.kind === 'rot_monk') {
             // Twin blight hymn orbs
+            this.audio.playMagicCast('blight');
             [-0.14, 0.14].forEach((spread) => {
               this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.78, 0xb8d48c, 11.2);
             });
           } else if (e.kind === 'imperial_cantor') {
             // Triple golden choir lance bolts
+            this.audio.playMagicCast('holy');
             [-0.2, 0, 0.2].forEach((spread) => {
               this.fireProjectile(e.pos, targetYaw + spread, e.damage * 0.82, 0xffcf6a, 14.5);
             });
@@ -7627,6 +7865,7 @@ export class SovereignEngine {
             e.vel.x += Math.sin(targetYaw) * 21.5;
             e.vel.z += Math.cos(targetYaw) * 21.5;
             e.rig.bodyPivot.position.y = 0.45;
+            this.audio.playEnemyAttackSfx('heavy');
             this.spawnShockwave(e.pos.x, e.pos.z, 0xf0e0a2, 0.6, 5.4, 0.42);
             this.spawnBurst(e.pos.x, 0.5, e.pos.z, 0xf0e0a2, 12, 5.8);
             if (dist <= e.attackRange + 1.4) this.damagePlayer(e.damage);
@@ -7635,6 +7874,8 @@ export class SovereignEngine {
             e.vel.x += Math.sin(targetYaw) * 19.5;
             e.vel.z += Math.cos(targetYaw) * 19.5;
             e.rig.bodyPivot.position.y = 0.3;
+            this.audio.playEnemyGrowl('beast');
+            this.audio.playEnemyAttackSfx('heavy');
             this.spawnShockwave(e.pos.x, e.pos.z, 0xff6b38, 0.8, 5.0, 0.42);
             this.spawnBurst(e.pos.x, 0.4, e.pos.z, 0xff6b38, 12, 5.2);
             if (dist <= e.attackRange + 1.4) this.damagePlayer(e.damage);
@@ -7642,15 +7883,18 @@ export class SovereignEngine {
             // Forward lunge leap
             e.vel.x += Math.sin(targetYaw) * 14.5;
             e.vel.z += Math.cos(targetYaw) * 14.5;
+            this.audio.playEnemyGrowl('beast');
             if (dist <= e.attackRange + 1.2) this.damagePlayer(e.damage);
           } else if (e.kind === 'assassin') {
             // Fast flanking shadow lunge
             e.vel.x += Math.sin(targetYaw) * 18.0;
             e.vel.z += Math.cos(targetYaw) * 18.0;
+            this.audio.playEnemyAttackSfx('slash');
             if (dist <= e.attackRange + 1.0) this.damagePlayer(e.damage);
           } else if (e.kind === 'knight') {
             e.vel.x += Math.sin(targetYaw) * 8.5;
             e.vel.z += Math.cos(targetYaw) * 8.5;
+            this.audio.playEnemyAttackSfx('slash');
             if (dist <= e.attackRange + 0.9) this.damagePlayer(e.damage);
           } else if (
             e.kind === 'warden' ||
@@ -7662,13 +7906,17 @@ export class SovereignEngine {
             const col = e.kind === 'behemoth' ? 0xff5428 : e.kind === 'juggernaut' ? 0xd4a45a : 0xd94e2a;
             this.spawnShockwave(e.pos.x, e.pos.z, col, 0.9, rad, 0.48);
             this.audio.playShockwave();
+            this.audio.playEnemyAttackSfx('heavy');
+            this.audio.playEnemyGrowl('colossus');
             if (e.kind === 'behemoth') {
               this.shakeStrength = Math.max(this.shakeStrength, 0.55);
             }
             if (dist < rad - 0.8) this.damagePlayer(e.damage * (e.kind === 'behemoth' ? 1.2 : 1.12));
           } else if (e.kind === 'boss') {
+            this.audio.playEnemyGrowl('boss');
             this.executeBossSignatureAttack(e, targetYaw, dist);
           } else {
+            this.audio.playEnemyAttackSfx('slash');
             if (dist <= e.attackRange + 0.9) this.damagePlayer(e.damage);
             if (e.kind === 'berserker') {
               this.spawnShockwave(e.pos.x, e.pos.z, 0xe0482a, 0.7, 4.4, 0.36);
@@ -7750,6 +7998,9 @@ export class SovereignEngine {
         }
       }
 
+      if (!isHovering && !(e.kind === 'boss' && (e.bossLeapTimer ?? 0) > 0)) {
+        this.resolveObstacleCollisions(e.pos, e.radius * 0.75, e.pos.y, false);
+      }
       this.clampToJourney(e.pos, 1.4);
       e.rig.root.position.copy(e.pos);
     }
@@ -8067,6 +8318,7 @@ export class SovereignEngine {
         this.spawnShockwave(h.x, h.z, h.color, 0.4, h.radius * 1.25, 0.46);
         this.spawnBurst(h.x, 1.2, h.z, h.color, 20, 8.2);
         this.audio.playShockwave();
+        this.audio.playExplosion(0.75);
         const dist = Math.hypot(this.playerPos.x - h.x, this.playerPos.z - h.z);
         if (dist <= h.radius) {
           this.damagePlayer(h.damage);
@@ -8655,24 +8907,40 @@ export class SovereignEngine {
         const prog = 1 - this.attackTimer / this.attackDuration;
         const swing = Math.sin(prog * Math.PI);
         if (this.attackKind === 'heavy') {
-          tx = 0.42 - swing * 0.58;
-          ty = -0.34 + Math.sin(prog * Math.PI * 1.5) * 0.28 - swing * 0.18;
-          tz = -0.78 - swing * 0.34;
-          rx = -0.18 - swing * 1.15;
-          ry = -0.35 + swing * 0.85;
-          rz = 0.14 + swing * 1.05;
+          tx = 0.42 - swing * 0.64;
+          ty = -0.34 + Math.sin(prog * Math.PI * 1.5) * 0.34 - swing * 0.2;
+          tz = -0.78 - swing * 0.42;
+          rx = -0.18 - swing * 1.32;
+          ry = -0.35 + swing * 0.96;
+          rz = 0.14 + swing * 1.18;
+        } else if (this.comboStep === 3) {
+          // 4th finisher lunge thrust & upward rend
+          tx = 0.42 - swing * 0.38;
+          ty = -0.34 + swing * 0.22;
+          tz = -0.78 - swing * 0.52;
+          rx = -0.18 - swing * 1.05;
+          ry = -0.35 + swing * 0.5;
+          rz = 0.14 + swing * 0.65;
+        } else if (this.comboStep === 2) {
+          // Rising diagonal uppercut
+          tx = 0.35 + swing * 0.28;
+          ty = -0.44 + swing * 0.38;
+          tz = -0.78 - swing * 0.32;
+          rx = -0.35 + swing * 0.85;
+          ry = -0.25 - swing * 0.72;
+          rz = 0.1 - swing * 0.78;
         } else {
           const dir = this.comboStep % 2 === 0 ? 1 : -1;
-          tx = 0.42 - dir * swing * 0.48;
-          ty = -0.34 - swing * 0.12;
-          tz = -0.78 - swing * 0.26;
-          rx = -0.18 - swing * 0.72;
-          ry = -0.35 + dir * swing * 0.92;
-          rz = 0.14 + dir * swing * 0.82;
+          tx = 0.42 - dir * swing * 0.54;
+          ty = -0.34 - swing * 0.14;
+          tz = -0.78 - swing * 0.3;
+          rx = -0.18 - swing * 0.82;
+          ry = -0.35 + dir * swing * 1.02;
+          rz = 0.14 + dir * swing * 0.9;
         }
       } else if (this.fpSwingRecoil > 0) {
-        tz -= this.fpSwingRecoil * 0.08;
-        rx -= this.fpSwingRecoil * 0.16;
+        tz -= this.fpSwingRecoil * 0.09;
+        rx -= this.fpSwingRecoil * 0.18;
       }
 
       this.fpWeaponGroup.position.set(tx, ty, tz);

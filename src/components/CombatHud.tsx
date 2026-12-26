@@ -195,133 +195,138 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         </div>
       )}
 
-      {/* Cinematic Letterbox Bars */}
-      <div
-        className="fixed top-0 left-0 right-0 bg-[#040306] transition-transform duration-200 pointer-events-none z-30"
-        style={{
-          height: '8.5vh',
-          transform: `translateY(${(hud.cinematicBars - 1) * 100}%)`,
-        }}
-      />
-      <div
-        className="fixed bottom-0 left-0 right-0 bg-[#040306] transition-transform duration-200 pointer-events-none z-30"
-        style={{
-          height: '8.5vh',
-          transform: `translateY(${(1 - hud.cinematicBars) * 100}%)`,
-        }}
-      />
-
-      {/* Deep Dark Souls Lens Vignette */}
-      <div
-        className="fixed inset-0 pointer-events-none"
-        style={{
-          background:
-            'radial-gradient(circle at center, transparent 52%, rgba(3, 2, 5, 0.72) 100%)',
-        }}
-      />
-
-      {/* Golden Perfect Parry Flash */}
-      <div
-        className="fixed inset-0 pointer-events-none transition-opacity duration-100"
-        style={{
-          opacity: hud.parryFlash * 0.34,
-          background:
-            'radial-gradient(circle at center, transparent 48%, rgba(212, 164, 72, 0.42) 100%)',
-        }}
-      />
-
-      {/* Hit / Low-HP Crimson Flush */}
-      <div
-        className="fixed inset-0 transition-opacity duration-150 pointer-events-none"
-        style={{
-          opacity: Math.max(hud.playerHitFlash * 1.45, hud.lowHpVignette * 0.5),
-          background:
-            'radial-gradient(circle at center, transparent 50%, rgba(128, 14, 14, 0.55) 100%)',
-        }}
-      />
-
-      {/* Projected 3D Floating Combat Callouts */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden z-20">
-        {/* Ranged Auto-Aim Target Marker Reticle */}
-        {hud.activeWeaponIsRanged && hud.autoAimEnabled && hud.lockedTargetScreen && (
+      {/* Visual overlays & floating 3D callouts hidden when map modal is open */}
+      {!mapOpen && (
+        <>
+          {/* Cinematic Letterbox Bars */}
           <div
-            className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+            className="fixed top-0 left-0 right-0 bg-[#040306] transition-transform duration-200 pointer-events-none z-30"
             style={{
-              left: `${hud.lockedTargetScreen.x}%`,
-              top: `${hud.lockedTargetScreen.y}%`,
+              height: '8.5vh',
+              transform: `translateY(${(hud.cinematicBars - 1) * 100}%)`,
             }}
-          >
-            <div className="relative w-12 h-12 flex items-center justify-center">
-              <span className="absolute left-0 top-0 w-3 h-3 border-t-2 border-l-2 border-[#5ec2d4]" />
-              <span className="absolute right-0 top-0 w-3 h-3 border-t-2 border-r-2 border-[#5ec2d4]" />
-              <span className="absolute left-0 bottom-0 w-3 h-3 border-b-2 border-l-2 border-[#5ec2d4]" />
-              <span className="absolute right-0 bottom-0 w-3 h-3 border-b-2 border-r-2 border-[#5ec2d4]" />
-              <span className="w-1.5 h-1.5 rotate-45 bg-[#f5be58]" />
-            </div>
-            <div className="mt-1 flex flex-col items-center gap-0.5 whitespace-nowrap">
-              <div className="w-14 h-1 bg-[#08060c]/90 border border-[#5ec2d4]/45 overflow-hidden">
-                <div
-                  className="h-full"
-                  style={{
-                    width: `${hud.lockedTargetScreen.hpPct}%`,
-                    background: hud.lockedTargetScreen.isBoss ? '#e6294b' : '#5ec2d4',
-                  }}
-                />
-              </div>
+          />
+          <div
+            className="fixed bottom-0 left-0 right-0 bg-[#040306] transition-transform duration-200 pointer-events-none z-30"
+            style={{
+              height: '8.5vh',
+              transform: `translateY(${(1 - hud.cinematicBars) * 100}%)`,
+            }}
+          />
+
+          {/* Deep Dark Souls Lens Vignette */}
+          <div
+            className="fixed inset-0 pointer-events-none"
+            style={{
+              background:
+                'radial-gradient(circle at center, transparent 52%, rgba(3, 2, 5, 0.72) 100%)',
+            }}
+          />
+
+          {/* Golden Perfect Parry Flash */}
+          <div
+            className="fixed inset-0 pointer-events-none transition-opacity duration-100"
+            style={{
+              opacity: hud.parryFlash * 0.34,
+              background:
+                'radial-gradient(circle at center, transparent 48%, rgba(212, 164, 72, 0.42) 100%)',
+            }}
+          />
+
+          {/* Hit / Low-HP Crimson Flush */}
+          <div
+            className="fixed inset-0 transition-opacity duration-150 pointer-events-none"
+            style={{
+              opacity: Math.max(hud.playerHitFlash * 1.45, hud.lowHpVignette * 0.5),
+              background:
+                'radial-gradient(circle at center, transparent 50%, rgba(128, 14, 14, 0.55) 100%)',
+            }}
+          />
+
+          {/* Projected 3D Floating Combat Callouts */}
+          <div className="fixed inset-0 pointer-events-none overflow-hidden z-20">
+            {/* Ranged Auto-Aim Target Marker Reticle */}
+            {hud.activeWeaponIsRanged && hud.autoAimEnabled && hud.lockedTargetScreen && (
               <div
-                className="text-[9px] font-mono tracking-wider text-[#e8f7fa] px-1.5 bg-[#060508]/80"
-                style={{ textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                style={{
+                  left: `${hud.lockedTargetScreen.x}%`,
+                  top: `${hud.lockedTargetScreen.y}%`,
+                }}
               >
-                {hud.lockedTargetScreen.dist}m · TAB
+                <div className="relative w-12 h-12 flex items-center justify-center">
+                  <span className="absolute left-0 top-0 w-3 h-3 border-t-2 border-l-2 border-[#5ec2d4]" />
+                  <span className="absolute right-0 top-0 w-3 h-3 border-t-2 border-r-2 border-[#5ec2d4]" />
+                  <span className="absolute left-0 bottom-0 w-3 h-3 border-b-2 border-l-2 border-[#5ec2d4]" />
+                  <span className="absolute right-0 bottom-0 w-3 h-3 border-b-2 border-r-2 border-[#5ec2d4]" />
+                  <span className="w-1.5 h-1.5 rotate-45 bg-[#f5be58]" />
+                </div>
+                <div className="mt-1 flex flex-col items-center gap-0.5 whitespace-nowrap">
+                  <div className="w-14 h-1 bg-[#08060c]/90 border border-[#5ec2d4]/45 overflow-hidden">
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${hud.lockedTargetScreen.hpPct}%`,
+                        background: hud.lockedTargetScreen.isBoss ? '#e6294b' : '#5ec2d4',
+                      }}
+                    />
+                  </div>
+                  <div
+                    className="text-[9px] font-mono tracking-wider text-[#e8f7fa] px-1.5 bg-[#060508]/80"
+                    style={{ textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
+                  >
+                    {hud.lockedTargetScreen.dist}m · TAB
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
+            {hud.damageNumbers.map((dn) => {
+              const opacity = Math.max(0, 1 - Math.pow(dn.age, 1.7));
+              const scale = dn.tone === 'execute' ? 1.48 : dn.tone === 'crit' ? 1.25 : 1.0;
+              const color =
+                dn.tone === 'execute'
+                  ? '#e85d38'
+                  : dn.tone === 'crit'
+                  ? '#f5be58'
+                  : dn.tone === 'sorrow'
+                  ? '#b47bff'
+                  : dn.tone === 'burn'
+                  ? '#ff7a24'
+                  : dn.tone === 'ice'
+                  ? '#7fd8ff'
+                  : dn.tone === 'shock'
+                  ? '#ffe96e'
+                  : dn.tone === 'poison'
+                  ? '#78e86e'
+                  : dn.tone === 'player'
+                  ? '#e6294b'
+                  : '#ece6dc';
+              return (
+                <div
+                  key={dn.id}
+                  className="absolute font-display font-bold tabular-nums -translate-x-1/2 -translate-y-1/2"
+                  style={{
+                    left: `${dn.x}%`,
+                    top: `${dn.y}%`,
+                    opacity,
+                    color,
+                    fontSize: dn.tone === 'execute' ? '22px' : dn.tone === 'crit' ? '18px' : '15px',
+                    transform: `translate(-50%, -50%) scale(${scale})`,
+                    textShadow: '0 2px 12px rgba(0,0,0,0.98)',
+                  }}
+                >
+                  {dn.value}
+                </div>
+              );
+            })}
           </div>
-        )}
-        {hud.damageNumbers.map((dn) => {
-          const opacity = Math.max(0, 1 - Math.pow(dn.age, 1.7));
-          const scale = dn.tone === 'execute' ? 1.48 : dn.tone === 'crit' ? 1.25 : 1.0;
-          const color =
-            dn.tone === 'execute'
-              ? '#e85d38'
-              : dn.tone === 'crit'
-              ? '#f5be58'
-              : dn.tone === 'sorrow'
-              ? '#b47bff'
-              : dn.tone === 'burn'
-              ? '#ff7a24'
-              : dn.tone === 'ice'
-              ? '#7fd8ff'
-              : dn.tone === 'shock'
-              ? '#ffe96e'
-              : dn.tone === 'poison'
-              ? '#78e86e'
-              : dn.tone === 'player'
-              ? '#e6294b'
-              : '#ece6dc';
-          return (
-            <div
-              key={dn.id}
-              className="absolute font-display font-bold tabular-nums -translate-x-1/2 -translate-y-1/2"
-              style={{
-                left: `${dn.x}%`,
-                top: `${dn.y}%`,
-                opacity,
-                color,
-                fontSize: dn.tone === 'execute' ? '22px' : dn.tone === 'crit' ? '18px' : '15px',
-                transform: `translate(-50%, -50%) scale(${scale})`,
-                textShadow: '0 2px 12px rgba(0,0,0,0.98)',
-              }}
-            >
-              {dn.value}
-            </div>
-          );
-        })}
-      </div>
+        </>
+      )}
 
       {/* Top Row: Symmetrical Ornate Soulsborne Vitals (Left) + Dead-Center Zone Plaque + Right Actions & Map */}
       <div className="relative z-20 flex items-start justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-4 px-4 pt-3.5 sm:px-6 sm:pt-4">
         {/* Top-Left: Form Crest + Vital / Sorrow / Stamina Bars */}
-        <div className="flex items-start gap-3 justify-self-start">
+        <div className={`flex items-start gap-3 justify-self-start ${mapOpen ? 'hidden' : ''}`}>
           <div
             className="relative w-11 h-11 mt-0.5 flex items-center justify-center bg-[#09070c]/92 border border-[#c8a86b]/45 shrink-0 rotate-45"
             style={{
@@ -472,7 +477,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         </div>
 
         {/* Top-Center: Borderless Atmospheric Soulsborne Zone Plaque (strictly centered) */}
-        <div className="hidden md:flex justify-self-center flex-col items-center">
+        <div className={`hidden md:flex justify-self-center flex-col items-center ${mapOpen ? 'md:hidden' : ''}`}>
           {!hud.bossActive && (
             <div className="flex flex-col items-center px-8 py-1.5 bg-gradient-to-r from-transparent via-[#060508]/80 to-transparent">
               <div className="h-px w-52 bg-gradient-to-r from-transparent via-[#c8a86b]/50 to-transparent mb-1" />
@@ -497,41 +502,44 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
         {/* Top-Right: Audio, Cursor Toggle & Expandable Journey Minimap (Court & Chronicles via ESC / Codex) */}
         <div className="flex flex-col items-end gap-2 justify-self-end">
-          <div className="flex items-center gap-2 pointer-events-auto">
-            <button
-              onClick={onToggleCursor}
-              title={hud.cursorHidden ? 'Show mouse cursor [H]' : 'Hide mouse cursor [H]'}
-              className={`h-9 px-2.5 flex items-center gap-1.5 bg-[#08060b]/88 border text-[10px] font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                hud.cursorHidden
-                  ? 'border-[#5ec2d4]/75 text-[#c7f2fa]'
-                  : 'border-[#c8a86b]/25 text-[#d8cfc2] hover:border-[#c8a86b]/65'
-              }`}
-            >
-              {hud.cursorHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              <span className="hidden md:inline">[H]</span>
-            </button>
-            <button
-              onClick={onToggleMute}
-              title={hud.muted ? 'Unmute audio' : 'Mute audio'}
-              className="h-9 w-9 flex items-center justify-center bg-[#08060b]/88 border border-[#c8a86b]/25 text-[#d8cfc2] hover:border-[#c8a86b]/65 transition-colors cursor-pointer"
-            >
-              {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-          </div>
+          {!mapOpen && (
+            <div className="flex items-center gap-2 pointer-events-auto">
+              <button
+                onClick={onToggleCursor}
+                title={hud.cursorHidden ? 'Show mouse cursor [H]' : 'Hide mouse cursor [H]'}
+                className={`h-9 px-2.5 flex items-center gap-1.5 bg-[#08060b]/88 border text-[10px] font-mono transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  hud.cursorHidden
+                    ? 'border-[#5ec2d4]/75 text-[#c7f2fa]'
+                    : 'border-[#c8a86b]/25 text-[#d8cfc2] hover:border-[#c8a86b]/65'
+                }`}
+              >
+                {hud.cursorHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span className="hidden md:inline">[H]</span>
+              </button>
+              <button
+                onClick={onToggleMute}
+                title={hud.muted ? 'Unmute audio' : 'Mute audio'}
+                className="h-9 w-9 flex items-center justify-center bg-[#08060b]/88 border border-[#c8a86b]/25 text-[#d8cfc2] hover:border-[#c8a86b]/65 transition-colors cursor-pointer"
+              >
+                {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+            </div>
+          )}
           {!hud.isFortress && (
-            <div className="hidden sm:block">
+            <div className={mapOpen ? 'block' : 'hidden sm:block'}>
               <JourneyMap
                 hud={hud}
                 region={region}
                 conqueredRegions={conqueredRegions}
                 isOpen={mapOpen}
                 onToggleOpen={() => setMapOpen((v) => !v)}
+                hideMinimap={mapOpen}
               />
             </div>
           )}
 
           {/* Army & Tactic Status Readout tucked cleanly above Hit Counter */}
-          {!hud.isFortress && (hud.alliesAlive ?? 0) > 0 && (
+          {!mapOpen && !hud.isFortress && (hud.alliesAlive ?? 0) > 0 && (
             <button
               onClick={onCycleTactic}
               title="Cycle Ash Guard Tactic [B]"
@@ -560,11 +568,12 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               hud={hud}
               isOpen={mapOpen}
               onToggleOpen={() => setMapOpen((v) => !v)}
+              hideMinimap={mapOpen}
             />
           )}
 
           {/* Hit Counter tucked directly underneath the Zone Map */}
-          {hud.comboCount >= 2 && (
+          {!mapOpen && hud.comboCount >= 2 && (
             <div className="pointer-events-none w-[164px] bg-[#08060c]/88 border border-[#c8a86b]/38 px-3 py-1.5 flex items-baseline justify-between shadow-[0_6px_18px_rgba(0,0,0,0.88)]">
               <span className="font-display text-[10px] tracking-[0.22em] text-[#c8a86b]">
                 HITS
@@ -582,7 +591,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           )}
 
           {/* Stacked Combat, Execution, Loot & Tactic Notifications directly beneath the Hits Box */}
-          {hud.notifications && hud.notifications.length > 0 && (
+          {!mapOpen && hud.notifications && hud.notifications.length > 0 && (
             <div className="pointer-events-none flex flex-col items-end gap-1.5 w-[220px]">
               {hud.notifications.slice(0, 5).map((n) => {
                 const alpha =
@@ -627,14 +636,14 @@ export const CombatHud: React.FC<CombatHudProps> = ({
       </div>
 
       {/* Subtle First-Person / Fortress indicator (center completely unobstructed — no big intro/ultimate/execution words) */}
-      {(hud.isFirstPerson || (hud.bannerAlpha > 0.05 && hud.bannerTone === 'neutral' && hud.isFortress)) && (
+      {!mapOpen && (hud.isFirstPerson || (hud.bannerAlpha > 0.05 && hud.bannerTone === 'neutral' && hud.isFortress)) && (
         <div className="fixed top-[14%] left-1/2 -translate-x-1/2 pointer-events-none z-20 flex items-center gap-2 text-[10px] font-mono tracking-[0.18em] text-[#d5cdc2] px-3 py-1 bg-[#060508]/75 border border-[#c8a86b]/25">
           <span>{hud.isFirstPerson ? 'FIRST PERSON · SCROLL OUT' : hud.bannerText}</span>
         </div>
       )}
 
       {/* BOTTOM REGION: Boss Bar + Contextual Prompts + 3 SEPARATED UNCOMPRESSED COMBAT CLUSTERS */}
-      <div className="relative z-20 flex flex-col items-center gap-2 px-3 pb-3 sm:px-5 sm:pb-4">
+      <div className={`relative z-20 flex flex-col items-center gap-2 px-3 pb-3 sm:px-5 sm:pb-4 ${mapOpen ? 'hidden' : ''}`}>
         {/* Authentic Dark Souls Boss Health Bar */}
         {hud.bossActive && (
           <div className="w-full max-w-3xl mb-1 px-2">

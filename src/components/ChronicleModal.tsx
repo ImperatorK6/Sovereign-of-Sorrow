@@ -65,13 +65,22 @@ export const ChronicleModal: React.FC<ChronicleModalProps> = ({ save, onClose })
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="w-9 h-9 flex items-center justify-center border border-[#c8a86b]/30 text-[#c8beb0] hover:border-[#c8a86b] hover:text-[#f2ece1] transition-colors cursor-pointer"
-            title="Close Chronicle"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <a
+              href={`${import.meta.env.BASE_URL}sovereign-of-sorrow-compendium.pdf`}
+              download="Sovereign-of-Sorrow-Compendium.pdf"
+              className="px-3 py-1.5 text-[11px] font-display tracking-[0.1em] border border-[#c8a86b]/45 bg-[#17121f] text-[#ecd7a8] hover:border-[#f0d28d] transition-colors cursor-pointer"
+            >
+              Export PDF
+            </a>
+            <button
+              onClick={onClose}
+              className="w-9 h-9 flex items-center justify-center border border-[#c8a86b]/30 text-[#c8beb0] hover:border-[#c8a86b] hover:text-[#f2ece1] transition-colors cursor-pointer"
+              title="Close Chronicle"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Story Chapters Only */}

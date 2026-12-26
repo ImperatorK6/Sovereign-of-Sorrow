@@ -28,6 +28,7 @@ interface JourneyMapProps {
   conqueredRegions?: RegionId[];
   isOpen: boolean;
   onToggleOpen: () => void;
+  hideMinimap?: boolean;
 }
 
 const ZONE_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
@@ -551,6 +552,7 @@ export const JourneyMap: React.FC<JourneyMapProps> = ({
   conqueredRegions = [],
   isOpen,
   onToggleOpen,
+  hideMinimap = false,
 }) => {
   const activeZone = hud.currentZoneDef ?? hud.journeyZones[0] ?? FALLBACK_ZONE;
   const zones = hud.journeyZones;
@@ -589,50 +591,52 @@ export const JourneyMap: React.FC<JourneyMapProps> = ({
   return (
     <>
       {/* Corner Isolated Zone Minimap (top-right) */}
-      <button
-        onClick={onToggleOpen}
-        title="Open Zone & Seven Kingdoms Atlas (M)"
-        className="pointer-events-auto group relative w-[148px] bg-[#07050a]/92 border border-[#c8a86b]/42 hover:border-[#f0d28d]/85 p-1.5 transition-colors cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.9)]"
-      >
-        <span className="absolute -left-px -top-px w-2 h-2 border-t border-l border-[#d8bc82]" />
-        <span className="absolute -right-px -top-px w-2 h-2 border-t border-r border-[#d8bc82]" />
-        <span className="absolute -left-px -bottom-px w-2 h-2 border-b border-l border-[#d8bc82]" />
-        <span className="absolute -right-px -bottom-px w-2 h-2 border-b border-r border-[#d8bc82]" />
+      {!hideMinimap && (
+        <button
+          onClick={onToggleOpen}
+          title="Open Zone & Seven Kingdoms Atlas (M)"
+          className="pointer-events-auto group relative w-[148px] bg-[#07050a]/92 border border-[#c8a86b]/42 hover:border-[#f0d28d]/85 p-1.5 transition-colors cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.9)]"
+        >
+          <span className="absolute -left-px -top-px w-2 h-2 border-t border-l border-[#d8bc82]" />
+          <span className="absolute -right-px -top-px w-2 h-2 border-t border-r border-[#d8bc82]" />
+          <span className="absolute -left-px -bottom-px w-2 h-2 border-b border-l border-[#d8bc82]" />
+          <span className="absolute -right-px -bottom-px w-2 h-2 border-b border-r border-[#d8bc82]" />
 
-        <div className="flex items-center justify-between px-1 pb-1 text-[9px] font-mono tracking-wider text-[#b8afa2]">
-          <span className="flex items-center gap-1 text-[#d8bc82]">
-            <Compass className="w-2.5 h-2.5" />
-            <span>
-              ZONE {activeZoneNum}/{totalNum}
+          <div className="flex items-center justify-between px-1 pb-1 text-[9px] font-mono tracking-wider text-[#b8afa2]">
+            <span className="flex items-center gap-1 text-[#d8bc82]">
+              <Compass className="w-2.5 h-2.5" />
+              <span>
+                ZONE {activeZoneNum}/{totalNum}
+              </span>
             </span>
-          </span>
-          <span className="text-[#9e968d] group-hover:text-[#ece6dc] transition-colors">
-            M · MAP
-          </span>
-        </div>
-
-        <svg viewBox="0 0 132 132" className="w-full h-[132px] block border border-white/10">
-          <defs>
-            <linearGradient id={`zoneBg-${activeZone.id}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={activePal.bgTop} />
-              <stop offset="100%" stopColor={activePal.bgBot} />
-            </linearGradient>
-          </defs>
-          <rect width="132" height="132" fill={`url(#zoneBg-${activeZone.id})`} />
-          {renderIsolatedZoneBlueprint(activeZone, 132, 132, 14, 14, false)}
-          {renderZoneMarkers(hud, activeZone, 132, 132, 14, 14, false)}
-        </svg>
-
-        <div className="flex items-center justify-between gap-1 px-1 pt-1 text-[9px] font-mono tabular-nums text-[#b8afa2]">
-          <span className="truncate text-[#e6dfd2]">{activeZone.kind.toUpperCase()}</span>
-          <span className="flex items-center gap-1.5 shrink-0">
-            <span className="text-[#ff6a78]">{hud.enemiesRemaining}</span>
-            <span className="text-[#ffae42]">
-              {hud.shrinesLit}/{hud.shrinesTotal}
+            <span className="text-[#9e968d] group-hover:text-[#ece6dc] transition-colors">
+              M · MAP
             </span>
-          </span>
-        </div>
-      </button>
+          </div>
+
+          <svg viewBox="0 0 132 132" className="w-full h-[132px] block border border-white/10">
+            <defs>
+              <linearGradient id={`zoneBg-${activeZone.id}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={activePal.bgTop} />
+                <stop offset="100%" stopColor={activePal.bgBot} />
+              </linearGradient>
+            </defs>
+            <rect width="132" height="132" fill={`url(#zoneBg-${activeZone.id})`} />
+            {renderIsolatedZoneBlueprint(activeZone, 132, 132, 14, 14, false)}
+            {renderZoneMarkers(hud, activeZone, 132, 132, 14, 14, false)}
+          </svg>
+
+          <div className="flex items-center justify-between gap-1 px-1 pt-1 text-[9px] font-mono tabular-nums text-[#b8afa2]">
+            <span className="truncate text-[#e6dfd2]">{activeZone.kind.toUpperCase()}</span>
+            <span className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[#ff6a78]">{hud.enemiesRemaining}</span>
+              <span className="text-[#ffae42]">
+                {hud.shrinesLit}/{hud.shrinesTotal}
+              </span>
+            </span>
+          </div>
+        </button>
+      )}
 
       {/* Full-Screen Zone Blueprint & Seven Kingdoms Atlas Modal */}
       {isOpen && (

@@ -2100,4 +2100,261 @@ export class DarkAudioEngine {
     o1.stop(now + 0.3);
     o2.stop(now + 0.3);
   }
+
+  private lastCombatSfxAt: Record<string, number> = {};
+
+  private canTriggerSfx(key: string, minIntervalSec: number): boolean {
+    if (!this.ctx || this.muted) return false;
+    const now = this.ctx.currentTime;
+    const prev = this.lastCombatSfxAt[key] ?? -99;
+    if (now - prev < minIntervalSec) return false;
+    this.lastCombatSfxAt[key] = now;
+    return true;
+  }
+
+  public playSteelSlash(heavy = false, comboStep = 0): void {
+    if (this.muted || !this.ctx || !this.noiseBuffer) return;
+    if (!this.canTriggerSfx('steel_slash', 0.055)) return;
+    const now = this.ctx.currentTime;
+    const stepShift = 1 + (comboStep % 4) * 0.11;
+
+    // 1. Crisp steel edge hiss
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime((heavy ? 1150 : 1850) * stepShift, now);
+    bp.frequency.exponentialRampToValueAtTime(heavy ? 280 : 460, now + (heavy ? 0.3 : 0.19));
+    bp.Q.value = 2.4;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(heavy ? 0.24 : 0.17, now + 0.02);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.32 : 0.2));
+    n.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.ctx.destination);
+    n.start(now);
+    n.stop(now + 0.34);
+
+    // 2. High metallic shimmer harmonic (steel whistle)
+    const shimmer = this.ctx.createOscillator();
+    shimmer.type = 'triangle';
+    shimmer.frequency.setValueAtTime((heavy ? 640 : 960) * stepShift, now);
+    shimmer.frequency.exponentialRampToValueAtTime(heavy ? 260 : 410, now + 0.16);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(heavy ? 0.075 : 0.055, now);
+    sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+    shimmer.connect(sg);
+    sg.connect(this.ctx.destination);
+    shimmer.start(now);
+    shimmer.stop(now + 0.19);
+  }
+
+  public playArmorImpact(heavy = false, crit = false): void {
+    if (this.muted || !this.ctx) return;
+    if (!this.canTriggerSfx('armor_impact', 0.045)) return;
+    const now = this.ctx.currentTime;
+    // Metallic clang partials
+    [crit ? 1320 : 880, crit ? 1960 : 1290].forEach((freq, i) => {
+      if (!this.ctx) return;
+      const o = this.ctx.createOscillator();
+      o.type = i === 0 ? 'triangle' : 'sine';
+      o.frequency.setValueAtTime(freq, now);
+      o.frequency.exponentialRampToValueAtTime(freq * 0.62, now + 0.19);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime((heavy ? 0.095 : 0.065) / (i + 1), now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.21);
+      o.connect(g);
+      g.connect(this.ctx.destination);
+      o.start(now);
+      o.stop(now + 0.23);
+    });
+  }
+
+  public playEnemyGrowl(tier: 'beast' | 'undead' | 'demon' | 'colossus' | 'boss' = 'demon'): void {
+    if (this.muted || !this.ctx) return;
+    if (!this.canTriggerSfx(`growl_${tier}`, tier === 'boss' ? 1.1 : 0.48)) return;
+    const now = this.ctx.currentTime;
+    const dur = tier === 'boss' ? 0.85 : tier === 'colossus' ? 0.68 : 0.42;
+    const baseFreq =
+      tier === 'boss' ? 68 : tier === 'colossus' ? 56 : tier === 'beast' ? 118 : tier === 'undead' ? 136 : 86;
+
+    // Gutteral sawtooth throat carrier
+    const carrier = this.ctx.createOscillator();
+    carrier.type = tier === 'undead' ? 'triangle' : 'sawtooth';
+    carrier.frequency.setValueAtTime(baseFreq * 1.12, now);
+    carrier.frequency.linearRampToValueAtTime(baseFreq * 0.72, now + dur);
+
+    // FM throat flutter modulator
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = tier === 'beast' ? 32 : tier === 'boss' ? 18 : 24;
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.value = tier === 'boss' ? 18 : 14;
+    lfo.connect(lfoGain);
+    lfoGain.connect(carrier.frequency);
+
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(tier === 'undead' ? 620 : 340, now);
+    formant.frequency.exponentialRampToValueAtTime(160, now + dur);
+    formant.Q.value = 2.6;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(tier === 'boss' ? 0.22 : 0.14, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    carrier.connect(formant);
+    formant.connect(g);
+    g.connect(this.ctx.destination);
+    lfo.start(now);
+    carrier.start(now);
+    lfo.stop(now + dur + 0.04);
+    carrier.stop(now + dur + 0.04);
+
+    // Breathy snarl air burst
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const np = this.ctx.createBiquadFilter();
+      np.type = 'bandpass';
+      np.frequency.value = tier === 'undead' ? 920 : 480;
+      np.Q.value = 1.8;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.08, now + 0.05);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.85);
+      n.connect(np);
+      np.connect(ng);
+      ng.connect(this.ctx.destination);
+      n.start(now);
+      n.stop(now + dur);
+    }
+  }
+
+  public playEnemyAttackSfx(kind: 'slash' | 'heavy' | 'magic' | 'arrow' = 'slash'): void {
+    if (this.muted || !this.ctx) return;
+    if (!this.canTriggerSfx(`enemy_atk_${kind}`, 0.11)) return;
+    if (kind === 'arrow') {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.11);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.13);
+      return;
+    }
+    if (kind === 'magic') {
+      this.playMagicCast('void');
+      return;
+    }
+    this.playSwing(kind === 'heavy', false);
+  }
+
+  public playExplosion(scale = 1.0): void {
+    if (this.muted || !this.ctx) return;
+    if (!this.canTriggerSfx('explosion', 0.12)) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.min(1.6, Math.max(0.5, scale));
+    const dur = 0.52 * clamped;
+
+    // Deep sub-bass detonation drop
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(130, now);
+    sub.frequency.exponentialRampToValueAtTime(22, now + dur);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.36 * clamped, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.08);
+    sub.connect(sg);
+    sg.connect(this.ctx.destination);
+    sub.start(now);
+    sub.stop(now + dur + 0.1);
+
+    // Filtered blast roar + crackling debris
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1950, now);
+      lp.frequency.exponentialRampToValueAtTime(140, now + dur);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.32 * clamped, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(lp);
+      lp.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + dur + 0.05);
+    }
+  }
+
+  public playMagicCast(element: 'sorrow' | 'fire' | 'frost' | 'void' | 'holy' | 'blight' = 'sorrow'): void {
+    if (this.muted || !this.ctx) return;
+    if (!this.canTriggerSfx(`magic_${element}`, 0.12)) return;
+    const now = this.ctx.currentTime;
+    const map: Record<typeof element, [number, number, OscillatorType]> = {
+      sorrow: [380, 740, 'triangle'],
+      fire: [240, 120, 'sawtooth'],
+      frost: [860, 1480, 'sine'],
+      void: [290, 520, 'sawtooth'],
+      holy: [523, 1046, 'sine'],
+      blight: [210, 340, 'triangle'],
+    };
+    const [f0, f1, type] = map[element];
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f1, now + 0.24);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1800;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
+  public playAllyBattleCry(): void {
+    if (this.muted || !this.ctx) return;
+    if (!this.canTriggerSfx('ally_cry', 2.4)) return;
+    const now = this.ctx.currentTime;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1600, now);
+    lp.frequency.exponentialRampToValueAtTime(520, now + 0.45);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+    lp.connect(g);
+    g.connect(this.ctx.destination);
+    [N.D3, N.A3].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.detune.setValueAtTime(idx === 0 ? -4 : 5, now);
+      const vg = this.ctx.createGain();
+      vg.gain.value = idx === 0 ? 0.65 : 0.42;
+      osc.connect(vg);
+      vg.connect(lp);
+      osc.start(now);
+      osc.stop(now + 0.48);
+    });
+  }
 }
+

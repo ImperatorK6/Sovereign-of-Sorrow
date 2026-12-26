@@ -1572,14 +1572,23 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                     <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#ece6dc]">
                       The Seven Demon Kingdoms
                     </h2>
-                    {onOpenChronicle && (
-                      <button
-                        onClick={onOpenChronicle}
-                        className="px-4 py-2 text-xs font-display tracking-[0.12em] bg-[#1b112a]/92 border border-[#b47bff]/60 text-[#eedbff] hover:border-[#d7b5ff] transition-colors cursor-pointer"
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <a
+                        href={`${import.meta.env.BASE_URL}sovereign-of-sorrow-compendium.pdf`}
+                        download="Sovereign-of-Sorrow-Compendium.pdf"
+                        className="px-4 py-2 text-xs font-display tracking-[0.12em] bg-[#1b150e]/92 border border-[#c8a86b]/65 text-[#f2dfb4] hover:border-[#f0d28d] transition-colors cursor-pointer"
                       >
-                        Read Chronicles
-                      </button>
-                    )}
+                        Download Compendium (PDF)
+                      </a>
+                      {onOpenChronicle && (
+                        <button
+                          onClick={onOpenChronicle}
+                          className="px-4 py-2 text-xs font-display tracking-[0.12em] bg-[#1b112a]/92 border border-[#b47bff]/60 text-[#eedbff] hover:border-[#d7b5ff] transition-colors cursor-pointer"
+                        >
+                          Read Chronicles
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 

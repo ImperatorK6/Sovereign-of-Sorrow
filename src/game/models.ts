@@ -40,12 +40,21 @@ import {
 
 export interface AnimatedProp {
   obj: THREE.Object3D;
-  kind: 'banner' | 'cage' | 'orb' | 'censer' | 'bob' | 'spin';
+  kind: 'banner' | 'cage' | 'orb' | 'censer' | 'bob' | 'spin' | 'sway';
   phase: number;
   baseRotX?: number;
   baseRotZ?: number;
   baseY?: number;
   amp?: number;
+}
+
+export interface ZoneObstacleCollider {
+  xMin: number;
+  xMax: number;
+  zMin: number;
+  zMax: number;
+  maxY?: number;
+  minY?: number;
 }
 
 export interface CharacterRig {
@@ -4899,19 +4908,6 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
     kind !== 'imperial_manticore'
   ) {
     const crestGroup = new THREE.Group();
-    const chestGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), accentMat);
-    chestGem.scale.set(0.8, 1.35, 0.55);
-    chestGem.position.set(0, 1.44, 0.28);
-    crestGroup.add(chestGem);
-
-    // Shoulder cape sash for unified kingdom army silhouette
-    const sashGeo = new THREE.PlaneGeometry(0.46, 0.96, 2, 4);
-    sashGeo.translate(0, -0.48, 0);
-    const sash = new THREE.Mesh(sashGeo, clothMat);
-    sash.position.set(0, 1.72, -0.25);
-    sash.rotation.x = 0.2;
-    crestGroup.add(sash);
-
     const isElite =
       kind === 'knight' ||
       kind === 'warden' ||
@@ -4930,6 +4926,44 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
       kind === 'penitent_templar' ||
       kind === 'sovereign_guard' ||
       kind === 'imperial_cantor';
+
+    const chestGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), accentMat);
+    chestGem.scale.set(0.8, 1.35, 0.55);
+    chestGem.position.set(0, 1.44, 0.28);
+    crestGroup.add(chestGem);
+
+    // Sculpted waist belt, gorget collar, flared hip fauld tassets & articulated knee poleyns
+    const eGorget = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.032, 6, 14), isElite ? brassTrim : silverTrim);
+    eGorget.rotation.x = Math.PI / 2;
+    eGorget.position.set(0, 1.82, 0.02);
+    const eBelt = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.036, 6, 14), leatherMat);
+    eBelt.rotation.x = Math.PI / 2;
+    eBelt.scale.set(1.04, 0.78, 1);
+    eBelt.position.set(0, 1.02, 0.01);
+    const eBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.11, 0.06), isElite ? brassTrim : silverTrim);
+    eBuckle.position.set(0, 1.02, 0.22);
+    crestGroup.add(eGorget, eBelt, eBuckle);
+
+    [-1, 1].forEach((side) => {
+      const fauld = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.34, 0.055),
+        isArmoredPlate ? bodyMat : clothMat,
+      );
+      fauld.position.set(side * 0.25, 0.86, 0.05);
+      fauld.rotation.set(0.06, side * 0.45, side * 0.18);
+      const kneePlate = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.16, 4), isElite ? brassTrim : silverTrim);
+      kneePlate.rotation.x = Math.PI * 0.38;
+      kneePlate.position.set(side * 0.18, 0.52, 0.13);
+      crestGroup.add(fauld, kneePlate);
+    });
+
+    // Shoulder cape sash for unified kingdom army silhouette
+    const sashGeo = new THREE.PlaneGeometry(0.48, 0.98, 2, 4);
+    sashGeo.translate(0, -0.49, 0);
+    const sash = new THREE.Mesh(sashGeo, clothMat);
+    sash.position.set(0, 1.72, -0.25);
+    sash.rotation.x = 0.2;
+    crestGroup.add(sash);
 
     // Apply distinctive kingdom crest/silhouette to EVERY non-boss enemy (not just elites!)
     const s = isElite ? 1.0 : 0.72;
@@ -5098,6 +5132,7 @@ export function buildSingleZoneEnvironment(
   doorVisuals: DoorVisual[];
   skyDome: THREE.Mesh;
   animatedProps: AnimatedProp[];
+  obstacles: ZoneObstacleCollider[];
 } {
   const group = new THREE.Group();
   const brazierLights: THREE.PointLight[] = [];
@@ -5106,6 +5141,16 @@ export function buildSingleZoneEnvironment(
   const shrineVisuals: ShrineVisual[] = [];
   const doorVisuals: DoorVisual[] = [];
   const animatedProps: AnimatedProp[] = [];
+  const obstacles: ZoneObstacleCollider[] = [];
+  const addObstacle = (cx: number, cz: number, halfW: number, halfD: number, maxY = 14) => {
+    obstacles.push({
+      xMin: cx - halfW,
+      xMax: cx + halfW,
+      zMin: cz - halfD,
+      zMax: cz + halfD,
+      maxY,
+    });
+  };
 
   const skyDome = createSkyDome(region.skyColor, region.fogColor, region.brazierColor);
   skyDome.scale.setScalar(1.2);
@@ -5238,6 +5283,7 @@ export function buildSingleZoneEnvironment(
       if ((o as THREE.Mesh).isMesh) o.castShadow = true;
     });
     group.add(sg);
+    addObstacle(x, z, 1.15 * scale, 1.15 * scale, 5.5 * scale);
   };
 
   const addCandelabra = (x: number, z: number) => {
@@ -5330,60 +5376,61 @@ export function buildSingleZoneEnvironment(
     }
   };
 
-  // Helper: Build towering ornate gothic Passage / Doorway connecting to adjacent zone map
+  // Helper: Build towering ornate gothic Passage / Doorway connecting to adjacent zone map (enlarged imposing scale!)
   const addPassageDoor = (door: ZoneDoorDef) => {
     const dg = new THREE.Group();
     const isBoss = !!door.isBossGate;
     const colHex = isBoss ? 0xe6294b : door.side === 'north' ? 0xf0c46c : 0xb47bff;
-    const archW = isBoss ? 9.8 : 7.6;
-    const archH = isBoss ? 12.6 : 9.6;
+    const archW = isBoss ? 11.4 : 9.4;
+    const archH = isBoss ? 14.2 : 11.2;
 
     // Towering pointed stone portal frame
-    const frame = createPointedGothicArch(archW, archH, 0.72, stoneMat);
+    const frame = createPointedGothicArch(archW, archH, 0.85, stoneMat);
     dg.add(frame);
 
-    // Ornate carved stone surround piers
+    // Ornate carved stone surround piers (with solid collision outside walkable opening)
     [-1, 1].forEach((side) => {
       const col = new THREE.Mesh(
         new THREE.LatheGeometry([
-          new THREE.Vector2(1.05, 0),
-          new THREE.Vector2(0.75, 1.4),
-          new THREE.Vector2(0.68, archH - 1.2),
-          new THREE.Vector2(1.15, archH),
+          new THREE.Vector2(1.18, 0),
+          new THREE.Vector2(0.84, 1.6),
+          new THREE.Vector2(0.76, archH - 1.2),
+          new THREE.Vector2(1.28, archH),
         ], 10),
         stoneMat,
       );
-      col.position.set(side * (archW * 0.56), 0, 0);
+      col.position.set(side * (archW * 0.54), 0, 0);
       col.castShadow = true;
       dg.add(col);
+      addObstacle(door.x + side * (archW * 0.54), door.z, 0.95, 0.95, archH);
     });
 
-    // Heavy studded dark-oak double doors swung partially open inward
+    // Heavy studded dark-oak double doors swung wide open inward
     [-1, 1].forEach((side) => {
       const leaf = new THREE.Group();
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(archW * 0.36, archH * 0.62, 0.34), oakMat);
-      panel.position.set(-side * (archW * 0.18), archH * 0.31, 0);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(archW * 0.36, archH * 0.66, 0.36), oakMat);
+      panel.position.set(-side * (archW * 0.18), archH * 0.33, 0);
       panel.castShadow = true;
-      const band1 = new THREE.Mesh(new THREE.BoxGeometry(archW * 0.36, 0.24, 0.42), ironMat);
-      band1.position.set(-side * (archW * 0.18), archH * 0.16, 0);
+      const band1 = new THREE.Mesh(new THREE.BoxGeometry(archW * 0.36, 0.26, 0.44), ironMat);
+      band1.position.set(-side * (archW * 0.18), archH * 0.18, 0);
       const band2 = band1.clone();
-      band2.position.y = archH * 0.44;
-      const knocker = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.06, 6, 12), brassMat);
-      knocker.position.set(-side * (archW * 0.26), archH * 0.28, door.side === 'north' ? 0.24 : -0.24);
+      band2.position.y = archH * 0.48;
+      const knocker = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.065, 6, 12), brassMat);
+      knocker.position.set(-side * (archW * 0.26), archH * 0.3, door.side === 'north' ? 0.26 : -0.26);
       leaf.add(panel, band1, band2, knocker);
       leaf.position.set(side * (archW * 0.48), 0, 0);
-      leaf.rotation.y = side * (door.side === 'north' ? -0.95 : 0.95);
+      leaf.rotation.y = side * (door.side === 'north' ? -1.12 : 1.12);
       dg.add(leaf);
     });
 
     // Keystone emblem crowning the arch
-    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(isBoss ? 0.72 : 0.52, 0), brassMat);
-    crest.position.set(0, archH - 0.55, door.side === 'north' ? 0.42 : -0.42);
+    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(isBoss ? 0.85 : 0.62, 0), brassMat);
+    crest.position.set(0, archH - 0.6, door.side === 'north' ? 0.46 : -0.46);
     dg.add(crest);
 
     // Luminous passage veil filling the archway
     const veil = new THREE.Mesh(
-      new THREE.PlaneGeometry(archW * 0.72, archH * 0.66),
+      new THREE.PlaneGeometry(archW * 0.78, archH * 0.7),
       new THREE.MeshBasicMaterial({
         color: colHex,
         transparent: true,
@@ -5393,12 +5440,12 @@ export function buildSingleZoneEnvironment(
         blending: THREE.AdditiveBlending,
       }),
     );
-    veil.position.set(0, archH * 0.33, 0);
+    veil.position.set(0, archH * 0.35, 0);
     dg.add(veil);
 
     // Glowing floor threshold circle inviting the player through
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(2.2, 2.75, 32),
+      new THREE.RingGeometry(2.5, 3.15, 32),
       new THREE.MeshBasicMaterial({
         color: colHex,
         transparent: true,
@@ -5408,11 +5455,11 @@ export function buildSingleZoneEnvironment(
       }),
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(0, 0.08, door.side === 'north' ? 2.4 : -2.4);
+    ring.position.set(0, 0.08, door.side === 'north' ? 2.5 : -2.5);
     dg.add(ring);
 
     const light = new THREE.PointLight(colHex, isBoss ? 4.4 : 3.2, 18, 1.8);
-    light.position.set(0, 3.8, door.side === 'north' ? 2.2 : -2.2);
+    light.position.set(0, 4.2, door.side === 'north' ? 2.2 : -2.2);
     dg.add(light);
 
     dg.position.set(door.x, 0, door.z);
@@ -5422,9 +5469,11 @@ export function buildSingleZoneEnvironment(
     group.add(dg);
 
     // Twin framing braziers on the playable inner side
-    const bz = door.z + (door.side === 'north' ? 2.2 : -2.2);
-    addBrazier(-(archW * 0.56 + 1.2), bz, false);
-    addBrazier(archW * 0.56 + 1.2, bz, false);
+    const bz = door.z + (door.side === 'north' ? 2.4 : -2.4);
+    addBrazier(-(archW * 0.54 + 1.2), bz, false);
+    addBrazier(archW * 0.54 + 1.2, bz, false);
+    addObstacle(-(archW * 0.54 + 1.2), bz, 0.65, 0.65, 3.2);
+    addObstacle(archW * 0.54 + 1.2, bz, 0.65, 0.65, 3.2);
 
     doorVisuals.push({ id: door.id, door, veil, ring, light, hitGroup: dg });
   };
@@ -6281,27 +6330,42 @@ export function buildSingleZoneEnvironment(
       }
     });
 
-    // End enclosure walls flanking the North and South passages
-    const buildEndWall = (wz: number, hasDoor: boolean) => {
-      if (!hasDoor) {
+    // End enclosure walls flanking the North and South passages (with solid AABB colliders + wider gate gaps)
+    const buildEndWall = (wz: number, door?: ZoneDoorDef) => {
+      if (!door) {
         const wall = new THREE.Mesh(new THREE.BoxGeometry(zone.halfWidth * 2 + 3.2, 8.2, 1.6), stoneMat);
         wall.position.set(0, 4.1, wz);
         wall.castShadow = true;
         wall.receiveShadow = true;
         group.add(wall);
+        addObstacle(0, wz, zone.halfWidth + 1.6, 0.85, 10.5);
       } else {
-        const sideW = Math.max(1.5, zone.halfWidth - 3.6);
-        [-1, 1].forEach((side) => {
-          const wing = new THREE.Mesh(new THREE.BoxGeometry(sideW, 7.6, 1.5), stoneMat);
-          wing.position.set(side * (3.6 + sideW / 2 + 0.3), 3.8, wz);
-          wing.castShadow = true;
-          wing.receiveShadow = true;
-          group.add(wing);
-        });
+        const gapHalf = door.isBossGate ? 5.2 : 4.4;
+        const dx = door.x;
+        const leftSpan = dx - gapHalf - (-zone.halfWidth - 1.6);
+        const rightSpan = zone.halfWidth + 1.6 - (dx + gapHalf);
+        if (leftSpan > 0.6) {
+          const lx = -zone.halfWidth - 1.6 + leftSpan * 0.5;
+          const wingL = new THREE.Mesh(new THREE.BoxGeometry(leftSpan, 7.8, 1.5), stoneMat);
+          wingL.position.set(lx, 3.9, wz);
+          wingL.castShadow = true;
+          wingL.receiveShadow = true;
+          group.add(wingL);
+          addObstacle(lx, wz, leftSpan * 0.5, 0.8, 10.5);
+        }
+        if (rightSpan > 0.6) {
+          const rx = dx + gapHalf + rightSpan * 0.5;
+          const wingR = new THREE.Mesh(new THREE.BoxGeometry(rightSpan, 7.8, 1.5), stoneMat);
+          wingR.position.set(rx, 3.9, wz);
+          wingR.castShadow = true;
+          wingR.receiveShadow = true;
+          group.add(wingR);
+          addObstacle(rx, wz, rightSpan * 0.5, 0.8, 10.5);
+        }
       }
     };
-    buildEndWall(zone.zStart + 0.4, !!zone.southDoor);
-    buildEndWall(zone.zEnd - 0.4, !!zone.northDoor);
+    buildEndWall(zone.zStart + 0.4, zone.southDoor);
+    buildEndWall(zone.zEnd - 0.4, zone.northDoor);
 
     if (zone.kind === 'forest') {
       const barkTex = createBarkTexture(maxAnisotropy);
@@ -6373,6 +6437,7 @@ export function buildSingleZoneEnvironment(
           tree.add(mound);
           tree.position.set(tx, 0, z);
           group.add(tree);
+          addObstacle(tx, z, 1.05, 1.05, 10);
         });
       }
 
@@ -6671,6 +6736,7 @@ export function buildSingleZoneEnvironment(
 
           house.position.set(side * (zone.halfWidth - 3.6), 0, z);
           group.add(house);
+          addObstacle(side * (zone.halfWidth - 3.6), z, baseW * 0.5 + 0.35, baseD * 0.5 + 0.35, 11);
         });
       }
 
@@ -6874,6 +6940,10 @@ export function buildSingleZoneEnvironment(
       well.add(wellRing, wellWater, wellRoof);
       well.position.set(zone.halfWidth - 7.8, 0, 9.5);
       group.add(well);
+      addObstacle(zone.halfWidth - 7.8, 9.5, 1.55, 1.55, 4.5);
+      addObstacle(-(zone.halfWidth - 6.2), 14.5, 1.5, 1.2, 2.5);
+      addObstacle(zone.halfWidth - 6.2, -13.5, 1.5, 1.2, 2.5);
+      addObstacle(-(zone.halfWidth - 6.4), -9.5, 1.5, 1.2, 2.5);
 
       // Solid dark masonry backing walls closing alley gaps between city townhouses + glowing curb lanterns
       [-1, 1].forEach((side) => {
@@ -6897,6 +6967,7 @@ export function buildSingleZoneEnvironment(
           maus.position.set(side * (zone.halfWidth - 5.2), 0, mz);
           maus.castShadow = true;
           group.add(maus);
+          addObstacle(side * (zone.halfWidth - 5.2), mz, 2.5, 2.5, 7.5);
           const door = createPointedGothicArch(1.8, 2.8, 0.18, ironMat);
           door.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
           door.position.set(side * (zone.halfWidth - 7.3), 0, mz);
@@ -7132,6 +7203,7 @@ export function buildSingleZoneEnvironment(
       obeliskBand.rotation.x = Math.PI / 2;
       obeliskBand.position.set(0, 3.1, 0);
       group.add(plinth2, plinth, obelisk, obeliskBand);
+      addObstacle(0, 0, 3.6, 3.6, 9.0);
 
       // Four monumental guardian statues anchoring the courtyard corners
       addGuardianStatue(-zone.halfWidth + 3.2, 12, Math.PI * 0.65, 1.08);
@@ -7219,6 +7291,7 @@ export function buildSingleZoneEnvironment(
       fountain.add(fPool, fWater, fSpire);
       fountain.position.set(-(zone.halfWidth - 7.8), 0, -5);
       group.add(fountain);
+      addObstacle(-(zone.halfWidth - 7.8), -5, 2.75, 2.75, 3.6);
 
       // Siege battering-ram / catapult timber frame on east flank
       const siege = new THREE.Group();
@@ -7240,6 +7313,7 @@ export function buildSingleZoneEnvironment(
       siege.position.set(zone.halfWidth - 8.2, 0, -6);
       siege.rotation.y = -0.3;
       group.add(siege);
+      addObstacle(zone.halfWidth - 8.2, -6, 1.4, 1.9, 3.4);
 
       // Fallen crumbled marble column & instanced rubble debris around courtyard perimeter
       const fallenCol = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.72, 4.6, 10), stoneMat);
@@ -7378,6 +7452,7 @@ export function buildSingleZoneEnvironment(
             pew.position.set(side * (zone.halfWidth * 0.56), 0, z + 3.2);
             pew.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
             group.add(pew);
+            addObstacle(side * (zone.halfWidth * 0.56), z + 3.2, 1.95, 0.45, 1.5);
           }
         });
         addCandelabra(-zone.halfWidth + 4.4, z + 1.8);
@@ -7414,6 +7489,7 @@ export function buildSingleZoneEnvironment(
       pulpit.add(pPed, pTub, pBook);
       pulpit.position.set(-(zone.halfWidth - 5.2), 0, -4.5);
       group.add(pulpit);
+      addObstacle(-(zone.halfWidth - 5.2), -4.5, 1.2, 1.2, 3.8);
 
       const font = new THREE.Mesh(new THREE.LatheGeometry([
         new THREE.Vector2(0.75, 0),
@@ -7424,6 +7500,7 @@ export function buildSingleZoneEnvironment(
       ], 12), stoneMat);
       font.position.set(zone.halfWidth - 5.2, 0, -4.5);
       group.add(font);
+      addObstacle(zone.halfWidth - 5.2, -4.5, 1.0, 1.0, 2.0);
 
       // Towering golden organ-pipe alcove flanking the northern wall (clean sightlines!)
       [-1, 1].forEach((side) => {
@@ -7517,6 +7594,7 @@ export function buildSingleZoneEnvironment(
       hoop.rotation.x = Math.PI / 2;
       hoop.position.set(b1.position.x, 0.82, b1.position.z);
       propGroup.add(c1, b1, hoop);
+      addObstacle(x, z, 1.05, 0.95, 1.5);
     };
     const addEmberUrn = (x: number, z: number) => {
       const urn = new THREE.Mesh(
@@ -7537,6 +7615,7 @@ export function buildSingleZoneEnvironment(
       glow.rotation.x = -Math.PI / 2;
       glow.position.set(x, 1.36, z);
       propGroup.add(urn, glow);
+      addObstacle(x, z, 0.65, 0.65, 1.8);
     };
     const addBollard = (x: number, z: number) => {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 1.05, 8), stoneMat);
@@ -7544,6 +7623,7 @@ export function buildSingleZoneEnvironment(
       const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), brassMat);
       cap.position.set(x, 1.15, z);
       propGroup.add(post, cap);
+      addObstacle(x, z, 0.35, 0.35, 1.5);
     };
     const addRuneStone = (x: number, z: number, ry: number) => {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.2, 0.36), stoneMat);
@@ -7553,6 +7633,7 @@ export function buildSingleZoneEnvironment(
       rune.position.set(x + Math.sin(ry) * 0.2, 1.18, z + Math.cos(ry) * 0.2);
       rune.rotation.y = ry;
       propGroup.add(slab, rune);
+      addObstacle(x, z, 0.55, 0.55, 2.5);
     };
 
     const bannerClothMat = new THREE.MeshStandardMaterial({
@@ -7615,6 +7696,7 @@ export function buildSingleZoneEnvironment(
       drum.position.set(1.02, 0.44, 0.52);
       col.add(plinth, shaft, rim, drum);
       propGroup.add(col);
+      addObstacle(x, z, 0.85, 0.85, h + 1.0);
     };
     const addWeaponRack = (x: number, z: number, ry: number) => {
       const wr = new THREE.Group();
@@ -7640,6 +7722,7 @@ export function buildSingleZoneEnvironment(
         wr.add(shaft, head);
       });
       propGroup.add(wr);
+      addObstacle(x, z, 0.82, 0.55, 2.4);
     };
     const addBoneCairn = (x: number, z: number, ry: number) => {
       const bc = new THREE.Group();
@@ -7692,6 +7775,7 @@ export function buildSingleZoneEnvironment(
       sigil.position.set(0, 2.2, 0.29);
       ob.add(base, spire, tip, sigil);
       propGroup.add(ob);
+      addObstacle(x, z, 0.65, 0.65, 4.5);
     };
     const addHangingCage = (x: number, z: number, ry: number) => {
       const g = new THREE.Group();
@@ -7728,6 +7812,7 @@ export function buildSingleZoneEnvironment(
       cagePivot.add(skull);
       g.add(base, post, arm, brace, cagePivot);
       propGroup.add(g);
+      addObstacle(x, z, 0.52, 0.52, 5.2);
       animatedProps.push({
         obj: cagePivot,
         kind: 'cage',
@@ -7758,6 +7843,7 @@ export function buildSingleZoneEnvironment(
       eyeGlowR.position.x = 0.08;
       g.add(plinth, cap, body, head, wingL, wingR, eyeGlowL, eyeGlowR);
       propGroup.add(g);
+      addObstacle(x, z, 0.85, 0.85, 3.3);
     };
     const addRitualAltar = (x: number, z: number, ry: number) => {
       const g = new THREE.Group();
@@ -7782,6 +7868,7 @@ export function buildSingleZoneEnvironment(
       });
       g.add(step, table, cloth, chalice, orb);
       propGroup.add(g);
+      addObstacle(x, z, 1.15, 0.9, 2.2);
       animatedProps.push({
         obj: orb,
         kind: 'orb',
@@ -8088,9 +8175,9 @@ export function buildSingleZoneEnvironment(
         const mx = (sx + ex) * 0.5;
         const mz = (sz + ez) * 0.5;
 
-        // Keep passage doorway openings completely clear
-        const nearNorth = zone.northDoor && Math.abs(mz - zone.zEnd) < 2.2 && Math.abs(mx - zone.northDoor.x) < 4.4;
-        const nearSouth = zone.southDoor && Math.abs(mz - zone.zStart) < 2.2 && Math.abs(mx - zone.southDoor.x) < 4.4;
+        // Keep enlarged passage doorway openings completely clear
+        const nearNorth = zone.northDoor && Math.abs(mz - zone.zEnd) < 2.4 && Math.abs(mx - zone.northDoor.x) < 5.2;
+        const nearSouth = zone.southDoor && Math.abs(mz - zone.zStart) < 2.4 && Math.abs(mx - zone.southDoor.x) < 5.2;
         if (nearNorth || nearSouth) continue;
 
         // Skip edges shared with an adjacent walkable segment
@@ -8098,14 +8185,17 @@ export function buildSingleZoneEnvironment(
 
         const segLen = Math.hypot(ex - sx, ez - sz) + 0.35;
         const isHorizontal = Math.abs(outZ) > 0.5;
+        const bw = isHorizontal ? segLen : 1.15;
+        const bd = isHorizontal ? 1.15 : segLen;
         const wallBlock = new THREE.Mesh(
-          new THREE.BoxGeometry(isHorizontal ? segLen : 1.15, wallH, isHorizontal ? 1.15 : segLen),
+          new THREE.BoxGeometry(bw, wallH, bd),
           stoneMat,
         );
         wallBlock.position.set(mx + outX * 0.55, wallH * 0.5, mz + outZ * 0.55);
         wallBlock.castShadow = true;
         wallBlock.receiveShadow = true;
         turnWallGroup.add(wallBlock);
+        addObstacle(mx + outX * 0.55, mz + outZ * 0.55, bw * 0.5, bd * 0.5, wallH + 1.0);
 
         // Coping stone cap along curb
         const cap = new THREE.Mesh(
@@ -8857,7 +8947,206 @@ export function buildSingleZoneEnvironment(
     group.add(fieldRoof);
   }
 
-  return { group, brazierLights, flames, mistPlanes, shrineVisuals, doorVisuals, skyDome, animatedProps };
+  // ══════════════════════════════════════════════════════════════════════
+  // NON-WALKABLE KINGDOM TERRAIN, RAVINES, BOG WATER, MAGMA & LIVELY FLORA
+  // Fills outer flanks beyond playable boundaries so maps feel alive & boundless!
+  // ══════════════════════════════════════════════════════════════════════
+  {
+    const surGroup = new THREE.Group();
+    const outerHalfX = zone.halfWidth + 2.2;
+    const spanX = 95;
+    const spanZ = Math.max(160, atlasSpanZ + 96);
+    const hazardY = -4.2;
+
+    const addSunkenPlane = (mat: THREE.Material, yPos = hazardY) => {
+      [-1, 1].forEach((side) => {
+        const wing = new THREE.Mesh(new THREE.PlaneGeometry(spanX, spanZ), mat);
+        wing.rotation.x = -Math.PI / 2;
+        wing.position.set(side * (outerHalfX + spanX * 0.5), yPos, atlasMidZ);
+        surGroup.add(wing);
+      });
+      // North & South horizon plains beyond end gates
+      [zone.zEnd - 38, zone.zStart + 38].forEach((ez) => {
+        const endPlane = new THREE.Mesh(new THREE.PlaneGeometry(outerHalfX * 2 + spanX * 2, 72), mat);
+        endPlane.rotation.x = -Math.PI / 2;
+        endPlane.position.set(0, yPos - 0.15, ez);
+        surGroup.add(endPlane);
+      });
+      // Sheer cliff drop skirt framing the playable deck edge
+      const cliffMat = new THREE.MeshStandardMaterial({ color: 0x1a1722, roughness: 0.96, metalness: 0.08 });
+      [-1, 1].forEach((side) => {
+        const drop = new THREE.Mesh(new THREE.BoxGeometry(1.8, 7.5, atlasSpanZ + 4), cliffMat);
+        drop.position.set(side * (zone.halfWidth + 1.1), -3.8, atlasMidZ);
+        surGroup.add(drop);
+      });
+    };
+
+    // Swaying living flora/shrub helper placed along safe flank borders
+    const leafMat = new THREE.MeshStandardMaterial({
+      color:
+        rid === 'weeping_forest'
+          ? 0x2a4f38
+          : rid === 'pale_kingdom'
+          ? 0x628096
+          : rid === 'obsidian_depths'
+          ? 0x452d6e
+          : rid === 'crimson_marches'
+          ? 0x4d221c
+          : rid === 'hollow_dominion'
+          ? 0x5c502c
+          : 0x28362a,
+      roughness: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const addSwayingFern = (fx: number, fz: number, scale = 1.0) => {
+      const fy = sampleTerrainBaseY(zone, fx, fz);
+      const fg = new THREE.Group();
+      fg.position.set(fx, fy, fz);
+      for (let b = 0; b < 5; b++) {
+        const a = (b / 5) * Math.PI * 2 + fx * 0.1;
+        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.24 * scale, 1.15 * scale, 4), leafMat);
+        frond.position.set(Math.cos(a) * 0.22 * scale, 0.48 * scale, Math.sin(a) * 0.22 * scale);
+        frond.rotation.set(Math.sin(a) * 0.55, a, -Math.cos(a) * 0.55);
+        fg.add(frond);
+      }
+      surGroup.add(fg);
+      animatedProps.push({ obj: fg, kind: 'sway', phase: fx * 0.41 + fz * 0.27, amp: 0.08 });
+    };
+
+    if (rid === 'crimson_marches' || rid === 'ashen_throne') {
+      // Boiling Volcanic Magma Rivers & Molten Ash Crags flanking both sides
+      const lavaMat = new THREE.MeshStandardMaterial({
+        color: rid === 'crimson_marches' ? 0xd93814 : 0xa62d1c,
+        emissive: rid === 'crimson_marches' ? 0xff4b18 : 0xb83618,
+        emissiveIntensity: rid === 'crimson_marches' ? 0.95 : 0.65,
+        roughness: 0.35,
+      });
+      addSunkenPlane(lavaMat, -4.4);
+      const cragMat = new THREE.MeshStandardMaterial({ color: 0x1e1518, roughness: 0.95, metalness: 0.14 });
+      for (let i = 0; i < 16; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const rz = zone.zStart - (i + 0.5) * (atlasSpanZ / 16);
+        const rx = side * (zone.halfWidth + 7.5 + (i % 3) * 4.5);
+        const crag = new THREE.Mesh(new THREE.ConeGeometry(2.4 + (i % 3) * 0.8, 9 + (i % 4) * 3.2, 6), cragMat);
+        crag.position.set(rx, -0.4, rz);
+        crag.rotation.set(0.1 * side, i * 0.7, 0.14 * side);
+        const vent = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.2, 5), flameMat);
+        vent.position.set(rx, -3.5, rz + 2.2);
+        surGroup.add(crag, vent);
+        flames.push(vent);
+      }
+    } else if (rid === 'weeping_forest') {
+      // Dark Reflective Bog Water + Swaying Reeds & Sunken Cypress Roots
+      const bogMat = new THREE.MeshStandardMaterial({
+        color: 0x112b2a,
+        emissive: 0x061b19,
+        emissiveIntensity: 0.25,
+        roughness: 0.14,
+        metalness: 0.65,
+        transparent: true,
+        opacity: 0.92,
+      });
+      addSunkenPlane(bogMat, -2.6);
+      const reedMat = new THREE.MeshStandardMaterial({ color: 0x355c3e, roughness: 0.88 });
+      for (let i = 0; i < 20; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const rz = zone.zStart - (i + 0.3) * (atlasSpanZ / 20);
+        const rx = side * (zone.halfWidth + 4.5 + (i % 4) * 3.2);
+        const reedClump = new THREE.Group();
+        reedClump.position.set(rx, -2.6, rz);
+        for (let r = 0; r < 5; r++) {
+          const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 3.2 + (r % 3) * 0.7, 5), reedMat);
+          stalk.position.set((r - 2) * 0.24, 1.5, ((r * 7) % 3 - 1) * 0.22);
+          stalk.rotation.z = (r - 2) * 0.07;
+          reedClump.add(stalk);
+        }
+        surGroup.add(reedClump);
+        animatedProps.push({ obj: reedClump, kind: 'sway', phase: i * 0.65, amp: 0.11 });
+      }
+    } else if (rid === 'pale_kingdom') {
+      // Deep Frozen Glacial Crevasse & Translucent Ice Spires
+      const iceChasmMat = new THREE.MeshStandardMaterial({
+        color: 0x1a334a,
+        emissive: 0x0c2138,
+        emissiveIntensity: 0.35,
+        roughness: 0.18,
+        metalness: 0.42,
+      });
+      const crystalIceMat = new THREE.MeshStandardMaterial({
+        color: 0x8cc8f0,
+        emissive: 0x265e8c,
+        emissiveIntensity: 0.3,
+        roughness: 0.15,
+        metalness: 0.3,
+        transparent: true,
+        opacity: 0.85,
+      });
+      addSunkenPlane(iceChasmMat, -4.6);
+      for (let i = 0; i < 16; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const rz = zone.zStart - (i + 0.5) * (atlasSpanZ / 16);
+        const rx = side * (zone.halfWidth + 7.0 + (i % 3) * 4.5);
+        const ice = new THREE.Mesh(new THREE.ConeGeometry(1.8 + (i % 2) * 0.8, 10 + (i % 4) * 3.5, 5), crystalIceMat);
+        ice.position.set(rx, -0.5, rz);
+        ice.rotation.set(side * 0.18, i * 0.9, -side * 0.15);
+        surGroup.add(ice);
+      }
+    } else if (rid === 'obsidian_depths') {
+      // Subterranean Abyssal Lake & Luminous Amethyst Shoals
+      const abyssMat = new THREE.MeshStandardMaterial({
+        color: 0x100822,
+        emissive: 0x240b4e,
+        emissiveIntensity: 0.42,
+        roughness: 0.1,
+        metalness: 0.82,
+      });
+      const crystalClusterMat = new THREE.MeshStandardMaterial({
+        color: 0x8e4ce8,
+        emissive: 0x5c1eb8,
+        emissiveIntensity: 0.65,
+        roughness: 0.2,
+      });
+      addSunkenPlane(abyssMat, -3.4);
+      for (let i = 0; i < 16; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const rz = zone.zStart - (i + 0.5) * (atlasSpanZ / 16);
+        const rx = side * (zone.halfWidth + 6.5 + (i % 3) * 4.2);
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(1.7 + (i % 2) * 0.6, 0), crystalClusterMat);
+        shard.scale.set(0.65, 2.8, 0.65);
+        shard.position.set(rx, -1.2, rz);
+        shard.rotation.z = side * 0.24;
+        surGroup.add(shard);
+      }
+    } else {
+      // Hollow Dominion & Imperial Citadel: Monumental Deep Gorge with Gilded/Cathedral Buttresses & Moat Water
+      const chasmMat = new THREE.MeshStandardMaterial({
+        color: rid === 'hollow_dominion' ? 0x1b1610 : 0x101320,
+        roughness: 0.32,
+        metalness: 0.52,
+      });
+      addSunkenPlane(chasmMat, -5.2);
+      for (let i = 0; i < 12; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const rz = zone.zStart - (i + 0.5) * (atlasSpanZ / 12);
+        const rx = side * (zone.halfWidth + 8.5 + (i % 2) * 4.0);
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(3.2, 16, 3.2), stoneMat);
+        pier.position.set(rx, -0.8, rz);
+        surGroup.add(pier);
+      }
+    }
+
+    // Swaying living border plants inside safe edge margins along playable zone!
+    if (zone.kind !== 'sanctum') {
+      const plantStep = 9.5;
+      for (let pz = zone.zStart - 8; pz >= zone.zEnd + 8; pz -= plantStep) {
+        addSwayingFern(-(zone.halfWidth - 1.9), pz, 0.95);
+        addSwayingFern(zone.halfWidth - 1.9, pz + 3.5, 1.05);
+      }
+    }
+    group.add(surGroup);
+  }
+
+  return { group, brazierLights, flames, mistPlanes, shrineVisuals, doorVisuals, skyDome, animatedProps, obstacles };
 }
 
 // ============================================================
@@ -9360,6 +9649,35 @@ export function buildAllyRig(role: 'veydran' | 'commander' | 'mage' | 'vanguard'
   torso.position.y = 0.98;
   bodyPivot.add(torso);
 
+  // Sculpted Gothic Gorget, Waist Belt, Gilded Buckle & Flared Hip Tassets
+  const allyGorget = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.036, 7, 16), trimMat);
+  allyGorget.rotation.x = Math.PI / 2;
+  allyGorget.position.set(0, 1.78, 0.03);
+  const allyBelt = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.038, 7, 16), plateMat);
+  allyBelt.rotation.x = Math.PI / 2;
+  allyBelt.scale.set(1.04, 0.78, 1);
+  allyBelt.position.set(0, 1.02, 0.01);
+  const allyBuckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), trimMat);
+  allyBuckle.scale.set(0.9, 1.25, 0.5);
+  allyBuckle.position.set(0, 1.02, 0.22);
+  const chestSigil = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.055, 0),
+    new THREE.MeshBasicMaterial({ color: isVeydran ? 0xffcb66 : isCommander ? 0xf5b858 : isMage ? 0x6ce2ff : 0x8ad8ea }),
+  );
+  chestSigil.scale.set(0.75, 1.35, 0.5);
+  chestSigil.position.set(0, 1.46, 0.26);
+  bodyPivot.add(allyGorget, allyBelt, allyBuckle, chestSigil);
+
+  [-1, 1].forEach((side) => {
+    const tasset = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.32, 0.05), isMage ? cloakMat : plateMat);
+    tasset.position.set(side * 0.23, 0.88, 0.06);
+    tasset.rotation.set(0.06, side * 0.42, side * 0.16);
+    const knee = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.16, 4), trimMat);
+    knee.rotation.x = Math.PI * 0.36;
+    knee.position.set(side * 0.18, 0.5, 0.12);
+    bodyPivot.add(tasset, knee);
+  });
+
   // Helm / Hood & Crest
   const helm = createSculptedHelm(isMage ? cloakMat : plateMat, isMage ? 0.22 : 0.19, isMage ? 0.44 : 0.4, isVeydran || isCommander);
   helm.position.y = 1.88;
@@ -9406,15 +9724,25 @@ export function buildAllyRig(role: 'veydran' | 'commander' | 'mage' | 'vanguard'
   const rightArm = buildLimb(0.42, 1.66, 0.095, 0.74);
   bodyPivot.add(leftLeg, rightLeg, leftArm, rightArm);
 
-  // Pauldrons
+  // Layered Rimmed Pauldrons
   [-1, 1].forEach((side) => {
+    const pRad = isVeydran || isCommander ? 0.26 : 0.2;
     const p = new THREE.Mesh(
-      new THREE.SphereGeometry(isVeydran || isCommander ? 0.25 : 0.19, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      trimMat,
+      new THREE.SphereGeometry(pRad, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      plateMat,
     );
     p.position.set(side * 0.42, 1.68, 0);
     p.rotation.z = side * -0.45;
-    bodyPivot.add(p);
+    const pRim = new THREE.Mesh(new THREE.TorusGeometry(pRad * 0.92, 0.024, 6, 14), trimMat);
+    pRim.rotation.set(Math.PI / 2, 0, side * -0.45);
+    pRim.position.set(side * 0.42, 1.68, 0);
+    bodyPivot.add(p, pRim);
+    if (isVeydran || isCommander) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.26, 4), trimMat);
+      sp.position.set(side * 0.54, 1.88, 0);
+      sp.rotation.z = side * -0.4;
+      bodyPivot.add(sp);
+    }
   });
 
   let staffOrb: THREE.Mesh | undefined;
@@ -9427,8 +9755,10 @@ export function buildAllyRig(role: 'veydran' | 'commander' | 'mage' | 'vanguard'
     guard.position.set(0, -0.72, 0.4);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.045, isVeydran ? 1.65 : 1.42), bladeMat);
     blade.position.set(0, -0.7, 1.18);
-    rightArm.add(hilt, guard, blade);
-    const shield = createHeaterShield(plateMat, trimMat, isVeydran ? 1.0 : 0.92);
+    const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.055, isVeydran ? 1.25 : 1.05), trimMat);
+    fuller.position.set(0, -0.7, 1.05);
+    rightArm.add(hilt, guard, blade, fuller);
+    const shield = createHeaterShield(plateMat, trimMat, isVeydran ? 1.04 : 0.94);
     shield.position.set(-0.12, -0.46, 0.14);
     shield.rotation.y = -Math.PI * 0.35;
     leftArm.add(shield);
@@ -9436,32 +9766,50 @@ export function buildAllyRig(role: 'veydran' | 'commander' | 'mage' | 'vanguard'
     const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 2.35, 7), trimMat);
     staff.position.set(0, -0.15, 0.32);
     staff.rotation.x = 0.22;
-    const crown = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.03, 6, 12), trimMat);
+    const crown = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.028, 6, 14), trimMat);
     crown.position.set(0, 1.05, 0.56);
+    const outerCrown = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.018, 6, 16), new THREE.MeshBasicMaterial({ color: 0x62dcff }));
+    outerCrown.rotation.x = Math.PI / 3;
+    outerCrown.position.set(0, 1.05, 0.56);
     staffOrb = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.13, 0),
+      new THREE.OctahedronGeometry(0.14, 0),
       new THREE.MeshBasicMaterial({ color: 0x62dcff }),
     );
     staffOrb.position.set(0, 1.05, 0.56);
-    rightArm.add(staff, crown, staffOrb);
+    rightArm.add(staff, crown, outerCrown, staffOrb);
   } else if (role === 'halberd') {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 2.3, 6), trimMat);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 2.35, 6), trimMat);
     pole.rotation.x = Math.PI * 0.45;
     pole.position.set(0, -0.68, 0.65);
-    const axe = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.36, 0.44), bladeMat);
-    axe.position.set(0, -0.42, 1.55);
-    rightArm.add(pole, axe);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.18, 6), trimMat);
+    collar.rotation.x = Math.PI * 0.45;
+    collar.position.set(0, -0.5, 1.45);
+    const axe = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.38, 0.46), bladeMat);
+    axe.position.set(0, -0.4, 1.56);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.34, 4), bladeMat);
+    tip.rotation.x = Math.PI * 0.45;
+    tip.position.set(0, -0.32, 1.84);
+    rightArm.add(pole, collar, axe, tip);
   } else if (role === 'arbalest') {
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.92), trimMat);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.96), trimMat);
     stock.position.set(0, -0.66, 0.44);
-    const prod = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.05, 0.07), bladeMat);
-    prod.position.set(0, -0.65, 0.82);
-    rightArm.add(stock, prod);
+    const prod = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.05, 0.07), bladeMat);
+    prod.position.set(0, -0.65, 0.84);
+    const bolt = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.42, 4), new THREE.MeshBasicMaterial({ color: 0x7ad8e8 }));
+    bolt.rotation.x = Math.PI / 2;
+    bolt.position.set(0, -0.6, 0.72);
+    const quiver = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.065, 0.64, 7), cloakMat);
+    quiver.position.set(-0.22, 1.38, -0.24);
+    quiver.rotation.z = -0.32;
+    bodyPivot.add(quiver);
+    rightArm.add(stock, prod, bolt);
   } else {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.035, 1.12), bladeMat);
-    blade.position.set(0, -0.68, 0.64);
-    rightArm.add(blade);
-    const shield = createHeaterShield(plateMat, trimMat, 0.88);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.06), trimMat);
+    guard.position.set(0, -0.68, 0.18);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.036, 1.18), bladeMat);
+    blade.position.set(0, -0.68, 0.72);
+    rightArm.add(guard, blade);
+    const shield = createHeaterShield(plateMat, trimMat, 0.9);
     shield.position.set(-0.12, -0.46, 0.14);
     shield.rotation.y = -Math.PI * 0.35;
     leftArm.add(shield);
@@ -10045,7 +10393,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     return 0;
   };
 
-  // Helper: Split wall with Gothic doorway lintel + Openable Hinged Wooden Door
+  // Helper: Split wall with tall Gothic doorway lintel + Openable Hinged Wooden Door
   const buildDoorwayWall = (
     axis: 'EW' | 'NS', // 'EW' = wall runs along X (fixed Z); 'NS' = wall runs along Z (fixed X)
     fixedCoord: number,
@@ -10057,48 +10405,52 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     t: number,
     doorMeta?: { id: string; label: string; mat?: THREE.Material; openDir?: 1 | -1 },
   ) => {
+    const doorClearH = Math.min(5.5, h - 1.1);
+    const lintelH = Math.max(0.85, h - doorClearH);
     const seg1Len = doorCenter - doorW / 2 - spanStart;
     const seg2Len = spanEnd - (doorCenter + doorW / 2);
     if (axis === 'EW') {
       if (seg1Len > 0.2) addSolidWall(spanStart + seg1Len / 2, fixedCoord, seg1Len, t, h);
       if (seg2Len > 0.2) addSolidWall(doorCenter + doorW / 2 + seg2Len / 2, fixedCoord, seg2Len, t, h);
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.5, 1.8, t + 0.25), darkStoneMat);
-      lintel.position.set(doorCenter, h - 0.9, fixedCoord);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.55, lintelH, t + 0.25), darkStoneMat);
+      lintel.position.set(doorCenter, doorClearH + lintelH / 2, fixedCoord);
       group.add(lintel);
       // Flanking gothic jamb pillars
       [-doorW / 2, doorW / 2].forEach((off) => {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.42, h - 1.0, t + 0.36), darkStoneMat);
-        jamb.position.set(doorCenter + off, (h - 1.0) / 2, fixedCoord);
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.46, doorClearH, t + 0.38), darkStoneMat);
+        jamb.position.set(doorCenter + off, doorClearH / 2, fixedCoord);
         group.add(jamb);
       });
     } else {
       if (seg1Len > 0.2) addSolidWall(fixedCoord, spanStart + seg1Len / 2, t, seg1Len, h);
       if (seg2Len > 0.2) addSolidWall(fixedCoord, doorCenter + doorW / 2 + seg2Len / 2, t, seg2Len, h);
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(t + 0.25, 1.8, doorW + 0.5), darkStoneMat);
-      lintel.position.set(fixedCoord, h - 0.9, doorCenter);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(t + 0.25, lintelH, doorW + 0.55), darkStoneMat);
+      lintel.position.set(fixedCoord, doorClearH + lintelH / 2, doorCenter);
       group.add(lintel);
       [-doorW / 2, doorW / 2].forEach((off) => {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(t + 0.36, h - 1.0, 0.42), darkStoneMat);
-        jamb.position.set(fixedCoord, (h - 1.0) / 2, doorCenter + off);
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(t + 0.38, doorClearH, 0.46), darkStoneMat);
+        jamb.position.set(fixedCoord, doorClearH / 2, doorCenter + off);
         group.add(jamb);
       });
     }
 
     if (doorMeta) {
       const pivot = new THREE.Group();
-      const leafW = doorW - 0.2;
-      const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(leafW, 4.15, 0.2), doorMeta.mat ?? oakMat);
-      doorMesh.position.set(leafW / 2, 2.08, 0);
+      const leafW = doorW - 0.22;
+      const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(leafW, doorClearH - 0.08, 0.22), doorMeta.mat ?? oakMat);
+      doorMesh.position.set(leafW / 2, (doorClearH - 0.08) / 2, 0);
       doorMesh.castShadow = true;
-      const ironBand1 = new THREE.Mesh(new THREE.BoxGeometry(leafW, 0.16, 0.26), ironMat);
-      ironBand1.position.set(leafW / 2, 0.9, 0);
+      const ironBand1 = new THREE.Mesh(new THREE.BoxGeometry(leafW, 0.18, 0.28), ironMat);
+      ironBand1.position.set(leafW / 2, 1.15, 0);
       const ironBand2 = ironBand1.clone();
-      ironBand2.position.y = 3.2;
-      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 6, 12), brassMat);
-      ring1.position.set(leafW - 0.48, 1.9, 0.16);
+      ironBand2.position.y = 2.75;
+      const ironBand3 = ironBand1.clone();
+      ironBand3.position.y = 4.35;
+      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.035, 6, 12), brassMat);
+      ring1.position.set(leafW - 0.52, 2.35, 0.18);
       const ring2 = ring1.clone();
-      ring2.position.z = -0.16;
-      pivot.add(doorMesh, ironBand1, ironBand2, ring1, ring2);
+      ring2.position.z = -0.18;
+      pivot.add(doorMesh, ironBand1, ironBand2, ironBand3, ring1, ring2);
 
       const dir = doorMeta.openDir ?? 1;
       let dx = doorCenter;
@@ -10174,7 +10526,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     animatedProps.push({ obj: cloth, kind: 'banner', phase: x * 0.13 + z * 0.09 });
   };
 
-  // Helper: Standing Candelabra / Brazier
+  // Helper: Standing Candelabra / Brazier (solid collision!)
   const addBrazier = (x: number, z: number, flameColor = 0xffa64a, lightDist = 18, intensity = 2.6, y = 0) => {
     const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, 1.35, 8), ironMat);
     stand.position.set(x, y + 0.68, z);
@@ -10187,6 +10539,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     fl.position.set(x, y + 1.72, z);
     group.add(stand, bowl, fl);
     flames.push(fl);
+    wallColliders.push({ xMin: x - 0.45, xMax: x + 0.45, zMin: z - 0.45, zMax: z + 0.45 });
     if (intensity > 0) {
       const pt = new THREE.PointLight(flameColor, intensity, lightDist);
       pt.position.set(x, y + 2.35, z);
@@ -10194,7 +10547,37 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     }
   };
 
-  // Helper: Tall wooden Bookshelf filled with colorful bound tomes
+  // Helper: Potted Bastion Cypress / Lush Indoor Planter (with swaying fronds + solid urn collider)
+  const addPlanter = (x: number, z: number, scale = 1.0) => {
+    const pg = new THREE.Group();
+    const urn = new THREE.Mesh(new THREE.CylinderGeometry(0.56 * scale, 0.38 * scale, 0.85 * scale, 8), darkStoneMat);
+    urn.position.y = 0.42 * scale;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.55 * scale, 0.06 * scale, 6, 12), brassMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.84 * scale;
+    const fronds = new THREE.Group();
+    fronds.position.y = 0.85 * scale;
+    for (let f = 0; f < 6; f++) {
+      const a = (f / 6) * Math.PI * 2 + x * 0.2;
+      const leaf = new THREE.Mesh(
+        new THREE.ConeGeometry(0.22 * scale, (1.1 + (f % 2) * 0.35) * scale, 5),
+        pineMat,
+      );
+      leaf.position.set(Math.cos(a) * 0.24 * scale, 0.48 * scale, Math.sin(a) * 0.24 * scale);
+      leaf.rotation.set(Math.sin(a) * 0.34, 0, -Math.cos(a) * 0.34);
+      fronds.add(leaf);
+    }
+    const centerSpire = new THREE.Mesh(new THREE.ConeGeometry(0.26 * scale, 1.45 * scale, 6), pineMat);
+    centerSpire.position.y = 0.72 * scale;
+    fronds.add(centerSpire);
+    pg.add(urn, rim, fronds);
+    pg.position.set(x, 0, z);
+    group.add(pg);
+    animatedProps.push({ obj: fronds, kind: 'sway', phase: x * 0.37 + z * 0.29 });
+    wallColliders.push({ xMin: x - 0.62 * scale, xMax: x + 0.62 * scale, zMin: z - 0.62 * scale, zMax: z + 0.62 * scale });
+  };
+
+  // Helper: Tall wooden Bookshelf filled with colorful bound tomes (solid collider!)
   const addBookshelf = (x: number, z: number, rotY: number, w = 3.6, h = 4.2) => {
     const sg = new THREE.Group();
     const frame = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.72), darkWoodMat);
@@ -10221,9 +10604,12 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     sg.position.set(x, 0, z);
     sg.rotation.y = rotY;
     group.add(sg);
+    const extX = Math.abs(Math.cos(rotY)) * (w / 2) + Math.abs(Math.sin(rotY)) * 0.42;
+    const extZ = Math.abs(Math.sin(rotY)) * (w / 2) + Math.abs(Math.cos(rotY)) * 0.42;
+    wallColliders.push({ xMin: x - extX, xMax: x + extX, zMin: z - extZ, zMax: z + extZ });
   };
 
-  // Helper: Weapon Rack with gleaming blades
+  // Helper: Weapon Rack with gleaming blades (solid collider!)
   const addWeaponRack = (x: number, z: number, rotY: number) => {
     const rg = new THREE.Group();
     const base = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.25, 0.65), oakMat);
@@ -10249,21 +10635,24 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     rg.position.set(x, 0, z);
     rg.rotation.y = rotY;
     group.add(rg);
+    const extX = Math.abs(Math.cos(rotY)) * 1.42 + Math.abs(Math.sin(rotY)) * 0.4;
+    const extZ = Math.abs(Math.sin(rotY)) * 1.42 + Math.abs(Math.cos(rotY)) * 0.4;
+    wallColliders.push({ xMin: x - extX, xMax: x + extX, zMin: z - extZ, zMax: z + extZ });
   };
 
   // ══════════════════════════════════════════════════════════════════════
   // OUTER CURTAIN WALLS, BATTLEMENT MERLONS, CORNER TOWERS & EXTERIOR KEEP
   // ══════════════════════════════════════════════════════════════════════
-  const outerH = 11.2;
+  const outerH = 12.0;
   const outerT = 2.4;
   // North Curtain Wall behind Throne Room / Sanctum / Study
   addSolidWall(0, -34.5, 80, outerT, outerH, darkStoneMat);
   // South Curtain Wall with grand gatehouse portal centered at x=0
-  buildDoorwayWall('EW', 34.5, -40, 40, 0, 7.2, outerH, outerT);
+  buildDoorwayWall('EW', 34.5, -40, 40, 0, 8.2, outerH, outerT);
   // West Curtain Wall
   addSolidWall(-38.5, 0, outerT, 71, outerH, darkStoneMat);
   // East Curtain Wall with fortified doorway opening onto the East Causeway Bridge
-  buildDoorwayWall('NS', 38.5, -35.5, 35.5, 0, 5.2, outerH, outerT, {
+  buildDoorwayWall('NS', 38.5, -35.5, 35.5, 0, 6.0, outerH, outerT, {
     id: 'door_vault_bridge',
     label: 'Vault Bridge',
     mat: brassMat,
@@ -10376,39 +10765,39 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
   });
 
   // ══════════════════════════════════════════════════════════════════════
-  // INTERIOR 9-ROOM PARTITION WALLS & OPENABLE HINGED DOORS (1:1 BLUEPRINT)
+  // INTERIOR 9-ROOM PARTITION WALLS & ENLARGED HINGED DOORS (1:1 BLUEPRINT)
   // ══════════════════════════════════════════════════════════════════════
-  const wH = 7.4;
+  const wH = 8.6;
   const wT = 0.75;
 
   // Inner Central Ring (War Table Rotunda: x ∈ [-11, 11], z ∈ [-10, 10])
-  buildDoorwayWall('EW', -10, -11, 11, 0, 5.2, wH, wT); // North open archway to Throne Room
-  buildDoorwayWall('EW', 10, -11, 11, 0, 5.2, wH, wT);  // South open archway to Treasure Vault
-  buildDoorwayWall('NS', -11, -10, 10, 0, 4.4, wH, wT, { id: 'door_war_west', label: "Hunter's Lodge Corridor", openDir: -1 });
-  buildDoorwayWall('NS', 11, -10, 10, 0, 4.4, wH, wT, { id: 'door_war_east', label: 'Chapel Corridor', openDir: 1 });
+  buildDoorwayWall('EW', -10, -11, 11, 0, 5.8, wH, wT); // North open archway to Throne Room
+  buildDoorwayWall('EW', 10, -11, 11, 0, 5.8, wH, wT);  // South open archway to Grand Entry Hall
+  buildDoorwayWall('NS', -11, -10, 10, 0, 5.0, wH, wT, { id: 'door_war_west', label: "Hunter's Lodge Corridor", openDir: -1 });
+  buildDoorwayWall('NS', 11, -10, 10, 0, 5.0, wH, wT, { id: 'door_war_east', label: 'Chapel Corridor', openDir: 1 });
 
   // Outer Wing Dividing Walls along x = -16 and x = +16 (separating central halls from East/West wings)
   // West spine wall (z from -34 to +34) with doors to Arcane Sanctum (-18), Hunter's Lodge (0), Barracks (+18)
-  buildDoorwayWall('NS', -16, -33.5, -10, -18, 3.8, wH, wT, { id: 'door_sanctum', label: 'Arcane Sanctum', openDir: -1 });
-  buildDoorwayWall('NS', -16, -10, 10, 0, 4.2, wH, wT, { id: 'door_lodge', label: "Hunter's Lodge", openDir: -1 });
-  buildDoorwayWall('NS', -16, 10, 33.5, 18, 3.8, wH, wT, { id: 'door_barracks', label: 'Barracks', openDir: -1 });
+  buildDoorwayWall('NS', -16, -33.5, -10, -18, 4.6, wH, wT, { id: 'door_sanctum', label: 'Arcane Sanctum', openDir: -1 });
+  buildDoorwayWall('NS', -16, -10, 10, 0, 4.8, wH, wT, { id: 'door_lodge', label: "Hunter's Lodge", openDir: -1 });
+  buildDoorwayWall('NS', -16, 10, 33.5, 18, 4.6, wH, wT, { id: 'door_barracks', label: 'Barracks', openDir: -1 });
 
   // East spine wall (z from -34 to +34) with doors to Vizier's Study (-18), Chapel (0), Armory & Forge (+18)
-  buildDoorwayWall('NS', 16, -33.5, -10, -18, 3.8, wH, wT, { id: 'door_study', label: "Grand Vizier's Study", openDir: 1 });
-  buildDoorwayWall('NS', 16, -10, 10, 0, 4.2, wH, wT, { id: 'door_chapel', label: 'Chapel', openDir: 1 });
-  buildDoorwayWall('NS', 16, 10, 33.5, 18, 3.8, wH, wT, { id: 'door_armory', label: 'Armory & Forge', openDir: 1 });
+  buildDoorwayWall('NS', 16, -33.5, -10, -18, 4.6, wH, wT, { id: 'door_study', label: "Grand Vizier's Study", openDir: 1 });
+  buildDoorwayWall('NS', 16, -10, 10, 0, 4.8, wH, wT, { id: 'door_chapel', label: 'Chapel', openDir: 1 });
+  buildDoorwayWall('NS', 16, 10, 33.5, 18, 4.6, wH, wT, { id: 'door_armory', label: 'Armory & Forge', openDir: 1 });
 
   // Central North (Throne Room) & South (Grand Entry Hall) Entrance Doors
-  buildDoorwayWall('EW', -13, -16, 16, 0, 4.8, wH, wT, { id: 'door_throne', label: 'Throne Room', mat: darkWoodMat, openDir: 1 });
-  buildDoorwayWall('EW', 13, -16, 16, 0, 4.8, wH, wT, { id: 'door_entry', label: 'Grand Entry Hall', mat: brassMat, openDir: -1 });
+  buildDoorwayWall('EW', -13, -16, 16, 0, 5.4, wH, wT, { id: 'door_throne', label: 'Throne Room', mat: darkWoodMat, openDir: 1 });
+  buildDoorwayWall('EW', 13, -16, 16, 0, 5.4, wH, wT, { id: 'door_entry', label: 'Grand Entry Hall', mat: brassMat, openDir: -1 });
 
   // West Wing interior horizontal dividers: Sanctum | Lodge | Barracks
-  buildDoorwayWall('EW', -9.5, -37.5, -16, -26, 3.6, wH, wT, { id: 'door_sanctum_lodge', label: "Sanctum ↔ Lodge", openDir: 1 });
-  buildDoorwayWall('EW', 9.5, -37.5, -16, -26, 3.6, wH, wT, { id: 'door_lodge_barracks', label: 'Lodge ↔ Barracks', openDir: -1 });
+  buildDoorwayWall('EW', -9.5, -37.5, -16, -26, 4.4, wH, wT, { id: 'door_sanctum_lodge', label: "Sanctum ↔ Lodge", openDir: 1 });
+  buildDoorwayWall('EW', 9.5, -37.5, -16, -26, 4.4, wH, wT, { id: 'door_lodge_barracks', label: 'Lodge ↔ Barracks', openDir: -1 });
 
   // East Wing interior horizontal dividers: Study | Chapel | Armory
-  buildDoorwayWall('EW', -9.5, 16, 37.5, 26, 3.6, wH, wT, { id: 'door_study_chapel', label: 'Study ↔ Chapel', openDir: 1 });
-  buildDoorwayWall('EW', 9.5, 16, 37.5, 26, 3.6, wH, wT, { id: 'door_chapel_armory', label: 'Chapel ↔ Armory', openDir: -1 });
+  buildDoorwayWall('EW', -9.5, 16, 37.5, 26, 4.4, wH, wT, { id: 'door_study_chapel', label: 'Study ↔ Chapel', openDir: 1 });
+  buildDoorwayWall('EW', 9.5, 16, 37.5, 26, 4.4, wH, wT, { id: 'door_chapel_armory', label: 'Chapel ↔ Armory', openDir: -1 });
 
   // ══════════════════════════════════════════════════════════════════════
   // 1. CENTER ROTUNDA — WAR TABLE (0, 0) [Campaign & Skills]
@@ -10429,6 +10818,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
   const wtLight = new THREE.PointLight(0x88b4ff, 3.2, 24);
   wtLight.position.set(0, 3.6, 0);
   group.add(wtPlinth, wtRing, wtBase, wtFrame, wtDisc, wtLight);
+  wallColliders.push({ xMin: -3.55, xMax: 3.55, zMin: -3.55, zMax: 3.55 });
 
   // Miniature brass army pins across the glowing War Table map
   for (let p = 0; p < 6; p++) {
@@ -10445,12 +10835,17 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     [-7.8, 6.8],
     [7.8, 6.8],
   ].forEach(([cx, cz]) => {
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.68, 6.6, 10), stoneMat);
-    col.position.set(cx, 3.3, cz);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.68, wH, 10), stoneMat);
+    col.position.set(cx, wH / 2, cz);
     col.castShadow = true;
     group.add(col);
+    wallColliders.push({ xMin: cx - 0.68, xMax: cx + 0.68, zMin: cz - 0.68, zMax: cz + 0.68 });
     addBanner(cx * 0.88, 3.8, cz, cx < 0 ? Math.PI / 2 : -Math.PI / 2, 1.1, 2.8, indigoBannerMat);
   });
+  addPlanter(-6.2, -7.8, 0.92);
+  addPlanter(6.2, -7.8, 0.92);
+  addPlanter(-6.2, 7.8, 0.92);
+  addPlanter(6.2, 7.8, 0.92);
   addBrazier(-5.8, 0, 0xffb85e, 14, 1.8);
   addBrazier(5.8, 0, 0xffb85e, 14, 1.8);
   makeStationRing('station_war_table', 'Imperial War Table', 'Campaign & Skills', 'war_table', 0, 4.9, 0x6ea8ff, { radius: 1.75 });
@@ -10486,6 +10881,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     group.add(arm);
   });
   group.add(throneSeat, throneBase, throneBack, throneSpire);
+  wallColliders.push({ xMin: -2.0, xMax: 2.0, zMin: -31.2, zMax: -27.8 });
 
   // Tall Gothic stained-glass lancet windows flanking throne on north wall
   [-7.2, 0, 7.2].forEach((wx) => {
@@ -10520,21 +10916,24 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     group.add(tread);
   }
 
-  // Flanking stone colonnade pillars, purple-gold banners, and warm amber sconces
+  // Flanking stone colonnade pillars, purple-gold banners, potted cypresses, and warm amber sconces
   [-7.4, 7.4].forEach((px) => {
     [18.2, 26.8].forEach((pz) => {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.64, 6.2, 10), darkStoneMat);
-      col.position.set(px, 3.1, pz);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.64, wH, 10), darkStoneMat);
+      col.position.set(px, wH / 2, pz);
       col.castShadow = true;
       group.add(col);
+      wallColliders.push({ xMin: px - 0.65, xMax: px + 0.65, zMin: pz - 0.65, zMax: pz + 0.65 });
     });
+    addPlanter(px > 0 ? 5.6 : -5.6, 30.2, 1.0);
+    addPlanter(px > 0 ? 5.6 : -5.6, 15.8, 0.96);
     addBanner(px, 4.2, 32.6, Math.PI, 1.8, 4.8, indigoBannerMat);
     addBrazier(px * 0.72, 22.5, 0xffb85e, 18, 2.2);
   });
 
   // Gilded threshold arch framing the northern doorway into the War Table rotunda
-  const entryArch = new THREE.Mesh(new THREE.TorusGeometry(2.7, 0.34, 8, 22, Math.PI), brassMat);
-  entryArch.position.set(0, 2.1, 13.55);
+  const entryArch = new THREE.Mesh(new THREE.TorusGeometry(3.0, 0.34, 8, 22, Math.PI), brassMat);
+  entryArch.position.set(0, 2.5, 13.55);
   group.add(entryArch);
   const entryGlow = new THREE.PointLight(0xb08cff, 2.6, 22);
   entryGlow.position.set(0, 4.6, 22.5);
@@ -10596,7 +10995,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
   group.add(vaultGoldOverlay);
 
   // Octagonal Perimeter Battlement Walls (skip face 4 facing West toward East Causeway Bridge)
-  const vaultWallH = 9.4;
+  const vaultWallH = 9.8;
   for (let i = 0; i < 8; i++) {
     if (i === 4) continue; // West entrance open to bridge
     const angle = (i / 8) * Math.PI * 2;
@@ -10615,8 +11014,8 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     group.add(cap);
   }
   // West doorway lintel closing the bridge entrance cleanly up to vaultWallH so the dome rests flush
-  const westLintel = new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.8, 9.2), darkStoneMat);
-  westLintel.position.set(vaultCx - (vaultR - 0.6), vaultWallH - 1.9, vaultCz);
+  const westLintel = new THREE.Mesh(new THREE.BoxGeometry(1.5, vaultWallH - 5.5, 9.2), darkStoneMat);
+  westLintel.position.set(vaultCx - (vaultR - 0.6), 5.5 + (vaultWallH - 5.5) / 2, vaultCz);
   group.add(westLintel);
   // Clean AABB wall colliders enclosing North, South, and East sides of the Vault
   wallColliders.push({ xMin: vaultCx - 10.8, xMax: vaultCx + 11.4, zMin: -11.4, zMax: -9.8 });
@@ -10663,6 +11062,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     mound.scale.set(1.2, 0.55, 1.0);
     mound.position.set(gx, 0, gz);
     group.add(mound);
+    wallColliders.push({ xMin: gx - r * 0.85, xMax: gx + r * 0.85, zMin: gz - r * 0.75, zMax: gz + r * 0.75 });
   });
   [
     [vaultCx + 5.2, -6.8, -0.4],
@@ -10682,6 +11082,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     chest.position.set(cx, 0, cz);
     chest.rotation.y = ry;
     group.add(chest);
+    wallColliders.push({ xMin: cx - 0.85, xMax: cx + 0.85, zMin: cz - 0.78, zMax: cz + 0.78 });
   });
 
   // Twin Roaring Golden Braziers & Warm Radiant Vault Light
@@ -10716,8 +11117,9 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
   astroGroup.add(astroCore);
   group.add(astroGroup);
   animatedProps.push({ obj: astroGroup, kind: 'spin', phase: 0.5 });
+  wallColliders.push({ xMin: -27.2, xMax: -24.8, zMin: -21.7, zMax: -19.3 });
 
-  // Glowing Violet Crystal Pedestals + Packed Bookshelves
+  // Glowing Violet Crystal Pedestals + Packed Bookshelves + Sanctum Planters
   [
     [-33.5, -26.5],
     [-19.5, -26.5],
@@ -10730,7 +11132,9 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     const light = new THREE.PointLight(0xa65aff, 2.4, 14);
     light.position.set(ox, 2.4, oz);
     group.add(ped, orb, light);
+    wallColliders.push({ xMin: ox - 0.55, xMax: ox + 0.55, zMin: oz - 0.55, zMax: oz + 0.55 });
   });
+  addPlanter(-19.2, -13.2, 0.88);
   addBookshelf(-26, -32.4, 0, 5.4, 4.4);
   addBookshelf(-36.4, -20, Math.PI / 2, 5.2, 4.4);
   const sanctumLight = new THREE.PointLight(0x9b59ff, 3.8, 22);
@@ -10750,6 +11154,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     group.add(leg);
   });
   group.add(lodgeTable);
+  wallColliders.push({ xMin: -27.25, xMax: -22.75, zMin: -1.65, zMax: 0.65 });
   const peltRug = new THREE.Mesh(new THREE.CircleGeometry(3.6, 10), new THREE.MeshStandardMaterial({ color: 0x4d3426, roughness: 0.96 }));
   peltRug.rotation.x = -Math.PI / 2;
   peltRug.scale.set(1.25, 0.88, 1);
@@ -10796,9 +11201,16 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
       blanket.position.set(bx, 0.56, bz + 0.35);
       const pillow = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.2, 0.52), pillowMat);
       pillow.position.set(bx, 0.58, bz - 0.92);
+      const chestZ = bz > 20 ? bz - 1.9 : bz + 1.9;
       const chest = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.52, 0.58), darkWoodMat);
-      chest.position.set(bx, 0.26, bz > 20 ? bz - 1.9 : bz + 1.9);
+      chest.position.set(bx, 0.26, chestZ);
       group.add(frame, blanket, pillow, chest);
+      wallColliders.push({
+        xMin: bx - 0.8,
+        xMax: bx + 0.8,
+        zMin: Math.min(bz - 1.45, chestZ - 0.35),
+        zMax: Math.max(bz + 1.45, chestZ + 0.35),
+      });
     });
   });
   addBanner(-36.9, 3.8, 18, Math.PI / 2, 1.5, 4.0, indigoBannerMat);
@@ -10833,6 +11245,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
   const chair = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.8, 1.0), crimsonCarpetMat);
   chair.position.set(26, 0.9, -23.0);
   group.add(desk, globeStand, globe, chair);
+  wallColliders.push({ xMin: 24.0, xMax: 28.0, zMin: -23.6, zMax: -20.6 });
   addBookshelf(26, -32.4, 0, 5.8, 4.6);
   addBookshelf(36.4, -20, -Math.PI / 2, 5.4, 4.6);
   addBookshelf(20.0, -32.4, 0, 3.8, 4.4);
@@ -10859,14 +11272,18 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
       const pew = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.95, 0.65), darkWoodMat);
       pew.position.set(px, 0.48, pz);
       group.add(pew);
+      wallColliders.push({ xMin: px - 1.35, xMax: px + 1.35, zMin: pz - 0.38, zMax: pz + 0.38 });
     });
   });
+  addPlanter(18.6, -7.6, 0.86);
+  addPlanter(18.6, 7.6, 0.86);
   // Sacred Stone Altar + Golden Chalice tucked in north alcove clear of the bridge aisle
   const altar = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.35, 1.8), stoneMat);
   altar.position.set(29.0, 0.675, -7.2);
   const chalice = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.16, 0.56, 8), goldCoinMat);
   chalice.position.set(29.0, 1.63, -7.2);
   group.add(altar, chalice);
+  wallColliders.push({ xMin: 27.2, xMax: 30.8, zMin: -8.2, zMax: -6.2 });
   addBrazier(34.2, -3.6, 0xffc864, 16, 2.2);
   addBrazier(34.2, 3.6, 0xffc864, 16, 2.2);
   const chapelLight = new THREE.PointLight(0x88b0ff, 3.4, 24);
@@ -10894,6 +11311,9 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
   tWater.rotation.x = -Math.PI / 2;
   tWater.position.set(30.4, 0.74, 22.8);
   group.add(hearth, hood, forgeCoal, anvilStump, anvil, trough, tWater);
+  wallColliders.push({ xMin: 33.4, xMax: 37.0, zMin: 15.8, zMax: 20.2 });
+  wallColliders.push({ xMin: 26.1, xMax: 27.9, zMin: 17.1, zMax: 18.9 });
+  wallColliders.push({ xMin: 29.2, xMax: 31.6, zMin: 22.1, zMax: 23.5 });
   flames.push(forgeCoal);
   addWeaponRack(25.0, 31.8, 0);
   addWeaponRack(30.5, 31.8, 0);
@@ -10964,7 +11384,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
       role: 'commander',
       idleKind: 'read_tome',
       color: 0xc8a86b,
-      wp: [{ x: 22.8, z: -18.5 }, { x: 29.2, z: -18.5 }, { x: 26.0, z: -24.8 }],
+      wp: [{ x: 22.6, z: -18.5 }, { x: 29.4, z: -18.5 }, { x: 22.8, z: -24.5 }],
     },
     {
       id: 'royal_magister',
@@ -11082,16 +11502,16 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     }
   };
 
-  // Main Keep 9 Rooms + Grand Entry Roofs — seated flush onto interior partition walls (wH = 7.4)
-  addRoomCeiling(0, 0, 22.8, 20.6, 7.4, 0x201c33, 0x3b3152, true);         // War Table Rotunda
-  addRoomCeiling(0, -23.5, 32.0, 21.5, 7.4, 0x291a2e, 0x452d3f, true);     // Throne Room
-  addRoomCeiling(0, 23.5, 32.0, 21.5, 7.4, 0x231d30, 0x382d46, true);      // Grand Entry Hall
-  addRoomCeiling(-27.2, -21.8, 22.4, 24.4, 7.4, 0x2c1e48, 0x47336e, true); // Arcane Sanctum
-  addRoomCeiling(-27.2, 0, 22.4, 19.6, 7.4, 0x342419, 0x4f3624, true);     // Hunter's Lodge
-  addRoomCeiling(-27.2, 21.8, 22.4, 24.4, 7.4, 0x232530, 0x393c4d, false); // Barracks
-  addRoomCeiling(27.2, -21.8, 22.4, 24.4, 7.4, 0x30241b, 0x4a3828, true);  // Grand Vizier's Study
-  addRoomCeiling(27.2, 0, 22.4, 19.6, 7.4, 0x1d233d, 0x35426b, true);      // Chapel
-  addRoomCeiling(27.2, 21.8, 22.4, 24.4, 7.4, 0x291b18, 0x3f2922, false);  // Armory & Forge
+  // Main Keep 9 Rooms + Grand Entry Roofs — seated flush onto interior partition walls (wH = 8.6)
+  addRoomCeiling(0, 0, 22.8, 20.6, wH, 0x201c33, 0x3b3152, true);         // War Table Rotunda
+  addRoomCeiling(0, -23.5, 32.0, 21.5, wH, 0x291a2e, 0x452d3f, true);     // Throne Room
+  addRoomCeiling(0, 23.5, 32.0, 21.5, wH, 0x231d30, 0x382d46, true);      // Grand Entry Hall
+  addRoomCeiling(-27.2, -21.8, 22.4, 24.4, wH, 0x2c1e48, 0x47336e, true); // Arcane Sanctum
+  addRoomCeiling(-27.2, 0, 22.4, 19.6, wH, 0x342419, 0x4f3624, true);     // Hunter's Lodge
+  addRoomCeiling(-27.2, 21.8, 22.4, 24.4, wH, 0x232530, 0x393c4d, false); // Barracks
+  addRoomCeiling(27.2, -21.8, 22.4, 24.4, wH, 0x30241b, 0x4a3828, true);  // Grand Vizier's Study
+  addRoomCeiling(27.2, 0, 22.4, 19.6, wH, 0x1d233d, 0x35426b, true);      // Chapel
+  addRoomCeiling(27.2, 21.8, 22.4, 24.4, wH, 0x291b18, 0x3f2922, false);  // Armory & Forge
 
   // Detached East Octagonal Treasure Vault stone cornice collar + gilded dome seated flush on vaultWallH (9.4)
   const vaultCollar = new THREE.Mesh(

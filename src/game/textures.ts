@@ -46,43 +46,63 @@ export function createStoneFloorTexture(
       const x = c * colW + offset;
       const hash = Math.sin(r * 19.7 + c * 11.3) * 0.5 + 0.5;
 
-      // Albedo stone slab with inner highlight bevel
+      // Dark mortar groove & warm chisel rim
+      ctx.fillStyle = 'rgba(4,3,7,0.88)';
+      ctx.fillRect(x, y, colW, 4);
+      ctx.fillRect(x, y, 4, rowH);
+
+      // Albedo stone slab with inner highlight bevel & mineral speckling
       ctx.fillStyle = hash > 0.52 ? accentColor : baseColor;
-      ctx.globalAlpha = 0.78 + hash * 0.22;
+      ctx.globalAlpha = 0.82 + hash * 0.18;
       ctx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
 
-      ctx.strokeStyle = 'rgba(255,248,232,0.11)';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = 'rgba(255,248,232,0.16)';
+      ctx.lineWidth = 2.4;
       ctx.globalAlpha = 1;
       ctx.strokeRect(x + 4, y + 4, colW - 8, rowH - 8);
 
-      // Subtle inner darkness variance
-      ctx.fillStyle = 'rgba(0,0,0,0.28)';
-      ctx.fillRect(x + 6, y + rowH - 10, colW - 12, 5);
+      // Chiseled edge shadow & mortar dirt gradient
+      ctx.fillStyle = 'rgba(0,0,0,0.36)';
+      ctx.fillRect(x + 5, y + rowH - 11, colW - 10, 6);
+      ctx.fillRect(x + colW - 9, y + 5, 4, rowH - 10);
 
-      // Bump slab
-      const bVal = Math.round(135 + hash * 90);
+      // Chipped stone corner notches
+      if (hash > 0.62) {
+        ctx.fillStyle = 'rgba(12,10,16,0.55)';
+        ctx.beginPath();
+        ctx.moveTo(x + 3, y + 3);
+        ctx.lineTo(x + 15, y + 3);
+        ctx.lineTo(x + 3, y + 14);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Bump slab with deep recessed mortar
+      bCtx.fillStyle = '#0d0d0d';
+      bCtx.fillRect(x, y, colW, 3);
+      bCtx.fillRect(x, y, 3, rowH);
+      const bVal = Math.round(138 + hash * 96);
       bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
       bCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
-      bCtx.strokeStyle = 'rgb(240,240,240)';
-      bCtx.lineWidth = 2.4;
+      bCtx.strokeStyle = 'rgb(248,248,248)';
+      bCtx.lineWidth = 2.6;
       bCtx.strokeRect(x + 5, y + 5, colW - 10, rowH - 10);
 
       // Roughness slab (damp reflective spots glint under firelight)
-      const rVal = hash > 0.68 ? 58 : Math.round(160 + hash * 72);
+      const rVal = hash > 0.68 ? 48 : Math.round(154 + hash * 78);
       rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
       rCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
     }
   }
 
   // Wet dark puddles across flagstones for realistic specular sheen
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     const px = Math.random() * size;
     const py = Math.random() * size;
-    const rad = 42 + Math.random() * 76;
+    const rad = 42 + Math.random() * 78;
     const rg = rCtx.createRadialGradient(px, py, 6, px, py, rad);
-    rg.addColorStop(0, 'rgba(20,20,20,0.92)');
-    rg.addColorStop(0.6, 'rgba(54,54,54,0.62)');
+    rg.addColorStop(0, 'rgba(16,16,16,0.95)');
+    rg.addColorStop(0.6, 'rgba(52,52,52,0.68)');
     rg.addColorStop(1, 'rgba(200,200,200,0)');
     rCtx.fillStyle = rg;
     rCtx.beginPath();
@@ -90,7 +110,7 @@ export function createStoneFloorTexture(
     rCtx.fill();
 
     const ag = ctx.createRadialGradient(px, py, 6, px, py, rad);
-    ag.addColorStop(0, 'rgba(6,5,10,0.42)');
+    ag.addColorStop(0, 'rgba(6,5,10,0.48)');
     ag.addColorStop(1, 'rgba(6,5,10,0)');
     ctx.fillStyle = ag;
     ctx.beginPath();
@@ -98,14 +118,14 @@ export function createStoneFloorTexture(
     ctx.fill();
   }
 
-  // Surface grit & weathering
-  for (let i = 0; i < 6800; i++) {
+  // Surface grit, mineral quartz flecks & weathering
+  for (let i = 0; i < 8200; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const w = 1 + Math.random() * 2.4;
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,248,235,0.05)' : 'rgba(0,0,0,0.28)';
+    const w = 1 + Math.random() * 2.5;
+    ctx.fillStyle = Math.random() > 0.48 ? 'rgba(255,248,235,0.065)' : 'rgba(0,0,0,0.32)';
     ctx.fillRect(x, y, w, w);
-    bCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.28)';
+    bCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.32)';
     bCtx.fillRect(x, y, w, w);
   }
 
@@ -181,22 +201,34 @@ export function createGothicStoneWallTexture(maxAnisotropy: number): StoneFloorT
       const x = col * colW + off;
       const y = row * rowH;
       const h = Math.sin(row * 17.3 + col * 29.7) * 0.5 + 0.5;
-      const shade = Math.round(28 + h * 30);
-      ctx.fillStyle = `rgb(${shade + 2}, ${shade}, ${shade + 6})`;
+      const shade = Math.round(30 + h * 34);
+      ctx.fillStyle = `rgb(${shade + 4}, ${shade + 1}, ${shade + 9})`;
       ctx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
-      ctx.fillStyle = 'rgba(255,244,222,0.065)';
+      // Ashlar chisel bevel + warm rim light
+      ctx.fillStyle = 'rgba(255,244,222,0.095)';
       ctx.fillRect(x + 3, y + 3, colW - 6, 4);
-      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.fillRect(x + 3, y + 3, 3, rowH - 6);
+      ctx.fillStyle = 'rgba(0,0,0,0.48)';
       ctx.fillRect(x + 3, y + rowH - 7, colW - 6, 4);
+      ctx.fillRect(x + colW - 7, y + 3, 4, rowH - 6);
+      // Chisel striations across ashlar face
+      ctx.strokeStyle = 'rgba(255,250,240,0.045)';
+      ctx.lineWidth = 1;
+      for (let st = 10; st < colW - 12; st += 14) {
+        ctx.beginPath();
+        ctx.moveTo(x + st, y + 8);
+        ctx.lineTo(x + st + 5, y + rowH - 9);
+        ctx.stroke();
+      }
 
-      const bv = Math.round(108 + h * 116);
+      const bv = Math.round(104 + h * 124);
       bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
       bCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
-      bCtx.strokeStyle = '#f2f2f2';
-      bCtx.lineWidth = 2.0;
+      bCtx.strokeStyle = '#f6f6f6';
+      bCtx.lineWidth = 2.2;
       bCtx.strokeRect(x + 5, y + 5, colW - 10, rowH - 10);
 
-      const rv = Math.round(132 + h * 92);
+      const rv = Math.round(126 + h * 96);
       rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
       rCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
     }
@@ -310,21 +342,41 @@ export function createForgedMetalTexture(maxAnisotropy: number): {
   rCtx.fillStyle = '#5c5c5c';
   rCtx.fillRect(0, 0, size, size);
 
+  // Folded Damascus steel ripples & hammer-peen patina
+  for (let i = 0; i < 42; i++) {
+    const y = (i / 42) * size;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(195,190,210,0.05)' : 'rgba(10,8,14,0.16)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(size * 0.33, y + Math.sin(i) * 9, size * 0.66, y - Math.cos(i) * 9, size, y);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 160; i++) {
+    const hx = Math.random() * size;
+    const hy = Math.random() * size;
+    const hr = 2 + Math.random() * 5;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(210,205,222,0.045)' : 'rgba(6,5,10,0.12)';
+    ctx.beginPath();
+    ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   // Brushed scratches & battle wear
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 820; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const len = 8 + Math.random() * 34;
-    const ang = (Math.random() - 0.5) * 0.5;
+    const len = 8 + Math.random() * 38;
+    const ang = (Math.random() - 0.5) * 0.6;
     ctx.strokeStyle =
-      Math.random() > 0.65 ? 'rgba(180,175,190,0.08)' : 'rgba(8,6,10,0.18)';
-    ctx.lineWidth = Math.random() > 0.85 ? 1.5 : 0.7;
+      Math.random() > 0.62 ? 'rgba(205,200,218,0.11)' : 'rgba(8,6,10,0.22)';
+    ctx.lineWidth = Math.random() > 0.85 ? 1.6 : 0.75;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
     ctx.stroke();
 
-    rCtx.strokeStyle = Math.random() > 0.5 ? 'rgba(200,200,200,0.15)' : 'rgba(40,40,40,0.2)';
+    rCtx.strokeStyle = Math.random() > 0.48 ? 'rgba(215,215,215,0.18)' : 'rgba(32,32,32,0.24)';
     rCtx.beginPath();
     rCtx.moveTo(x, y);
     rCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
@@ -674,25 +726,37 @@ export function createDarkOakTexture(maxAnisotropy: number): StoneFloorTextureSe
     rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
     rCtx.fillRect(0, y + 2, s, ph - 4);
 
-    // Fine wood grain fibers
-    for (let g = 0; g < 16; g++) {
+    // Fine wood grain fibers + chamfered plank highlight
+    ctx.fillStyle = 'rgba(210,165,120,0.08)';
+    ctx.fillRect(0, y + 2, s, 2.5);
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(0, y + ph - 5, s, 3);
+    for (let g = 0; g < 22; g++) {
       const gy = y + 4 + Math.random() * (ph - 8);
-      ctx.strokeStyle = g % 2 === 0 ? 'rgba(18,10,6,0.38)' : 'rgba(125,92,62,0.16)';
-      ctx.lineWidth = 0.8 + Math.random();
+      ctx.strokeStyle = g % 2 === 0 ? 'rgba(18,10,6,0.42)' : 'rgba(145,108,74,0.2)';
+      ctx.lineWidth = 0.8 + Math.random() * 1.1;
       ctx.beginPath();
       ctx.moveTo(0, gy);
-      ctx.bezierCurveTo(s * 0.33, gy + (Math.random() - 0.5) * 4, s * 0.66, gy + (Math.random() - 0.5) * 4, s, gy);
+      ctx.bezierCurveTo(s * 0.33, gy + (Math.random() - 0.5) * 5, s * 0.66, gy + (Math.random() - 0.5) * 5, s, gy);
       ctx.stroke();
     }
+    // Natural oval timber knot
+    const kx = 48 + ((p * 83) % (s - 96));
+    const ky = y + ph * (0.35 + (p % 2) * 0.28);
+    ctx.strokeStyle = 'rgba(18,11,7,0.52)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(kx, ky, 10, 4.5, 0.08, 0, Math.PI * 2);
+    ctx.stroke();
 
     // Iron nails at plank ends
-    ctx.fillStyle = '#1d1b1f';
-    bCtx.fillStyle = '#f0f0f0';
+    ctx.fillStyle = '#18161b';
+    bCtx.fillStyle = '#f4f4f4';
     for (const nx of [10, s - 10]) {
-      ctx.beginPath(); ctx.arc(nx, y + ph * 0.35, 2.2, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(nx, y + ph * 0.72, 2.2, 0, Math.PI * 2); ctx.fill();
-      bCtx.beginPath(); bCtx.arc(nx, y + ph * 0.35, 2.2, 0, Math.PI * 2); bCtx.fill();
-      bCtx.beginPath(); bCtx.arc(nx, y + ph * 0.72, 2.2, 0, Math.PI * 2); bCtx.fill();
+      ctx.beginPath(); ctx.arc(nx, y + ph * 0.35, 2.4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(nx, y + ph * 0.72, 2.4, 0, Math.PI * 2); ctx.fill();
+      bCtx.beginPath(); bCtx.arc(nx, y + ph * 0.35, 2.4, 0, Math.PI * 2); bCtx.fill();
+      bCtx.beginPath(); bCtx.arc(nx, y + ph * 0.72, 2.4, 0, Math.PI * 2); bCtx.fill();
     }
   }
 
@@ -1282,46 +1346,51 @@ export function createEngravedArmorTexture(
   bCtx.fillStyle = '#909090'; bCtx.fillRect(0, 0, s, s);
   rCtx.fillStyle = '#4a4a4a'; rCtx.fillRect(0, 0, s, s);
 
-  // Subtle hammered steel micro-noise & battle scratches
-  for (let i = 0; i < 480; i++) {
+  // Subtle hammered steel micro-noise, Damascus bands & battle scratches
+  for (let i = 0; i < 620; i++) {
     const px = Math.random() * s;
     const py = Math.random() * s;
     const rad = 2 + Math.random() * 14;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.08)';
     ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+    bCtx.fillStyle = i % 2 === 0 ? 'rgba(220,220,220,0.06)' : 'rgba(30,30,30,0.06)';
+    bCtx.beginPath(); bCtx.arc(px, py, rad, 0, Math.PI * 2); bCtx.fill();
   }
-  for (let i = 0; i < 95; i++) {
+  for (let i = 0; i < 130; i++) {
     const sx = Math.random() * s;
     const sy = Math.random() * s;
     const ang = (Math.random() - 0.5) * 2.4;
-    const len = 18 + Math.random() * 68;
-    ctx.strokeStyle = 'rgba(215,212,230,0.16)';
-    ctx.lineWidth = 0.8;
+    const len = 18 + Math.random() * 72;
+    ctx.strokeStyle = 'rgba(225,220,238,0.2)';
+    ctx.lineWidth = 0.85;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len); ctx.stroke();
-    rCtx.strokeStyle = '#242424';
+    rCtx.strokeStyle = '#1e1e1e';
     rCtx.beginPath(); rCtx.moveTo(sx, sy); rCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len); rCtx.stroke();
-    bCtx.strokeStyle = '#555555';
+    bCtx.strokeStyle = '#4e4e4e';
     bCtx.beginPath(); bCtx.moveTo(sx, sy); bCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len); bCtx.stroke();
   }
 
   // Embossed gothic plate seams & ornamental filigree scrolls
   ctx.strokeStyle = trimHex;
-  ctx.lineWidth = 4;
-  ctx.globalAlpha = 0.36;
+  ctx.lineWidth = 4.5;
+  ctx.globalAlpha = 0.44;
   for (let row = 0; row < 4; row++) {
     const y = (row + 0.5) * (s / 4);
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
-    bCtx.strokeStyle = '#d8d8d8'; bCtx.lineWidth = 5;
+    bCtx.strokeStyle = '#e6e6e6'; bCtx.lineWidth = 5.5;
     bCtx.beginPath(); bCtx.moveTo(0, y); bCtx.lineTo(s, y); bCtx.stroke();
     for (let col = 0; col < 4; col++) {
       const x = (col + 0.5) * (s / 4);
-      // Pointed gothic filigree diamond emblem
+      // Pointed gothic filigree diamond emblem + inner quatrefoil
       ctx.beginPath();
       ctx.moveTo(x, y - 34);
       ctx.quadraticCurveTo(x + 28, y, x, y + 34);
       ctx.quadraticCurveTo(x - 28, y, x, y - 34);
       ctx.stroke();
-      bCtx.strokeStyle = '#efefef'; bCtx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, 8.5, 0, Math.PI * 2);
+      ctx.stroke();
+      bCtx.strokeStyle = '#f5f5f5'; bCtx.lineWidth = 3.2;
       bCtx.beginPath();
       bCtx.moveTo(x, y - 34);
       bCtx.quadraticCurveTo(x + 28, y, x, y + 34);
@@ -1330,9 +1399,9 @@ export function createEngravedArmorTexture(
       // Forged iron rivets
       [x - 42, x + 42].forEach((rx) => {
         ctx.fillStyle = trimHex;
-        ctx.beginPath(); ctx.arc(rx, y + 10, 4.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(rx, y + 10, 4.5, 0, Math.PI * 2); ctx.fill();
         bCtx.fillStyle = '#ffffff';
-        bCtx.beginPath(); bCtx.arc(rx, y + 10, 4.5, 0, Math.PI * 2); bCtx.fill();
+        bCtx.beginPath(); bCtx.arc(rx, y + 10, 4.8, 0, Math.PI * 2); bCtx.fill();
       });
     }
   }

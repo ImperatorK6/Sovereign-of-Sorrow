@@ -6,6 +6,7 @@ interface BastionMapProps {
   hud: HudSnapshot;
   isOpen: boolean;
   onToggleOpen: () => void;
+  hideMinimap?: boolean;
 }
 
 interface RoomDef {
@@ -366,32 +367,39 @@ const BastionSvg: React.FC<{
   );
 };
 
-export const BastionMap: React.FC<BastionMapProps> = ({ hud, isOpen, onToggleOpen }) => {
+export const BastionMap: React.FC<BastionMapProps> = ({
+  hud,
+  isOpen,
+  onToggleOpen,
+  hideMinimap = false,
+}) => {
   const chamber = getCurrentChamberName(hud.playerX, hud.playerZ);
 
   return (
     <>
       {/* Compact in-game minimap card */}
-      <button
-        onClick={onToggleOpen}
-        title="Expand The Bastion Map [M]"
-        className="pointer-events-auto w-[164px] bg-[#0c0a16]/92 border border-[#c8a86b]/55 hover:border-[#f0d28d] p-1.5 text-left transition-colors cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.85)]"
-      >
-        <div className="flex items-center justify-between px-0.5 mb-1">
-          <span className="text-[8.5px] font-mono tracking-[0.16em] uppercase text-[#e8c675]">
-            {chamber}
-          </span>
-          <span className="text-[8.5px] font-mono text-[#a692c8]">[M]</span>
-        </div>
-        <div className="w-full h-[94px] bg-[#08070f] border border-[#8b5cf6]/30 overflow-hidden">
-          <BastionSvg
-            playerX={hud.playerX}
-            playerZ={hud.playerZ}
-            playerYaw={hud.playerYaw}
-            compact
-          />
-        </div>
-      </button>
+      {!hideMinimap && (
+        <button
+          onClick={onToggleOpen}
+          title="Expand The Bastion Map [M]"
+          className="pointer-events-auto w-[164px] bg-[#0c0a16]/92 border border-[#c8a86b]/55 hover:border-[#f0d28d] p-1.5 text-left transition-colors cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.85)]"
+        >
+          <div className="flex items-center justify-between px-0.5 mb-1">
+            <span className="text-[8.5px] font-mono tracking-[0.16em] uppercase text-[#e8c675]">
+              {chamber}
+            </span>
+            <span className="text-[8.5px] font-mono text-[#a692c8]">[M]</span>
+          </div>
+          <div className="w-full h-[94px] bg-[#08070f] border border-[#8b5cf6]/30 overflow-hidden">
+            <BastionSvg
+              playerX={hud.playerX}
+              playerZ={hud.playerZ}
+              playerYaw={hud.playerYaw}
+              compact
+            />
+          </div>
+        </button>
+      )}
 
       {/* Full expanded in-game floor plan modal */}
       {isOpen && (
