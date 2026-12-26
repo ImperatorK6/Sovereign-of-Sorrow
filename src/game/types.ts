@@ -1,6 +1,7 @@
 export type GameMode =
   | 'title'
   | 'playing'
+  | 'paused'
   | 'fortress'
   | 'court'
   | 'victory'
@@ -385,6 +386,7 @@ export interface PlayerSave {
   conqueredRegions: RegionId[];
   fragments: string[];
   unlockedEndings: EndingId[];
+  unlockedChronicles?: string[];
   selectedRegion: RegionId;
   lastSanctuary?: {
     regionId: RegionId;
@@ -459,7 +461,10 @@ export type ZoneTrapKind =
   | 'flame_grate'
   | 'spike_plate'
   | 'spore_vent'
-  | 'crumbling_pillar';
+  | 'crumbling_pillar'
+  | 'vine_snare'
+  | 'water_pool'
+  | 'flame_fissure';
 
 export interface ZoneTrapSpec {
   id: string;
@@ -697,6 +702,14 @@ export interface HudSnapshot {
   tacticLabel?: string;
   alliesAlive?: number;
   allyVeydranHpPct?: number;
+  alliedUnits?: Array<{
+    id: string;
+    name: string;
+    role: 'veydran' | 'commander' | 'mage' | 'vanguard' | 'halberd' | 'arbalest';
+    hp: number;
+    maxHp: number;
+    alive: boolean;
+  }>;
   chestsOpenedInZone?: number;
   chestsTotalInZone?: number;
   trapsActiveInZone?: number;

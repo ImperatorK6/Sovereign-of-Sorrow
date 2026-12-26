@@ -1,16 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Swords, Crown, Lock, Check, ArrowUpRight, RotateCcw } from 'lucide-react';
 import {
+  ARMY_TACTICS,
   ASSETS,
   BESTIARY_LORE,
   computeDerivedStats,
+  CRAFTING_MATERIALS,
+  DEFAULT_TACTICS,
   DEMON_KING_LORE,
   ENDINGS,
   getActNumber,
+  getMaterialDef,
   getRegionById,
   getRetainerSkillCost,
   getRetainerUpgradeCost,
+  getWeaponCraftMaterials,
   getWeaponStrengths,
+  getWeaponUpgradeMaterials,
   isRegionUnlocked,
   KINGDOM_LORE,
   REGIONS,
@@ -21,7 +27,10 @@ import {
   xpForLevel,
 } from '../game/data';
 import {
+  ArmyTacticConfig,
+  ArmyTacticDoctrine,
   AttributeKey,
+  MaterialId,
   PlayerSave,
   RegionId,
   RetainerId,
@@ -45,12 +54,51 @@ import {
 } from './SevenKingdomsMap';
 
 type CourtTab = 'campaign' | 'court' | 'skills' | 'armory' | 'codex';
+export type CourtRoomSection = 'all' | 'war_table' | 'throne_room' | 'armory' | 'library';
+
+const ROOM_META: Record<CourtRoomSection, { title: string; tabs: CourtTab[]; defaultTab: CourtTab }> = {
+  all: {
+    title: 'Sovereign of Sorrow',
+    tabs: ['campaign', 'court', 'skills', 'armory', 'codex'],
+    defaultTab: 'campaign',
+  },
+  war_table: {
+    title: 'War Table',
+    tabs: ['campaign', 'skills'],
+    defaultTab: 'campaign',
+  },
+  throne_room: {
+    title: 'Throne Room · Royal Court',
+    tabs: ['court'],
+    defaultTab: 'court',
+  },
+  armory: {
+    title: 'Royal Armory',
+    tabs: ['armory'],
+    defaultTab: 'armory',
+  },
+  library: {
+    title: 'Grand Library · Codex',
+    tabs: ['codex'],
+    defaultTab: 'codex',
+  },
+};
+
+const TAB_LABELS: Record<CourtTab, string> = {
+  campaign: 'Campaign',
+  court: 'Royal Court',
+  skills: 'Skills',
+  armory: 'Armory',
+  codex: 'Codex',
+};
 
 interface RoyalCourtProps {
   save: PlayerSave;
+  lockedSection?: CourtRoomSection;
   onUpdateSave: (updater: (prev: PlayerSave) => PlayerSave) => void;
   onStartBattle: (regionId: RegionId) => void;
   onResumeBattle?: () => void;
+  onEnterFortress?: () => void;
   canResume?: boolean;
   onResetSave: () => void;
   onOpenChronicle?: () => void;
@@ -58,14 +106,23 @@ interface RoyalCourtProps {
 
 export const RoyalCourt: React.FC<RoyalCourtProps> = ({
   save,
+  lockedSection = 'war_table',
   onUpdateSave,
   onStartBattle,
   onResumeBattle,
+  onEnterFortress,
   canResume,
   onResetSave,
   onOpenChronicle,
 }) => {
-  const [tab, setTab] = useState<CourtTab>('campaign');
+  const roomConfig = ROOM_META[lockedSection] ?? ROOM_META.war_table;
+  const [tab, setTab] = useState<CourtTab>(roomConfig.defaultTab);
+
+  useEffect(() => {
+    const cfg = ROOM_META[lockedSection] ?? ROOM_META.war_table;
+    setTab((prev) => (cfg.tabs.includes(prev) ? prev : cfg.defaultTab));
+  }, [lockedSection]);
+
   const [selectedRetainer, setSelectedRetainer] = useState<RetainerId>('first_knight');
   const [selectedWeaponId, setSelectedWeaponId] = useState<WeaponId>(save.weapon);
   const [selectedTerritoryId, setSelectedTerritoryId] = useState<TerritorySelectionId>(save.selectedRegion);
@@ -129,16 +186,36 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
     });
   };
 
+  const hasMaterials = (reqs: Partial<Record<MaterialId, number>>) => {
+    const owned = save.materials ?? {};
+    return Object.entries(reqs).every(([id, qty]) => (owned[id as MaterialId] ?? 0) >= (qty ?? 0));
+  };
+
+  const activeWeaponCraftMats = getWeaponCraftMaterials(activeWeapon);
+  const activeWeaponUpgMats = getWeaponUpgradeMaterials(activeWeapon, activeWeaponRank + 1);
+
   const handleWeaponAction = (id: WeaponId, cost: number) => {
+    const wDef = WEAPONS.find((w) => w.id === id);
+    if (!wDef) return;
     onUpdateSave((prev) => {
       const owned = prev.unlockedWeapons.includes(id);
       if (owned) {
         return { ...prev, weapon: id };
       }
-      if (prev.essence < cost) return prev;
+      const reqs = getWeaponCraftMaterials(wDef);
+      const inv = prev.materials ?? {};
+      const canAffordMats = Object.entries(reqs).every(
+        ([k, v]) => (inv[k as MaterialId] ?? 0) >= (v ?? 0),
+      );
+      if (prev.essence < cost || !canAffordMats) return prev;
+      const nextMats = { ...inv };
+      for (const [k, v] of Object.entries(reqs)) {
+        nextMats[k as MaterialId] = Math.max(0, (nextMats[k as MaterialId] ?? 0) - (v ?? 0));
+      }
       return {
         ...prev,
         essence: prev.essence - cost,
+        materials: nextMats,
         weapon: id,
         unlockedWeapons: [...prev.unlockedWeapons, id],
         weaponUpgrades: { ...prev.weaponUpgrades, [id]: 0 },
@@ -147,20 +224,43 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
   };
 
   const upgradeWeapon = (id: WeaponId) => {
+    const wDef = WEAPONS.find((w) => w.id === id);
+    if (!wDef) return;
     onUpdateSave((prev) => {
       const rank = prev.weaponUpgrades[id] || 0;
       if (rank >= 5) return prev;
       const cost = 90 + rank * 75;
-      if (prev.essence < cost) return prev;
+      const reqs = getWeaponUpgradeMaterials(wDef, rank + 1);
+      const inv = prev.materials ?? {};
+      const canAffordMats = Object.entries(reqs).every(
+        ([k, v]) => (inv[k as MaterialId] ?? 0) >= (v ?? 0),
+      );
+      if (prev.essence < cost || !canAffordMats) return prev;
+      const nextMats = { ...inv };
+      for (const [k, v] of Object.entries(reqs)) {
+        nextMats[k as MaterialId] = Math.max(0, (nextMats[k as MaterialId] ?? 0) - (v ?? 0));
+      }
       return {
         ...prev,
         essence: prev.essence - cost,
+        materials: nextMats,
         weaponUpgrades: {
           ...prev.weaponUpgrades,
           [id]: rank + 1,
         },
       };
     });
+  };
+
+  const updateTactic = (patch: Partial<NonNullable<PlayerSave['tactics']>>) => {
+    onUpdateSave((prev) => ({
+      ...prev,
+      tactics: {
+        ...DEFAULT_TACTICS,
+        ...(prev.tactics ?? {}),
+        ...patch,
+      },
+    }));
   };
 
   const branches: { key: SkillBranch; label: string; color: string }[] = [
@@ -180,49 +280,43 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
       />
       <div className="fixed inset-0 bg-gradient-to-b from-[#09080c]/92 via-[#09080c]/80 to-[#09080c]/96 pointer-events-none" />
 
-      {/* Top Bar Contract: [Brand] — [5 single-line nav tabs] — [1 primary action] */}
+      {/* Top Bar Contract: [Room Title] — [Scoped nav tabs for active Bastion room] — [Action] */}
       <header className="relative z-10 flex items-center justify-between gap-8 px-6 py-4 border-b border-[#c8a86b]/18">
         <span className="font-display text-lg font-semibold tracking-wide text-[#ece6dc] whitespace-nowrap shrink-0">
-          Sovereign of Sorrow
+          {roomConfig.title}
         </span>
 
-        <nav className="flex items-center gap-6 overflow-x-auto">
-          {(
-            [
-              ['campaign', 'Campaign'],
-              ['court', 'Royal Court'],
-              ['skills', 'Skills'],
-              ['armory', 'Armory'],
-              ['codex', 'Codex'],
-            ] as [CourtTab, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setTab(id)}
-              className={`text-sm font-medium pb-1 border-b transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                tab === id
-                  ? 'text-[#ece6dc] border-[#c8a86b]'
-                  : 'text-[#9e968d] border-transparent hover:text-[#ece6dc]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+        {roomConfig.tabs.length > 1 ? (
+          <nav className="flex items-center gap-6 overflow-x-auto">
+            {roomConfig.tabs.map((id) => (
+              <button
+                key={id}
+                onClick={() => setTab(id)}
+                className={`text-sm font-medium pb-1 border-b transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  tab === id
+                    ? 'text-[#ece6dc] border-[#c8a86b]'
+                    : 'text-[#9e968d] border-transparent hover:text-[#ece6dc]'
+                }`}
+              >
+                {TAB_LABELS[id]}
+              </button>
+            ))}
+          </nav>
+        ) : (
+          <span className="hidden sm:inline text-xs font-mono tracking-[0.16em] uppercase text-[#9e968d]">
+            The Bastion Chamber
+          </span>
+        )}
 
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            onClick={() => {
-              if (canResume && onResumeBattle) {
-                onResumeBattle();
-              } else {
-                onStartBattle(save.selectedRegion);
-              }
-            }}
-            className="px-4 py-2 text-xs font-semibold bg-[#c8382b] text-[#ece6dc] hover:bg-[#d94638] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {canResume ? 'Resume Battle' : 'Enter Battle'}
-          </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {onEnterFortress && (
+            <button
+              onClick={onEnterFortress}
+              className="px-4 py-2 text-xs font-medium border border-[#c8a86b]/55 bg-[#12101c] text-[#f2e7cf] hover:border-[#f0d28d] hover:bg-[#1d182e] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Return to Bastion
+            </button>
+          )}
         </div>
       </header>
 
@@ -466,6 +560,42 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                               <span className="text-[#5ec2d4]">{activeTerritoryRegion.fragmentName}</span>
                             </div>
                           </div>
+
+                          {/* Ingredients & Forging Materials dropped in this region */}
+                          {(() => {
+                            const regionDrops = CRAFTING_MATERIALS.filter((m) =>
+                              m.regions.includes(activeTerritoryRegion.id),
+                            );
+                            if (regionDrops.length === 0) return null;
+                            return (
+                              <div className="pt-3 border-t border-white/10 space-y-2">
+                                <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#8d847c]">
+                                  Region Material Drops
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                  {regionDrops.map((mat) => (
+                                    <div
+                                      key={mat.id}
+                                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#0b0910] border border-white/8"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <span
+                                          className="w-2 h-2 shrink-0 rotate-45"
+                                          style={{ backgroundColor: mat.accent }}
+                                        />
+                                        <span className="text-xs text-[#ece6dc] truncate">
+                                          {mat.name}
+                                        </span>
+                                      </div>
+                                      <span className="text-[9.5px] font-mono text-[#9e968d] shrink-0">
+                                        {mat.rarity}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </>
                       ) : (
                         <div className="pt-3 border-t border-white/10 space-y-2.5 text-sm">
@@ -556,6 +686,157 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                     </button>
                   );
                 })}
+                {/* Customizable Ash Guard Army & Tactics Panel */}
+                {(() => {
+                  const curTac = save.tactics ?? DEFAULT_TACTICS;
+                  const squadCount = Math.min(8, 3 + (save.retainerRanks.first_knight || 0));
+                  return (
+                    <div className="pt-5 space-y-3 border-t border-[#c8a86b]/25 mt-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#c8a86b]">
+                            Ash Guard Legion · Lord Veydran
+                          </div>
+                          <div className="text-xs text-[#9e968d]">
+                            Deploys {squadCount} upgraded soldiers alongside you in every battle.
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-mono text-[#c8a86b] shrink-0">[B]</span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {ARMY_TACTICS.map((t) => {
+                          const active = curTac.doctrine === t.doctrine;
+                          return (
+                            <button
+                              key={t.doctrine}
+                              onClick={() =>
+                                updateTactic({
+                                  doctrine: t.doctrine as ArmyTacticDoctrine,
+                                  veydranGuardSovereign: t.doctrine === 'sovereign_bastion',
+                                })
+                              }
+                              className={`w-full text-left p-2.5 border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#1a1524] border-[#c8a86b]'
+                                  : 'bg-[#0e0b14] border-white/10 hover:border-white/25'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-display font-semibold" style={{ color: t.accent }}>
+                                  {t.name}
+                                </span>
+                                <span className="text-[10px] font-mono text-[#9e968d]">
+                                  {active ? 'ACTIVE' : 'SELECT'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[#b8afa2] leading-snug mt-0.5">
+                                {t.tagline}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['wedge', 'line', 'scatter'] as ArmyTacticConfig['formation'][]).map((fmt) => {
+                          const active = curTac.formation === fmt;
+                          const unitColor = active ? '#f0d28d' : '#8d847c';
+                          const leadColor = active ? '#e6483b' : '#b8afa2';
+                          return (
+                            <button
+                              key={fmt}
+                              onClick={() => updateTactic({ formation: fmt })}
+                              className={`flex flex-col items-center gap-1.5 py-2 px-2 border cursor-pointer transition-colors ${
+                                active
+                                  ? 'bg-[#1f1a29] border-[#c8a86b] text-[#f0d28d]'
+                                  : 'bg-[#0e0b14] border-white/10 text-[#9e968d] hover:border-white/25'
+                              }`}
+                            >
+                              <svg
+                                viewBox="0 0 64 36"
+                                className="w-14 h-8"
+                                aria-hidden="true"
+                              >
+                                {fmt === 'wedge' && (
+                                  <>
+                                    <path
+                                      d="M32 7 L14 27 M32 7 L50 27"
+                                      stroke={unitColor}
+                                      strokeOpacity="0.35"
+                                      strokeWidth="1.2"
+                                      strokeDasharray="2 2"
+                                    />
+                                    <polygon points="32,3 36,9 32,12 28,9" fill={leadColor} />
+                                    <circle cx="24" cy="17" r="2.6" fill={unitColor} />
+                                    <circle cx="40" cy="17" r="2.6" fill={unitColor} />
+                                    <circle cx="15" cy="26" r="2.4" fill={unitColor} />
+                                    <circle cx="32" cy="24" r="2.4" fill="#5ec2d4" />
+                                    <circle cx="49" cy="26" r="2.4" fill={unitColor} />
+                                  </>
+                                )}
+                                {fmt === 'line' && (
+                                  <>
+                                    <line
+                                      x1="8"
+                                      y1="16"
+                                      x2="56"
+                                      y2="16"
+                                      stroke={unitColor}
+                                      strokeOpacity="0.35"
+                                      strokeWidth="1.2"
+                                      strokeDasharray="2 2"
+                                    />
+                                    <polygon points="32,5 36,10 32,13 28,10" fill={leadColor} />
+                                    <circle cx="11" cy="16" r="2.5" fill={unitColor} />
+                                    <circle cx="22" cy="16" r="2.5" fill={unitColor} />
+                                    <circle cx="42" cy="16" r="2.5" fill={unitColor} />
+                                    <circle cx="53" cy="16" r="2.5" fill={unitColor} />
+                                    <circle cx="26" cy="27" r="2.3" fill="#5ec2d4" />
+                                    <circle cx="38" cy="27" r="2.3" fill={unitColor} />
+                                  </>
+                                )}
+                                {fmt === 'scatter' && (
+                                  <>
+                                    <circle
+                                      cx="32"
+                                      cy="18"
+                                      r="13"
+                                      fill="none"
+                                      stroke={unitColor}
+                                      strokeOpacity="0.28"
+                                      strokeWidth="1"
+                                      strokeDasharray="2 2"
+                                    />
+                                    <polygon points="32,14 36,18 32,22 28,18" fill={leadColor} />
+                                    <circle cx="12" cy="8" r="2.4" fill={unitColor} />
+                                    <circle cx="52" cy="9" r="2.4" fill={unitColor} />
+                                    <circle cx="10" cy="26" r="2.4" fill={unitColor} />
+                                    <circle cx="54" cy="27" r="2.4" fill="#5ec2d4" />
+                                    <circle cx="32" cy="30" r="2.2" fill={unitColor} />
+                                  </>
+                                )}
+                              </svg>
+                              <span className="text-[10px] font-mono uppercase tracking-[0.12em]">
+                                {fmt}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <label className="flex items-center justify-between text-xs text-[#c8beb0] cursor-pointer pt-1">
+                        <span>Prioritize Rooftop Archers &amp; Casters</span>
+                        <input
+                          type="checkbox"
+                          checked={curTac.prioritizeRanged}
+                          onChange={(e) => updateTactic({ prioritizeRanged: e.target.checked })}
+                          className="accent-[#c8a86b]"
+                        />
+                      </label>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="lg:col-span-7 bg-[#121017]/90 border border-[#c8a86b]/18 p-7 space-y-6">
@@ -656,7 +937,7 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                             Retainer Skill Tree
                           </div>
                           <div className="text-xs text-[#9e968d]">
-                            Switch between Path A &amp; Path B freely — only the active branch grants bonuses.
+                            Branching tree rooted at Core — switch Path A or B anytime, combine across court members.
                           </div>
                         </div>
                         <button
@@ -669,91 +950,166 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                         </button>
                       </div>
 
-                      {coreNode && (() => {
-                        const r = ranksMap[coreNode.id] || 0;
-                        const c = getRetainerSkillCost(coreNode, r);
-                        return (
-                          <div className="p-3 bg-[#191522] border border-[#c8a86b]/45 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-mono uppercase text-[#c8a86b]">
-                                Core · Tier 1 · Rank {r}/{coreNode.maxRank}
-                              </div>
-                              <div className="font-display text-sm font-semibold text-[#ece6dc]">
-                                {coreNode.name}
-                              </div>
-                              <div className="text-xs text-[#c8a86b]">{coreNode.shortStat}</div>
-                              <div className="text-[11px] text-[#b8afa2] leading-snug">{coreNode.description}</div>
-                            </div>
-                            <button
-                              onClick={() => upgradeSkillNode(coreNode.id, c, coreNode.maxRank)}
-                              disabled={r >= coreNode.maxRank || save.essence < c}
-                              className="px-3 py-1.5 text-[11px] font-semibold bg-[#c8a86b] text-[#09080c] disabled:opacity-35 cursor-pointer shrink-0 tabular-nums"
-                            >
-                              {r >= coreNode.maxRank ? 'Max' : `${c} Ess`}
-                            </button>
-                          </div>
-                        );
-                      })()}
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {(['a', 'b'] as const).map((bKey) => {
-                          const list = bKey === 'a' ? branchA : branchB;
-                          const isSelected = activeBranch === bKey;
+                      {/* Literal Visual Tree Root */}
+                      <div className="flex flex-col items-center">
+                        {coreNode && (() => {
+                          const r = ranksMap[coreNode.id] || 0;
+                          const c = getRetainerSkillCost(coreNode, r);
                           return (
-                            <div
-                              key={bKey}
-                              className={`p-3 border space-y-2.5 transition-colors ${
-                                isSelected
-                                  ? 'bg-[#1a1524] border-[#c8a86b]/70'
-                                  : 'bg-[#110e16]/75 border-white/10 opacity-75'
-                              }`}
-                            >
+                            <div className="w-full max-w-md p-3 bg-[#191522] border border-[#c8a86b]/55 flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="text-[10px] font-mono uppercase text-[#c8a86b]">
+                                  Root · Tier 1 · Rank {r}/{coreNode.maxRank}
+                                </div>
+                                <div className="font-display text-sm font-semibold text-[#ece6dc]">
+                                  {coreNode.name}
+                                </div>
+                                <div className="text-xs text-[#c8a86b]">{coreNode.shortStat}</div>
+                                <div className="text-[11px] text-[#b8afa2] leading-snug">{coreNode.description}</div>
+                              </div>
                               <button
-                                onClick={() => selectBranch(bKey)}
-                                className="w-full flex items-center justify-between text-left cursor-pointer"
+                                onClick={() => upgradeSkillNode(coreNode.id, c, coreNode.maxRank)}
+                                disabled={r >= coreNode.maxRank || save.essence < c}
+                                className="px-3 py-1.5 text-[11px] font-semibold bg-[#c8a86b] text-[#09080c] disabled:opacity-35 cursor-pointer shrink-0 tabular-nums"
                               >
-                                <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#c8a86b]">
-                                  Path {bKey.toUpperCase()} {isSelected ? '· ACTIVE' : ''}
-                                </span>
-                                <span className="text-[10px] text-[#9e968d]">
-                                  {isSelected ? 'Equipped' : 'Activate'}
-                                </span>
+                                {r >= coreNode.maxRank ? 'Max' : `${c} Ess`}
                               </button>
-                              {list.map((n) => {
-                                const r = ranksMap[n.id] || 0;
-                                const c = getRetainerSkillCost(n, r);
-                                return (
-                                  <div
-                                    key={n.id}
-                                    className="p-2.5 bg-[#0e0b14] border border-white/10 flex items-center justify-between gap-2"
-                                  >
-                                    <div className="min-w-0">
-                                      <div className="text-[10px] font-mono text-[#9e968d]">
-                                        Tier {n.tier} · {r}/{n.maxRank}
-                                      </div>
-                                      <div className="font-display text-xs font-semibold text-[#ece6dc] truncate">
-                                        {n.name}
-                                      </div>
-                                      <div className="text-[11px] text-[#c8a86b] leading-snug">
-                                        {n.shortStat}
-                                      </div>
-                                      <div className="text-[10px] text-[#b8afa2] leading-snug">
-                                        {n.description}
-                                      </div>
-                                    </div>
-                                    <button
-                                      onClick={() => upgradeSkillNode(n.id, c, n.maxRank)}
-                                      disabled={r >= n.maxRank || save.essence < c}
-                                      className="px-2.5 py-1 text-[10px] font-semibold bg-[#c8a86b] text-[#09080c] disabled:opacity-35 cursor-pointer shrink-0 tabular-nums"
-                                    >
-                                      {r >= n.maxRank ? 'Max' : `${c}`}
-                                    </button>
-                                  </div>
-                                );
-                              })}
                             </div>
                           );
-                        })}
+                        })()}
+
+                        {/* SVG Branching Connector Trunk */}
+                        <svg viewBox="0 0 400 32" className="w-full max-w-lg h-8 pointer-events-none">
+                          <line x1="200" y1="0" x2="200" y2="14" stroke="#c8a86b" strokeWidth="2" />
+                          <line x1="100" y1="14" x2="300" y2="14" stroke="#c8a86b" strokeWidth="2" strokeOpacity="0.7" />
+                          <line
+                            x1="100"
+                            y1="14"
+                            x2="100"
+                            y2="32"
+                            stroke={activeBranch === 'a' ? '#c8a86b' : '#4a4350'}
+                            strokeWidth="2.5"
+                          />
+                          <line
+                            x1="300"
+                            y1="14"
+                            x2="300"
+                            y2="32"
+                            stroke={activeBranch === 'b' ? '#c8a86b' : '#4a4350'}
+                            strokeWidth="2.5"
+                          />
+                          <circle cx="200" cy="14" r="3.5" fill="#e8c47a" />
+                        </svg>
+
+                        {/* Branch Columns with Vertical Node Connectors */}
+                        <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {(['a', 'b'] as const).map((bKey) => {
+                            const list = bKey === 'a' ? branchA : branchB;
+                            const isSelected = activeBranch === bKey;
+                            return (
+                              <div
+                                key={bKey}
+                                className={`p-3 border flex flex-col items-stretch transition-colors ${
+                                  isSelected
+                                    ? 'bg-[#1a1524] border-[#c8a86b]/70'
+                                    : 'bg-[#110e16]/75 border-white/10 opacity-75'
+                                }`}
+                              >
+                                <button
+                                  onClick={() => selectBranch(bKey)}
+                                  className="w-full flex items-center justify-between text-left cursor-pointer mb-2"
+                                >
+                                  <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#c8a86b]">
+                                    Branch {bKey.toUpperCase()} {isSelected ? '· ACTIVE' : ''}
+                                  </span>
+                                  <span className="text-[10px] text-[#9e968d]">
+                                    {isSelected ? 'Equipped' : 'Activate'}
+                                  </span>
+                                </button>
+                                {list.map((n, nIdx) => {
+                                  const r = ranksMap[n.id] || 0;
+                                  const c = getRetainerSkillCost(n, r);
+                                  const prevOk = nIdx === 0 || (ranksMap[list[nIdx - 1].id] || 0) > 0;
+                                  return (
+                                    <div key={n.id} className="flex flex-col items-center">
+                                      {nIdx > 0 && (
+                                        <div
+                                          className="w-0.5 h-3"
+                                          style={{ backgroundColor: prevOk ? '#c8a86b' : '#3a3442' }}
+                                        />
+                                      )}
+                                      <div className="w-full p-2.5 bg-[#0e0b14] border border-white/10 flex items-center justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <div className="text-[10px] font-mono text-[#9e968d]">
+                                            Tier {n.tier} · {r}/{n.maxRank}
+                                          </div>
+                                          <div className="font-display text-xs font-semibold text-[#ece6dc] truncate">
+                                            {n.name}
+                                          </div>
+                                          <div className="text-[11px] text-[#c8a86b] leading-snug">
+                                            {n.shortStat}
+                                          </div>
+                                          <div className="text-[10px] text-[#b8afa2] leading-snug">
+                                            {n.description}
+                                          </div>
+                                        </div>
+                                        <button
+                                          onClick={() => upgradeSkillNode(n.id, c, n.maxRank)}
+                                          disabled={r >= n.maxRank || save.essence < c}
+                                          className="px-2.5 py-1 text-[10px] font-semibold bg-[#c8a86b] text-[#09080c] disabled:opacity-35 cursor-pointer shrink-0 tabular-nums"
+                                        >
+                                          {r >= n.maxRank ? 'Max' : `${c}`}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Combined Court Synergy Bonds */}
+                      <div className="pt-3 border-t border-white/10 space-y-2">
+                        <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#9a7ee0]">
+                          Combined Court Synergies
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10.5px]">
+                          {[
+                            {
+                              label: 'Iron Bastion',
+                              pair: 'Veydran + Orvath',
+                              active: (save.retainerRanks.first_knight || 0) >= 1 && (save.retainerRanks.blood_steward || 0) >= 1,
+                              bonus: '+12% Guard HP & Flask Heal',
+                            },
+                            {
+                              label: 'Eclipse Rite',
+                              pair: 'Serepha + Thalor',
+                              active: (save.retainerRanks.royal_magister || 0) >= 1 && (save.retainerRanks.high_priest || 0) >= 1,
+                              bonus: '+15% Sorrow & Apocalypse Duration',
+                            },
+                            {
+                              label: 'Shadow Decree',
+                              pair: 'Malveris + Kaelith',
+                              active: (save.retainerRanks.grand_vizier || 0) >= 1 && (save.retainerRanks.royal_huntress || 0) >= 1,
+                              bonus: '+10% Crit & Loot Yield',
+                            },
+                          ].map((syn) => (
+                            <div
+                              key={syn.label}
+                              className={`p-2 border ${
+                                syn.active
+                                  ? 'bg-[#171222] border-[#9a7ee0]/65 text-[#ece6dc]'
+                                  : 'bg-[#0b0910] border-white/10 text-[#756d66]'
+                              }`}
+                            >
+                              <div className="font-display font-semibold">{syn.label}</div>
+                              <div className="font-mono text-[9.5px]">{syn.pair}</div>
+                              <div className="text-[10px] mt-0.5 text-[#c8a86b]">{syn.bonus}</div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     </div>
                   );
@@ -824,58 +1180,102 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                 </div>
               </div>
 
-              {/* 3 Skill Tree Branches */}
+              {/* 3 Literal Branching Skill Tree Pillars with SVG Connectors */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {branches.map((branch) => {
                   const nodes = SKILL_NODES.filter((n) => n.branch === branch.key);
+                  const tierGroups = new Map<number, typeof nodes>();
+                  nodes.forEach((n) => {
+                    const arr = tierGroups.get(n.tier) ?? [];
+                    arr.push(n);
+                    tierGroups.set(n.tier, arr);
+                  });
+                  const tiers = Array.from(tierGroups.keys()).sort((a, b) => a - b);
                   return (
-                    <div key={branch.key} className="space-y-3">
+                    <div key={branch.key} className="space-y-1">
                       <h3
-                        className="font-display text-lg font-semibold pb-2 border-b border-white/10"
+                        className="font-display text-lg font-semibold pb-2 border-b border-white/10 text-center"
                         style={{ color: branch.color }}
                       >
-                        {branch.label}
+                        {branch.label} Tree
                       </h3>
-                      <div className="space-y-2.5">
-                        {nodes.map((node, i) => {
-                          const unlocked = save.unlockedSkills.includes(node.id);
-                          const prevUnlocked =
-                            i === 0 || save.unlockedSkills.includes(nodes[i - 1].id);
-                          const canBuy = !unlocked && prevUnlocked && save.skillPoints >= node.cost;
+                      <div className="pt-2 flex flex-col items-stretch">
+                        {tiers.map((tierNum, tIdx) => {
+                          const rowNodes = tierGroups.get(tierNum) ?? [];
                           return (
-                            <div
-                              key={node.id}
-                              className={`p-4 border transition-colors ${
-                                unlocked
-                                  ? 'bg-[#1a1622] border-[#c8a86b]/55'
-                                  : 'bg-[#121017]/88 border-white/10'
-                              }`}
-                            >
-                              <div className="flex items-start gap-3">
-                                <SkillPortrait id={node.id} branch={branch.key} name={node.name} />
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-baseline justify-between gap-2">
-                                    <span className="font-display text-sm font-semibold text-[#ece6dc] truncate">
-                                      {node.name}
-                                    </span>
-                                    <span className="text-[11px] font-mono text-[#9e968d] shrink-0">
-                                      {unlocked ? 'Learned' : `${node.cost} SP`}
-                                    </span>
-                                  </div>
-                                  <p className="text-xs text-[#9e968d] mt-1 leading-relaxed">
-                                    {node.description}
-                                  </p>
-                                </div>
-                              </div>
-                              {!unlocked && (
-                                <button
-                                  onClick={() => unlockSkill(node.id, node.cost)}
-                                  disabled={!canBuy}
-                                  className="mt-3 w-full py-1.5 text-xs font-medium bg-[#1f1b28] border border-[#c8a86b]/30 text-[#ece6dc] hover:bg-[#2a2436] disabled:opacity-35 transition-colors cursor-pointer"
-                                >
-                                  {prevUnlocked ? 'Unlock Skill' : 'Requires Previous'}
-                                </button>
+                            <div key={tierNum} className="flex flex-col items-center">
+                              {tIdx > 0 && (
+                                <svg viewBox="0 0 240 24" className="w-full h-6 pointer-events-none">
+                                  <line x1="120" y1="0" x2="120" y2="12" stroke={branch.color} strokeOpacity="0.6" strokeWidth="2" />
+                                  {rowNodes.length > 1 ? (
+                                    <>
+                                      <line x1="60" y1="12" x2="180" y2="12" stroke={branch.color} strokeOpacity="0.6" strokeWidth="2" />
+                                      <line x1="60" y1="12" x2="60" y2="24" stroke={branch.color} strokeOpacity="0.6" strokeWidth="2" />
+                                      <line x1="180" y1="12" x2="180" y2="24" stroke={branch.color} strokeOpacity="0.6" strokeWidth="2" />
+                                    </>
+                                  ) : (
+                                    <line x1="120" y1="12" x2="120" y2="24" stroke={branch.color} strokeOpacity="0.6" strokeWidth="2" />
+                                  )}
+                                  <circle cx="120" cy="12" r="2.8" fill={branch.color} />
+                                </svg>
                               )}
+                              <div
+                                className={`w-full grid gap-2 ${
+                                  rowNodes.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                                }`}
+                              >
+                                {rowNodes.map((node) => {
+                                  const unlocked = save.unlockedSkills.includes(node.id);
+                                  const reqs = node.requires;
+                                  const prevUnlocked =
+                                    tierNum === 1 ||
+                                    (reqs && reqs.length > 0
+                                      ? reqs.some((rId) => save.unlockedSkills.includes(rId))
+                                      : nodes.some(
+                                          (cand) =>
+                                            cand.tier === tierNum - 1 &&
+                                            save.unlockedSkills.includes(cand.id),
+                                        ));
+                                  const canBuy = !unlocked && prevUnlocked && save.skillPoints >= node.cost;
+                                  return (
+                                    <div
+                                      key={node.id}
+                                      className={`p-3 border transition-colors ${
+                                        unlocked
+                                          ? 'bg-[#1a1622]'
+                                          : 'bg-[#121017]/88 border-white/10'
+                                      }`}
+                                      style={unlocked ? { borderColor: `${branch.color}99` } : undefined}
+                                    >
+                                      <div className="flex items-start gap-2.5">
+                                        <SkillPortrait id={node.id} branch={branch.key} name={node.name} />
+                                        <div className="flex-1 min-w-0">
+                                          <div className="flex items-baseline justify-between gap-1">
+                                            <span className="font-display text-xs font-semibold text-[#ece6dc] truncate">
+                                              {node.name}
+                                            </span>
+                                            <span className="text-[10px] font-mono text-[#9e968d] shrink-0">
+                                              {unlocked ? '✓' : `${node.cost} SP`}
+                                            </span>
+                                          </div>
+                                          <p className="text-[10.5px] text-[#9e968d] mt-1 leading-snug">
+                                            {node.description}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      {!unlocked && (
+                                        <button
+                                          onClick={() => unlockSkill(node.id, node.cost)}
+                                          disabled={!canBuy}
+                                          className="mt-2.5 w-full py-1 text-[10.5px] font-medium bg-[#1f1b28] border border-[#c8a86b]/30 text-[#ece6dc] hover:bg-[#2a2436] disabled:opacity-35 transition-colors cursor-pointer"
+                                        >
+                                          {prevUnlocked ? 'Unlock' : 'Locked'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
                           );
                         })}
@@ -907,6 +1307,20 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                     Arms of Sorrow &amp; Ruin
                   </h2>
                 </div>
+              </div>
+
+              {/* Player Material Inventory Strip */}
+              <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 bg-[#0e0c14] border border-white/10 text-[11px] font-mono">
+                <span className="text-[#c8a86b] uppercase tracking-wider shrink-0">Materials:</span>
+                {CRAFTING_MATERIALS.map((mat) => {
+                  const qty = save.materials?.[mat.id] ?? 0;
+                  return (
+                    <span key={mat.id} className={qty > 0 ? 'text-[#ece6dc]' : 'text-[#635c56]'}>
+                      <span style={{ color: qty > 0 ? mat.accent : undefined }}>{mat.name}</span>{' '}
+                      <span className="tabular-nums">×{qty}</span>
+                    </span>
+                  );
+                })}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1071,11 +1485,44 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                     </div>
                   </div>
 
+                  {/* Required Forging / Upgrade Materials */}
+                  {(!activeWeaponOwned || activeWeaponRank < 5) && (
+                    <div className="pt-2 border-t border-white/10 space-y-1.5 text-[11px] font-mono">
+                      <div className="text-[10px] uppercase tracking-[0.14em] text-[#9e968d]">
+                        {activeWeaponOwned ? `Upgrade +${activeWeaponRank + 1} Materials` : 'Forge Materials'}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(
+                          activeWeaponOwned ? activeWeaponUpgMats : activeWeaponCraftMats,
+                        ).map(([mId, need]) => {
+                          const def = getMaterialDef(mId as MaterialId);
+                          const have = save.materials?.[mId as MaterialId] ?? 0;
+                          const ok = have >= (need ?? 0);
+                          return (
+                            <span
+                              key={mId}
+                              className="px-2 py-0.5 bg-[#0b0910] border"
+                              style={{
+                                borderColor: ok ? `${def.accent}66` : 'rgba(200,56,43,0.5)',
+                                color: ok ? def.accent : '#e07a6e',
+                              }}
+                            >
+                              {def.name} {have}/{need}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Action Buttons */}
                   <div className="flex items-center gap-2 pt-2">
                     <button
                       onClick={() => handleWeaponAction(activeWeapon.id, activeWeapon.cost)}
-                      disabled={!activeWeaponOwned && save.essence < activeWeapon.cost}
+                      disabled={
+                        !activeWeaponOwned &&
+                        (save.essence < activeWeapon.cost || !hasMaterials(activeWeaponCraftMats))
+                      }
                       className={`flex-1 py-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
                         activeWeaponEquipped
                           ? 'bg-[#2a2318] text-[#e6c88a] border border-[#c8a86b]/45'
@@ -1093,7 +1540,9 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                     {activeWeaponOwned && activeWeaponRank < 5 && (
                       <button
                         onClick={() => upgradeWeapon(activeWeapon.id)}
-                        disabled={save.essence < activeWeaponUpgCost}
+                        disabled={
+                          save.essence < activeWeaponUpgCost || !hasMaterials(activeWeaponUpgMats)
+                        }
                         className="px-3.5 py-2.5 text-xs font-medium bg-[#18141e] border border-[#c8a86b]/35 text-[#ece6dc] hover:bg-[#241e2e] disabled:opacity-35 transition-colors cursor-pointer tabular-nums whitespace-nowrap shrink-0"
                       >
                         <ArrowUpRight className="w-3.5 h-3.5 inline -mt-0.5 mr-0.5" />
@@ -1340,6 +1789,52 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                               {w.description}
                             </p>
                           </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Forging Materials & Drop Locations Codex */}
+                <div className="bg-[#121017]/90 border border-[#c8a86b]/22 p-5 space-y-3">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <h3 className="font-display text-base font-semibold text-[#ece6dc]">
+                      Forging Materials Guide
+                    </h3>
+                    <span className="text-[10px] font-mono text-[#c8a86b]">
+                      {CRAFTING_MATERIALS.length} Resources
+                    </span>
+                  </div>
+                  <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+                    {CRAFTING_MATERIALS.map((mat) => {
+                      const qty = save.materials?.[mat.id] ?? 0;
+                      return (
+                        <div
+                          key={mat.id}
+                          className="p-3 bg-[#0d0a12] border border-white/10 space-y-1"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-display font-semibold" style={{ color: mat.accent }}>
+                              {mat.name}
+                            </span>
+                            <span className="font-mono text-[10px] text-[#9e968d]">
+                              {mat.rarity} · Owned {qty}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#b8afa2] leading-snug">
+                            {mat.description}
+                          </p>
+                          <p className="text-[10.5px] text-[#d8c499] leading-snug">
+                            <span className="font-mono text-[#c8a86b]">Enemies:</span>{' '}
+                            {mat.droppedBy.join(', ')}
+                          </p>
+                          <p className="text-[10.5px] text-[#8bc2b0] leading-snug">
+                            <span className="font-mono text-[#78d4a0]">Chests:</span>{' '}
+                            {mat.chestSources}
+                          </p>
+                          <p className="text-[10px] font-mono text-[#8d847c]">
+                            Realms: {mat.regions.map((r) => getRegionById(r).name).join(' · ')}
+                          </p>
                         </div>
                       );
                     })}

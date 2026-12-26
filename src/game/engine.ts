@@ -4,24 +4,49 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { DarkAudioEngine } from './audio';
-import { computeDerivedStats, getRegionById, getWeaponById, getWeaponStrengths } from './data';
 import {
+  ARMY_TACTICS,
+  CRAFTING_MATERIALS,
+  DEFAULT_TACTICS,
+  computeDerivedStats,
+  getRegionById,
+  getWeaponById,
+  getWeaponStrengths,
+  rollMaterialDropForEnemy,
+} from './data';
+import {
+  AllyRig,
   AnimatedProp,
+  buildAllyRig,
   buildEnemyRig,
+  buildFortressEnvironment,
   buildSovereignRig,
   buildSingleZoneEnvironment,
+  buildWeaponMesh,
+  buildZoneBuildingMeshes,
+  buildZoneChestVisuals,
+  buildZoneTrapVisuals,
   CharacterRig,
+  ChestVisual,
   DoorVisual,
   EnemyRig,
+  FortressDoorVisual,
+  FortressInteractable,
+  FortressNpcMotion,
+  FortressWallCollider,
   ShrineVisual,
+  TrapVisual,
 } from './models';
 import {
   buildJourneyLayout,
   clampPointToZone,
+  FORTRESS_ZONE_DEF,
   getDoorsForZone,
   getZoneById,
   JourneyLayout,
   JourneyShrineSpec,
+  sampleTerrainBaseY,
+  sampleZoneElevationY,
 } from './journey';
 import { createBloodDecalTexture, createParticleGlowTexture } from './textures';
 import {
@@ -29,7 +54,9 @@ import {
   DerivedStats,
   EnemyKind,
   FloatingDamageNumber,
+  HudNotification,
   HudSnapshot,
+  MaterialId,
   MinimapDoorDot,
   MinimapEntityDot,
   MinimapShrineDot,
@@ -40,6 +67,7 @@ import {
   WeaponId,
   ZoneBossConfig,
   ZoneBossKey,
+  ZoneBuildingSpec,
   ZoneDoorDef,
 } from './types';
 
@@ -233,6 +261,25 @@ interface SavedEnemyState {
   aggro: boolean;
 }
 
+interface AllyEntity {
+  id: number;
+  name: string;
+  role: AllyRig['role'];
+  rig: AllyRig;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  damage: number;
+  speed: number;
+  attackCooldown: number;
+  attackAnim: number;
+  walkPhase: number;
+  slotIndex: number;
+  alive: boolean;
+}
+
 interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onBattleEnd: (result: BattleResult) => void;
@@ -243,6 +290,10 @@ interface EngineCallbacks {
     checkpoint: NonNullable<PlayerSave['lastSanctuary']>,
     litIds: string[],
   ) => void;
+  onLootDrop?: (matId: MaterialId, qty: number) => void;
+  onChestOpened?: (chestId: string, essence: number, materials: Partial<Record<MaterialId, number>>) => void;
+  onFortressInteract?: (npcId: string) => void;
+  onTacticCycled?: () => void;
 }
 
 export class SovereignEngine {
@@ -295,6 +346,29 @@ export class SovereignEngine {
   private emberPoints: THREE.Points | null = null;
   private bloodDecals: THREE.Mesh[] = [];
   private bloodDecalTex: THREE.CanvasTexture;
+
+  private notifications: HudNotification[] = [];
+  private nextNotifId = 1;
+  private isFortress = false;
+  private currentBuildings: ZoneBuildingSpec[] = [];
+  private buildingGroup: THREE.Group | null = null;
+  private traps: TrapVisual[] = [];
+  private chests: ChestVisual[] = [];
+  private allies: AllyEntity[] = [];
+  private nextAllyId = 1;
+  private openedChests = new Set<string>();
+  private fortressInteractables: FortressInteractable[] = [];
+  private fortressDoors: FortressDoorVisual[] = [];
+  private fortressWallColliders: FortressWallCollider[] = [];
+  private fortressNpcMotions: FortressNpcMotion[] = [];
+  private fortressRetainerRigs: Array<{ id: string; rig: AllyRig; baseYaw: number }> = [];
+  private trainingDummy: { root: THREE.Group; pivot: THREE.Group; x: number; y: number; z: number; shake: number } | null = null;
+  private camDistTarget = 8.9;
+  private lastTacticDoctrine = '';
+  private fpWeaponGroup: THREE.Group;
+  private fpWeaponGlowMat: THREE.MeshStandardMaterial;
+  private fpSwingRecoil = 0;
+  private roomRoofGroups: THREE.Object3D[] = [];
 
   private playerRig: CharacterRig;
   private save: PlayerSave;
@@ -521,7 +595,7 @@ export class SovereignEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.8;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -537,34 +611,48 @@ export class SovereignEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(this.region.skyColor);
-    this.scene.fog = new THREE.FogExp2(this.region.fogColor, this.region.fogDensity * 0.85);
+    this.scene.fog = new THREE.FogExp2(this.region.fogColor, this.region.fogDensity * 0.72);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.12;
+    this.scene.environmentIntensity = 0.24;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(this.baseFov, w / Math.max(1, h), 0.55, 260);
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, w / Math.max(1, h), 0.12, 260);
+    this.scene.add(this.camera);
 
-    // Post-processing Bloom on GPU only — high threshold & gentle radius so ONLY small glowing objects shimmer without surface glare
+    // First-person weapon viewmodel mounted directly on camera space
+    this.fpWeaponGroup = new THREE.Group();
+    this.fpWeaponGroup.visible = false;
+    this.fpWeaponGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xb47bff,
+      emissive: 0x7b33e6,
+      emissiveIntensity: 1.05,
+      metalness: 0.72,
+      roughness: 0.24,
+    });
+    this.camera.add(this.fpWeaponGroup);
+    this.rebuildFpWeapon(initialSave.weapon);
+
+    // Post-processing Bloom on GPU only — subtle glow on bright highlights/flames only
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, w / 2), Math.max(1, h / 2)),
-        0.26,
+        0.22,
         0.18,
-        0.9,
+        0.92,
       );
       this.composer.addPass(this.bloomPass);
     }
 
-    // Balanced warm/cool 3-point lighting rig with dark readable floors & shadow contrast
-    this.hemiLight = new THREE.HemisphereLight(this.region.hemiSky, this.region.hemiGround, 0.36);
+    // Bright readable warm/cool 3-point lighting with crisp shadows and highlights
+    this.hemiLight = new THREE.HemisphereLight(this.region.hemiSky, this.region.hemiGround, 0.88);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(this.region.keyLightColor, Math.min(1.22, this.region.keyLightIntensity * 0.54));
-    this.keyLight.position.set(14, 24, 15);
+    this.keyLight = new THREE.DirectionalLight(this.region.keyLightColor, this.region.keyLightIntensity);
+    this.keyLight.position.set(18, 28, 16);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(1024, 1024);
     const d = 42;
@@ -714,6 +802,30 @@ export class SovereignEngine {
   }
 
   private disposeArenaGroup(): void {
+    if (this.buildingGroup) {
+      this.scene.remove(this.buildingGroup);
+      this.buildingGroup.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.geometry.dispose();
+          if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+          else m.material.dispose();
+        }
+      });
+      this.buildingGroup = null;
+    }
+    for (const tr of this.traps) this.scene.remove(tr.group);
+    this.traps = [];
+    for (const ch of this.chests) this.scene.remove(ch.group);
+    this.chests = [];
+    this.fortressInteractables = [];
+    this.fortressDoors = [];
+    this.fortressWallColliders = [];
+    this.fortressNpcMotions = [];
+    this.fortressRetainerRigs = [];
+    this.trainingDummy = null;
+    this.currentBuildings = [];
+
     if (!this.arenaGroup) return;
     this.scene.remove(this.arenaGroup);
     this.arenaGroup.traverse((o) => {
@@ -727,6 +839,37 @@ export class SovereignEngine {
     this.arenaGroup = null;
   }
 
+  private getActiveZoneDef() {
+    return this.isFortress ? FORTRESS_ZONE_DEF : getZoneById(this.currentZoneId, this.layout);
+  }
+
+  private getGroundY(x: number, z: number, currentY = 0): number {
+    const zone = this.getActiveZoneDef();
+    if (this.isFortress) {
+      return sampleTerrainBaseY(FORTRESS_ZONE_DEF, x, z);
+    }
+    return sampleZoneElevationY(zone, this.currentBuildings, x, z, currentY);
+  }
+
+  private pushNotification(
+    title: string,
+    detail: string,
+    tone: HudNotification['tone'],
+    maxAge = 4.2,
+  ): void {
+    this.notifications.push({
+      id: this.nextNotifId++,
+      title,
+      detail,
+      tone,
+      age: 0,
+      maxAge,
+    });
+    if (this.notifications.length > 5) {
+      this.notifications.splice(0, this.notifications.length - 5);
+    }
+  }
+
   private loadActiveZone(zoneId: string, rebuildLayout = false): void {
     if (rebuildLayout) {
       this.layout = buildJourneyLayout(this.region);
@@ -735,12 +878,14 @@ export class SovereignEngine {
 
     const zone = getZoneById(zoneId, this.layout);
     this.scene.background = new THREE.Color(this.region.skyColor);
-    this.scene.fog = new THREE.FogExp2(this.region.fogColor, this.region.fogDensity * 0.72);
+    this.scene.fog = new THREE.FogExp2(this.region.fogColor, this.region.fogDensity * 0.65);
     this.keyLight.color.setHex(this.region.keyLightColor);
-    this.keyLight.intensity = Math.min(1.22, this.region.keyLightIntensity * 0.54);
+    this.keyLight.intensity = this.region.keyLightIntensity;
     this.hemiLight.color.setHex(this.region.hemiSky);
     this.hemiLight.groundColor.setHex(this.region.hemiGround);
+    this.hemiLight.intensity = 0.88;
     this.rimLight.color.setHex(this.region.brazierColor);
+    this.rimLight.intensity = 0.55;
     this.applyKingdomWeather();
 
     const zoneShrines = this.layout.shrinesByZone[zone.id] ?? [];
@@ -761,6 +906,25 @@ export class SovereignEngine {
     this.skyDome = built.skyDome;
     this.audio.setRegion(this.region.id);
     this.scene.add(this.arenaGroup);
+    this.collectRoomRoofs(this.arenaGroup);
+
+    // Mount unique climbable buildings, interactive traps, and loot chests for this room
+    const buildings = this.layout.buildingsByZone[zone.id] ?? [];
+    this.currentBuildings = buildings;
+    if (buildings.length > 0) {
+      this.buildingGroup = buildZoneBuildingMeshes(zone, buildings, this.region, this.maxAnisotropy);
+      this.scene.add(this.buildingGroup);
+    }
+    const trapSpecs = this.layout.trapsByZone[zone.id] ?? [];
+    if (trapSpecs.length > 0) {
+      this.traps = buildZoneTrapVisuals(zone, trapSpecs);
+      for (const tr of this.traps) this.scene.add(tr.group);
+    }
+    const chestSpecs = this.layout.chestsByZone[zone.id] ?? [];
+    if (chestSpecs.length > 0) {
+      this.chests = buildZoneChestVisuals(zone, buildings, chestSpecs, Array.from(this.openedChests));
+      for (const ch of this.chests) this.scene.add(ch.group);
+    }
 
     // Restore lit sanctuaries & claimed relics visually inside this zone
     for (const sv of this.shrineVisuals) {
@@ -778,14 +942,42 @@ export class SovereignEngine {
   }
 
   private clampToJourney(pos: THREE.Vector3, pad: number): void {
-    const zone = getZoneById(this.currentZoneId, this.layout);
+    const zone = this.getActiveZoneDef();
+    if (this.isFortress) {
+      const m = pad * 0.35;
+      // Inside detached octagonal East Treasure Vault citadel
+      if (pos.x >= 49.0) {
+        const onBridgeAisle = Math.abs(pos.z) <= 3.6 - m * 0.4;
+        pos.x = THREE.MathUtils.clamp(pos.x, onBridgeAisle ? 36.0 : 49.0, 68.4 - m);
+        pos.z = THREE.MathUtils.clamp(pos.z, -9.2 + m, 9.2 - m);
+        return;
+      }
+      // On East Causeway Bridge connecting Chapel to Treasure Vault
+      if (pos.x > 36.4 - m) {
+        if (Math.abs(pos.z) <= 3.6 - m * 0.4) {
+          pos.x = THREE.MathUtils.clamp(pos.x, -36.4 + m, 68.4 - m);
+          pos.z = THREE.MathUtils.clamp(pos.z, -3.5 + m * 0.4, 3.5 - m * 0.4);
+          return;
+        }
+        pos.x = 36.4 - m;
+      }
+      pos.x = THREE.MathUtils.clamp(pos.x, -36.4 + m, 36.4 - m);
+      pos.z = THREE.MathUtils.clamp(pos.z, -32.6 + m, 32.6 - m);
+      return;
+    }
     const c = clampPointToZone(pos.x, pos.z, zone, pad, this.region.id);
     pos.x = c.x;
     pos.z = c.z;
   }
 
   private clampCameraToWall(pos: THREE.Vector3, minHeight = 1.25): void {
-    const zone = getZoneById(this.currentZoneId, this.layout);
+    const zone = this.getActiveZoneDef();
+    if (this.isFortress) {
+      pos.x = THREE.MathUtils.clamp(pos.x, -120, 120);
+      pos.z = THREE.MathUtils.clamp(pos.z, -120, 120);
+      if (pos.y < minHeight) pos.y = minHeight;
+      return;
+    }
     const c = clampPointToZone(pos.x, pos.z, zone, 2.15, this.region.id);
     pos.x = c.x;
     pos.z = c.z;
@@ -856,19 +1048,25 @@ export class SovereignEngine {
     this.loadActiveZone(this.currentZoneId, false);
     this.spawnEnemiesForZone(this.currentZoneId);
 
-    this.playerPos.set(door.targetSpawn.x, 0, door.targetSpawn.z);
+    const newZone = getZoneById(this.currentZoneId, this.layout);
+    const spawnY = this.getGroundY(door.targetSpawn.x, door.targetSpawn.z, 0);
+    this.playerPos.set(door.targetSpawn.x, spawnY, door.targetSpawn.z);
     this.playerVel.set(0, 0, 0);
     this.playerYaw = door.targetSpawn.yaw;
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
-    this.camLookSmooth.set(this.playerPos.x, 1.95, this.playerPos.z);
-    this.camera.position.set(
-      this.playerPos.x + Math.sin(this.camYaw) * 8.2 + 0.82,
-      4.5,
-      this.playerPos.z + Math.cos(this.camYaw) * 8.2,
+    this.camDistTarget = Math.min(this.camDistTarget, 7.6);
+    this.camDist = this.camDistTarget;
+    this.camLookSmooth.set(this.playerPos.x, spawnY + 1.95, this.playerPos.z);
+    const doorCamPos = new THREE.Vector3(
+      this.playerPos.x + Math.sin(this.camYaw) * 6.8 + 0.6,
+      spawnY + 3.8,
+      this.playerPos.z + Math.cos(this.camYaw) * 6.8,
     );
+    this.clampCameraToWall(doorCamPos, spawnY + 2.0);
+    this.camera.position.copy(doorCamPos);
 
-    const newZone = getZoneById(this.currentZoneId, this.layout);
+    this.spawnAlliedArmy();
     this.showBanner(
       newZone.name,
       newZone.subtitle,
@@ -886,14 +1084,24 @@ export class SovereignEngine {
   public syncSave(save: PlayerSave): void {
     const prevWeapon = this.save.weapon;
     const prevRegion = this.save.selectedRegion;
+    const prevDoctrine = this.save.tactics?.doctrine ?? DEFAULT_TACTICS.doctrine;
     this.save = save;
+    this.openedChests = new Set<string>(save.openedChests ?? []);
     this.stats = computeDerivedStats(save);
     this.weapon = getWeaponById(save.weapon);
     if (prevWeapon !== save.weapon) {
       this.playerRig.setWeapon(save.weapon);
+      this.rebuildFpWeapon(save.weapon);
     }
     this.region = getRegionById(save.selectedRegion);
+    const nextDoctrine = save.tactics?.doctrine ?? DEFAULT_TACTICS.doctrine;
+    if (nextDoctrine !== prevDoctrine && nextDoctrine !== this.lastTacticDoctrine && this.mode === 'playing' && !this.isFortress) {
+      this.lastTacticDoctrine = nextDoctrine;
+      const tDef = ARMY_TACTICS.find((t) => t.doctrine === nextDoctrine) ?? ARMY_TACTICS[0];
+      this.pushNotification('ARMY TACTIC', `${tDef.name} · ${tDef.tagline}`, 'tactic', 3.4);
+    }
     if (prevRegion !== save.selectedRegion && this.mode === 'title') {
+      this.isFortress = false;
       this.loadActiveZone('sanctum', true);
     }
   }
@@ -912,6 +1120,32 @@ export class SovereignEngine {
 
   public playDialogueTick(): void {
     this.audio.playDialogueTick();
+  }
+
+  public playPauseSfx(paused: boolean): void {
+    this.audio.unlock();
+    this.audio.playPauseSfx(paused);
+  }
+
+  private collectRoomRoofs(root: THREE.Object3D): void {
+    this.roomRoofGroups = [];
+    root.traverse((obj) => {
+      if (obj.userData?.isRoof) {
+        this.roomRoofGroups.push(obj);
+      }
+    });
+  }
+
+  private rebuildFpWeapon(weaponId: WeaponId): void {
+    while (this.fpWeaponGroup.children.length > 0) {
+      this.fpWeaponGroup.remove(this.fpWeaponGroup.children[0]);
+    }
+    const mesh = buildWeaponMesh(weaponId, this.fpWeaponGlowMat, false);
+    mesh.scale.setScalar(0.56);
+    mesh.position.set(0, -0.14, 0);
+    // Slight inward combat angle for natural first-person silhouette
+    mesh.rotation.set(0.28, -0.22, -0.18);
+    this.fpWeaponGroup.add(mesh);
   }
 
   public setMode(mode: 'title' | 'playing' | 'paused'): void {
@@ -944,9 +1178,96 @@ export class SovereignEngine {
     return muted;
   }
 
-  public startBattle(save: PlayerSave): void {
+  public enterFortress(save: PlayerSave): void {
     this.audio.unlock();
     this.syncSave(save);
+    this.isFortress = true;
+    this.battleEnded = false;
+    this.dialogueOpen = false;
+    this.notifications = [];
+    this.hp = this.stats.maxHp;
+    this.hpGhost = this.hp;
+    this.sorrow = this.stats.maxSorrow;
+    this.stamina = this.stats.maxStamina;
+    this.staminaGhost = this.stamina;
+    this.flasks = this.stats.flaskMax;
+    this.attackTimer = 0;
+    this.attackKind = 'none';
+    this.dodgeTimer = 0;
+    this.isBlocking = false;
+    this.blockHeld = false;
+    this.isSprinting = false;
+    this.isFlying = false;
+    this.isGrounded = true;
+    this.playerVy = 0;
+    this.bossIntroTimer = 0;
+    this.executionCamTimer = 0;
+    this.cinematicType = 'none';
+    this.cinematicTimer = 0;
+    this.cinematicBars = 0;
+    this.cinematicTarget = 0;
+    this.timeScale = 1.0;
+    this.zoneFadeAlpha = 0;
+    this.transitionPhase = 'none';
+    this.pendingTransitionDoor = null;
+    this.camDistTarget = 5.6;
+    this.camDist = 4.9;
+    this.playerRig.root.visible = true;
+
+    this.clearEntities();
+    this.disposeArenaGroup();
+
+    const built = buildFortressEnvironment(this.maxAnisotropy);
+    this.arenaGroup = built.group;
+    this.skyDome = built.skyDome;
+    this.flames = built.flames;
+    this.animatedProps = built.animatedProps;
+    this.fortressInteractables = built.interactables;
+    this.fortressDoors = built.doors;
+    this.fortressWallColliders = built.wallColliders;
+    this.fortressNpcMotions = built.npcMotions;
+    this.fortressRetainerRigs = built.retainerRigs;
+    this.trainingDummy = { ...built.trainingDummy, shake: 0 };
+    this.brazierLights = [];
+    this.mistPlanes = [];
+    this.shrineVisuals = [];
+    this.doorVisuals = [];
+    this.scene.background = new THREE.Color(0x1b2038);
+    this.scene.fog = new THREE.FogExp2(0x2a2e4a, 0.0028);
+    this.keyLight.color.setHex(0xd8d6ff);
+    this.keyLight.intensity = 1.95;
+    this.hemiLight.color.setHex(0x9a9ad8);
+    this.hemiLight.groundColor.setHex(0x433b4a);
+    this.hemiLight.intensity = 0.92;
+    this.rimLight.color.setHex(0xf2b462);
+    this.rimLight.intensity = 0.62;
+    this.scene.add(this.arenaGroup);
+    this.collectRoomRoofs(this.arenaGroup);
+
+    this.currentZoneId = 'fortress';
+    this.playerPos.set(0, 0, 5.2);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.camYaw = 0;
+    this.camPitch = 0.28;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.camLookSmooth.set(0, 1.9, 3.6);
+    this.camera.position.set(0.25, 3.25, 8.6);
+    this.audio.setMusicMode('bastion');
+    this.combatLogEvent = 'The Bastion · [V] Open Doors & Interact · [M] Map · Scroll up to pan above';
+    this.pushNotification('THE BASTION', 'Power. Order. Eternity. · Press [M] for Map', 'gold', 5.0);
+    this.mode = 'playing';
+    this.emitHud();
+  }
+
+  public startBattle(save: PlayerSave): void {
+    this.audio.unlock();
+    this.isFortress = false;
+    this.notifications = [];
+    this.openedChests = new Set<string>(save.openedChests ?? []);
+    this.syncSave(save);
+    this.lastTacticDoctrine = save.tactics?.doctrine ?? DEFAULT_TACTICS.doctrine;
     this.audio.setRegion(this.region.id);
 
     this.hp = this.stats.maxHp;
@@ -1019,6 +1340,7 @@ export class SovereignEngine {
     this.cinematicBars = 0;
     this.cinematicTarget = 0;
     this.camRoll = 0;
+    this.playerRig.root.visible = true;
 
     this.clearEntities();
     this.layout = buildJourneyLayout(this.region);
@@ -1038,17 +1360,27 @@ export class SovereignEngine {
     } else {
       this.playerPos.set(this.layout.startPos.x, 0, this.layout.startPos.z);
     }
+    this.playerPos.y = this.getGroundY(this.playerPos.x, this.playerPos.z, 0);
     this.playerVel.set(0, 0, 0);
     this.playerVy = 0;
     this.isGrounded = true;
     this.playerYaw = Math.PI;
     this.camYaw = 0;
+    this.camDistTarget = 7.2;
+    this.camDist = 7.2;
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
-    this.camLookSmooth.set(this.playerPos.x, 1.95, this.playerPos.z);
-    this.camera.position.set(this.playerPos.x + 0.82, 4.6, this.playerPos.z + 8.6);
+    this.camLookSmooth.set(this.playerPos.x, this.playerPos.y + 1.95, this.playerPos.z);
+    const startCamPos = new THREE.Vector3(
+      this.playerPos.x + 0.65,
+      this.playerPos.y + 4.0,
+      this.playerPos.z + 6.9,
+    );
+    this.clampCameraToWall(startCamPos, this.playerPos.y + 2.0);
+    this.camera.position.copy(startCamPos);
 
     this.spawnEnemiesForZone(this.currentZoneId);
+    this.spawnAlliedArmy();
     this.applyFormVisuals();
 
     const startZone = getZoneById(this.currentZoneId, this.layout);
@@ -1061,16 +1393,11 @@ export class SovereignEngine {
       0.45,
     );
     if (resumeAtSanctuary) {
-      this.showBanner(
-        'RESUMED AT SANCTUARY',
-        `${cp.name} · ${startZone.name}`,
-        'gold',
-        3.2,
-      );
+      this.pushNotification('SANCTUARY RESUMED', `${cp.name} · ${startZone.name}`, 'gold', 4.2);
       this.combatLogEvent = `Resumed at ${cp.name} · Press M for Map`;
     } else {
-      this.showBanner(startZone.name, `${this.region.name} · ${startZone.subtitle}`, 'neutral', 3.0);
-      this.combatLogEvent = 'Cross the Northern Passage · Press M for Map';
+      this.pushNotification(startZone.name.toUpperCase(), `${this.region.name} · Ash Guard Deployed`, 'tactic', 4.5);
+      this.combatLogEvent = 'Cross the Northern Passage · [B] Cycle Army Tactics';
     }
 
     this.mode = 'playing';
@@ -1078,6 +1405,10 @@ export class SovereignEngine {
   }
 
   private clearEntities(): void {
+    for (const a of this.allies) {
+      this.scene.remove(a.rig.root);
+    }
+    this.allies = [];
     for (const e of this.enemies) {
       this.scene.remove(e.rig.root);
       if (e.telegraphRing) this.scene.remove(e.telegraphRing);
@@ -1297,17 +1628,57 @@ export class SovereignEngine {
       imperial_manticore: { name: 'Imperial Manticore', hp: 340, dmg: 32, spd: 5.2, poise: 145, range: 4.2, radius: 1.4, essence: 78, xp: 104 },
     };
 
+    const wasInitialized = this.initializedZones.has(zoneId);
     const list: Array<{ kind: Exclude<EnemyKind, 'boss'>; x: number; z: number; yaw?: number; hp?: number; aggro?: boolean }> =
-      this.initializedZones.has(zoneId)
+      wasInitialized
         ? this.savedZoneEnemies.get(zoneId) ?? []
         : (this.layout.spawnsByZone[zoneId] ?? []).map((sp) => ({ kind: sp.kind, x: sp.x, z: sp.z }));
     this.initializedZones.add(zoneId);
 
     const zone = getZoneById(zoneId, this.layout);
+    const rooftopBuildings = (this.layout.buildingsByZone[zoneId] ?? []).filter((b) => b.hasRooftop);
+    const rangedKinds: EnemyKind[] = [
+      'archer', 'exorcist', 'wraith', 'pyromancer', 'necromancer',
+      'iron_arbiter', 'imperial_cantor', 'seraph_moth',
+    ];
+    let roofCursor = 0;
+
+    // Mass horde reinforcement wave on fresh non-sanctum rooms so hack-and-slash battles feel epic with your Ash Guard
+    if (!wasInitialized && zone.kind !== 'sanctum' && list.length > 0 && list.length < 18) {
+      const extraCount = Math.min(6, Math.max(3, 16 - list.length));
+      const basePool: Array<Exclude<EnemyKind, 'boss'>> = ['thrall', 'infantry', 'hound'];
+      for (let ex = 0; ex < extraCount; ex++) {
+        const template = list[ex % list.length];
+        const ang = (ex / extraCount) * Math.PI * 2 + 0.4;
+        list.push({
+          kind: basePool[ex % basePool.length],
+          x: template.x + Math.cos(ang) * 4.8,
+          z: template.z + Math.sin(ang) * 4.8,
+        });
+      }
+    }
+
     for (const sp of list) {
       const cfg = archetypeStats[sp.kind];
-      const clamped = clampPointToZone(sp.x, sp.z, zone, 2.1, this.region.id);
-      const pos = new THREE.Vector3(clamped.x, 0, clamped.z);
+      let spawnX = sp.x;
+      let spawnZ = sp.z;
+      let spawnY = 0;
+
+      // Place ranged/caster foes on elevated building rooftops for tactical verticality
+      if (!wasInitialized && rooftopBuildings.length > 0 && rangedKinds.includes(sp.kind) && roofCursor < rooftopBuildings.length * 2) {
+        const b = rooftopBuildings[roofCursor % rooftopBuildings.length];
+        const jitterX = ((roofCursor % 2) * 2 - 1) * Math.min(1.4, b.width * 0.22);
+        spawnX = b.x + jitterX;
+        spawnZ = b.z;
+        spawnY = sampleTerrainBaseY(zone, b.x, b.z) + b.height;
+        roofCursor++;
+      } else {
+        const clamped = clampPointToZone(spawnX, spawnZ, zone, 2.1, this.region.id);
+        spawnX = clamped.x;
+        spawnZ = clamped.z;
+        spawnY = sampleZoneElevationY(zone, this.currentBuildings, spawnX, spawnZ, 0);
+      }
+      const pos = new THREE.Vector3(spawnX, spawnY, spawnZ);
 
       const rig = buildEnemyRig(sp.kind, this.region);
       rig.root.position.copy(pos);
@@ -1362,8 +1733,10 @@ export class SovereignEngine {
     const scaleMult = 1 + this.save.newGamePlus * 0.5;
     const rig = buildEnemyRig('boss', this.region, zoneBoss.bossKey);
     const { x, z } = this.layout.bossSpawn;
-    this.bossRevealHeight = 1.0;
-    rig.root.position.set(x, 4.2, z);
+    const groundY = this.getGroundY(x, z, 0);
+    // Spawn boss grounded cleanly with zero drop-in cinematic
+    this.bossRevealHeight = 0;
+    rig.root.position.set(x, groundY, z);
     this.scene.add(rig.root);
 
     const maxHp = Math.round(zoneBoss.hp * scaleMult * 1.48 * 2.5);
@@ -1372,7 +1745,7 @@ export class SovereignEngine {
       kind: 'boss',
       name: zoneBoss.name,
       rig,
-      pos: new THREE.Vector3(x, 0, z),
+      pos: new THREE.Vector3(x, groundY, z),
       vel: new THREE.Vector3(),
       yaw: 0,
       hp: maxHp,
@@ -1396,9 +1769,9 @@ export class SovereignEngine {
       walkPhase: 0,
       telegraphRing: null,
       aggro: false,
-      spawnPos: new THREE.Vector3(x, 0, z),
+      spawnPos: new THREE.Vector3(x, groundY, z),
     });
-    this.bossFocusPos.set(x, 2.5, z);
+    this.bossFocusPos.set(x, groundY + 2.5, z);
   }
 
   private triggerCinematic(
@@ -1407,43 +1780,442 @@ export class SovereignEngine {
     slowMo = 1.0,
     roll = 0,
   ): void {
+    // Cinematic boss intros & ultimates disabled for instant responsive hack-and-slash flow
+    if (type === 'boss_intro' || type === 'apocalypse') return;
     this.cinematicType = type;
     this.cinematicTimer = duration;
     this.cinematicDuration = Math.max(0.01, duration);
     this.cinematicTarget = 1;
-    this.cinematicBars = Math.max(this.cinematicBars, type === 'parry' ? 0.55 : 0.92);
+    this.cinematicBars = Math.max(this.cinematicBars, type === 'parry' ? 0.55 : 0.72);
     this.timeScale = Math.min(this.timeScale, slowMo);
     this.timeScaleTarget = 1.0;
     this.camRoll = roll;
-    if (type === 'boss_intro') {
-      this.bossIntroTimer = duration;
-    } else {
-      this.executionCamTimer = duration;
-    }
+    this.executionCamTimer = duration;
   }
 
   private awakenBoss(boss: EnemyEntity): void {
     if (this.aggroedBossZones.has(this.currentZoneId)) return;
     this.aggroedBossZones.add(this.currentZoneId);
     boss.aggro = true;
+    this.bossIntroTimer = 0;
     this.bossIntroBeat = 0;
-    this.bossRevealHeight = 1.0;
-    this.bossFocusPos.set(boss.pos.x, 2.8, boss.pos.z);
-    // Epic 5.2-second multi-beat boss awakening cinematic
-    this.triggerCinematic('boss_intro', 5.2, 0.56, 0.025);
+    this.bossRevealHeight = 0;
+    this.bossFocusPos.set(boss.pos.x, boss.pos.y + 2.6, boss.pos.z);
+    // Engage immediately — no cinematic boss intro lock or center boss-name banner
     this.audio.playBossRoar();
     this.audio.setMusicMode('boss');
     const accent = this.activeZoneBoss?.accent ?? this.region.bossAccent;
-    this.spawnShockwave(boss.pos.x, boss.pos.z, accent, 2.0, 22, 1.25);
-    this.spawnShockwave(boss.pos.x, boss.pos.z, 0xf5be58, 1.2, 15.0, 0.92);
-    this.spawnBurst(boss.pos.x, 3.2, boss.pos.z, accent, 56, 13.5);
-    const titleSub =
-      this.activeZoneBoss?.isFinalBoss && this.activeZoneBoss.phases
-        ? this.activeZoneBoss.phases[0]
-        : this.activeZoneBoss?.title ?? this.region.bossTitle;
-    this.showBanner(boss.name, titleSub, 'gold', 5.0);
-    this.shakeStrength = 0.88;
+    this.spawnShockwave(boss.pos.x, boss.pos.z, accent, 1.8, 16, 0.85);
+    this.spawnBurst(boss.pos.x, boss.pos.y + 2.6, boss.pos.z, accent, 32, 10.5);
+    this.shakeStrength = 0.55;
     this.callbacks.onBossEncounter?.(this.region.id, this.activeZoneBoss?.bossKey);
+  }
+
+  private spawnAlliedArmy(): void {
+    for (const a of this.allies) this.scene.remove(a.rig.root);
+    this.allies = [];
+    if (this.isFortress) return;
+
+    const knightRank = this.save.retainerRanks?.first_knight ?? 0;
+    const magisterRank = this.save.retainerRanks?.royal_magister ?? 0;
+    // Expanded army composition with Commanders and Battle Mages
+    const roles: AllyRig['role'][] = ['veydran', 'commander', 'mage'];
+    const guardCount = Math.min(9, 5 + Math.floor((knightRank + magisterRank * 0.5) * 0.75));
+    const pool: AllyRig['role'][] = ['vanguard', 'halberd', 'arbalest', 'mage', 'commander'];
+    for (let i = 0; i < guardCount; i++) {
+      roles.push(pool[i % pool.length]);
+    }
+    const levelMult = 1 + (this.save.level - 1) * 0.08 + knightRank * 0.18 + this.save.newGamePlus * 0.25;
+
+    roles.forEach((role, idx) => {
+      const isVeydran = role === 'veydran';
+      const isCommander = role === 'commander';
+      const isMage = role === 'mage';
+      const rig = buildAllyRig(role);
+      const offX = idx === 0 ? -3.0 : (idx % 2 === 1 ? 1 : -1) * (2.8 + Math.floor(idx / 2) * 1.9);
+      const offZ = 3.0 + Math.floor(idx / 2) * 1.9;
+      const sx = this.playerPos.x + offX;
+      const sz = this.playerPos.z + offZ;
+      const sy = this.getGroundY(sx, sz, 0);
+      rig.root.position.set(sx, sy, sz);
+      this.scene.add(rig.root);
+
+      const baseHp = isVeydran ? 720 : isCommander ? 480 : role === 'halberd' ? 320 : isMage ? 260 : role === 'arbalest' ? 240 : 360;
+      const baseDmg = isVeydran ? 58 : isCommander ? 42 : isMage ? 38 : role === 'halberd' ? 34 : role === 'arbalest' ? 30 : 28;
+      const maxHp = Math.round(baseHp * levelMult);
+      const damage = Math.round(baseDmg * levelMult);
+      const unitLabel = isVeydran
+        ? 'Lord Veydran'
+        : isCommander
+          ? 'Ash Commander'
+          : isMage
+            ? 'Battle Mage'
+            : role === 'halberd'
+              ? 'Ash Halberdier'
+              : role === 'arbalest'
+                ? 'Ash Arbalest'
+                : 'Ash Vanguard';
+      this.allies.push({
+        id: this.nextAllyId++,
+        name: unitLabel,
+        role,
+        rig,
+        pos: new THREE.Vector3(sx, sy, sz),
+        vel: new THREE.Vector3(),
+        yaw: this.playerYaw,
+        hp: maxHp,
+        maxHp,
+        damage,
+        speed: isVeydran ? 7.8 : isCommander ? 7.4 : isMage ? 6.6 : role === 'arbalest' ? 6.6 : 7.2,
+        attackCooldown: 0.35 + idx * 0.1,
+        attackAnim: 0,
+        walkPhase: idx * 0.9,
+        slotIndex: idx,
+        alive: true,
+      });
+    });
+  }
+
+  private getNearbyChest(radius = 3.8): ChestVisual | null {
+    let best: ChestVisual | null = null;
+    let bestDist = radius;
+    for (const ch of this.chests) {
+      if (ch.opened) continue;
+      const d = Math.hypot(this.playerPos.x - ch.spec.x, this.playerPos.z - ch.spec.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = ch;
+      }
+    }
+    return best;
+  }
+
+  private getNearbyFortressInteractable(radius = 3.8): FortressInteractable | null {
+    if (!this.isFortress) return null;
+    let best: FortressInteractable | null = null;
+    let bestDist = radius;
+    for (const it of this.fortressInteractables) {
+      const d = Math.hypot(this.playerPos.x - it.x, this.playerPos.z - it.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = it;
+      }
+    }
+    return best;
+  }
+
+  private detonateTrap(tr: TrapVisual, triggeredBy: string): void {
+    if (tr.destroyed || tr.cooldownLeft > 0) return;
+    const isReusable =
+      tr.spec.kind === 'flame_grate' ||
+      tr.spec.kind === 'flame_fissure' ||
+      tr.spec.kind === 'spike_plate' ||
+      tr.spec.kind === 'spore_vent' ||
+      tr.spec.kind === 'vine_snare' ||
+      tr.spec.kind === 'water_pool';
+    if (isReusable) {
+      tr.cooldownLeft = tr.spec.kind === 'water_pool' ? 4.5 : tr.spec.kind === 'vine_snare' ? 6.5 : tr.spec.cooldown;
+    } else {
+      tr.destroyed = true;
+      tr.coreMesh.visible = false;
+      tr.ringMesh.visible = false;
+      if (tr.light) tr.light.intensity = 0;
+    }
+
+    const { x, z, radius, damage, kind } = tr.spec;
+    const ty = this.getGroundY(x, z, 0);
+    const col =
+      kind === 'spore_vent' || kind === 'vine_snare'
+        ? 0x5cd675
+        : kind === 'water_pool'
+          ? 0x4fb4f5
+          : kind === 'spike_plate'
+            ? 0xd8dce4
+            : kind === 'crumbling_pillar'
+              ? 0xd4a656
+              : 0xf05c28;
+    this.spawnShockwave(x, z, col, 0.8, radius * 1.4, 0.55);
+    this.spawnBurst(x, ty + 1.0, z, col, 24, 8.8);
+    this.shakeStrength = Math.max(this.shakeStrength, kind === 'water_pool' ? 0.22 : 0.42);
+    this.audio.playShockwave();
+
+    let hitEnemyCount = 0;
+    let hitBoss = false;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (Math.hypot(e.pos.x - x, e.pos.z - z) <= radius + e.radius) {
+        const tone =
+          kind === 'spore_vent' || kind === 'vine_snare'
+            ? 'poison'
+            : kind === 'water_pool'
+              ? 'ice'
+              : 'burn';
+        const effDmg = (kind === 'water_pool' ? damage * 0.65 : damage) * (e.kind === 'boss' ? 2.4 : 1.5);
+        this.damageEnemy(e, effDmg, kind === 'crumbling_pillar' || kind === 'flame_fissure' ? 120 : 82, true, tone);
+        if (kind === 'spore_vent') {
+          e.poisonTimer = 4.2;
+          e.slowTimer = 3.2;
+        } else if (kind === 'vine_snare') {
+          // Grasping natural vines root foes in place and deal thorn poison
+          e.slowTimer = 4.0;
+          e.poisonTimer = 3.0;
+          e.staggerTimer = Math.max(e.staggerTimer, e.kind === 'boss' ? 1.1 : 1.9);
+        } else if (kind === 'water_pool') {
+          // Chilling water slows foes and conducts shock/frost
+          e.slowTimer = 4.6;
+          e.staggerTimer = Math.max(e.staggerTimer, e.kind === 'boss' ? 0.55 : 0.95);
+        } else if (kind === 'oil_cask' || kind === 'flame_grate' || kind === 'flame_fissure') {
+          e.burnTimer = 4.5;
+          if (kind === 'flame_fissure') {
+            const dx = e.pos.x - x;
+            const dz = e.pos.z - z;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            e.pos.x += (dx / len) * 1.4;
+            e.pos.z += (dz / len) * 1.4;
+          }
+        }
+        if (e.kind === 'boss') hitBoss = true;
+        hitEnemyCount++;
+      }
+    }
+
+    // Player takes light danger/CC if standing directly in the activated trap
+    if (this.invulnTimer <= 0 && Math.hypot(this.playerPos.x - x, this.playerPos.z - z) <= radius * 0.68) {
+      if (kind !== 'water_pool') {
+        this.damagePlayer(Math.round(damage * 0.24));
+      }
+    }
+
+    if (hitEnemyCount > 0 || triggeredBy !== 'player') {
+      const label = kind.replace('_', ' ').toUpperCase();
+      this.pushNotification(
+        hitBoss ? `BOSS HIT · ${label}` : `TRAP · ${label}`,
+        `${hitEnemyCount} foe${hitEnemyCount === 1 ? '' : 's'} caught (${triggeredBy})`,
+        'trap',
+        3.2,
+      );
+    }
+  }
+
+  private updateTraps(dt: number): void {
+    if (this.isFortress || this.traps.length === 0) return;
+    for (const tr of this.traps) {
+      if (tr.destroyed) continue;
+      if (tr.cooldownLeft > 0) {
+        tr.cooldownLeft = Math.max(0, tr.cooldownLeft - dt);
+        (tr.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.14;
+        continue;
+      }
+      const pulse = 0.3 + Math.sin(this.elapsed * 3.2 + tr.spec.x) * 0.1;
+      (tr.ringMesh.material as THREE.MeshBasicMaterial).opacity = pulse;
+
+      const isStepTrap =
+        tr.spec.kind === 'spike_plate' ||
+        tr.spec.kind === 'flame_grate' ||
+        tr.spec.kind === 'flame_fissure' ||
+        tr.spec.kind === 'spore_vent' ||
+        tr.spec.kind === 'vine_snare' ||
+        tr.spec.kind === 'water_pool';
+
+      let triggeredBy = '';
+      for (const e of this.enemies) {
+        if (!e.aggro) continue;
+        const d = Math.hypot(e.pos.x - tr.spec.x, e.pos.z - tr.spec.z);
+        if (isStepTrap) {
+          if (d < tr.spec.radius * 0.6) {
+            triggeredBy = e.kind === 'boss' ? e.name : 'enemy';
+            break;
+          }
+        } else if (e.kind === 'boss' && d < tr.spec.radius * 0.85) {
+          triggeredBy = e.name;
+          break;
+        }
+      }
+      if (!triggeredBy && isStepTrap) {
+        if (Math.hypot(this.playerPos.x - tr.spec.x, this.playerPos.z - tr.spec.z) < tr.spec.radius * 0.44) {
+          triggeredBy = 'footstep';
+        }
+      }
+      if (triggeredBy) {
+        this.detonateTrap(tr, triggeredBy);
+      }
+    }
+  }
+
+  private updateAllies(dt: number): void {
+    if (this.isFortress || this.allies.length === 0) return;
+    const tacticCfg = this.save.tactics ?? DEFAULT_TACTICS;
+    const tDef = ARMY_TACTICS.find((t) => t.doctrine === tacticCfg.doctrine) ?? ARMY_TACTICS[0];
+
+    for (const a of this.allies) {
+      if (!a.alive) continue;
+      if (a.attackCooldown > 0) a.attackCooldown -= dt;
+      if (a.attackAnim > 0) a.attackAnim = Math.max(0, a.attackAnim - dt * 3.8);
+
+      // Select target according to customizable army tactics
+      let target: EnemyEntity | null = null;
+      let bestScore = Infinity;
+      const rangedTypes: EnemyKind[] = [
+        'archer', 'exorcist', 'wraith', 'pyromancer', 'necromancer', 'iron_arbiter', 'imperial_cantor', 'seraph_moth',
+      ];
+      for (const e of this.enemies) {
+        const dPlayer = Math.hypot(e.pos.x - this.playerPos.x, e.pos.z - this.playerPos.z);
+        if (dPlayer > tDef.guardRadius + 16 && !e.aggro) continue;
+        let score = Math.hypot(e.pos.x - a.pos.x, e.pos.z - a.pos.z);
+        if (tDef.doctrine === 'boss_hunter' && e.kind === 'boss') score *= 0.28;
+        if ((tDef.doctrine === 'flank_suppress' || tacticCfg.prioritizeRanged) && rangedTypes.includes(e.kind)) {
+          score *= 0.55;
+        }
+        if (tDef.doctrine === 'sovereign_bastion' && dPlayer < 7.5) score *= 0.45;
+        if (score < bestScore) {
+          bestScore = score;
+          target = e;
+        }
+      }
+
+      let desiredX = this.playerPos.x;
+      let desiredZ = this.playerPos.z;
+      // Formation offset behind/beside Sovereign when idle or regrouping
+      const slot = a.slotIndex;
+      const formX =
+        tacticCfg.formation === 'line'
+          ? ((slot % 2 === 0 ? -1 : 1) * (1.8 + Math.floor(slot / 2) * 1.4))
+          : tacticCfg.formation === 'scatter'
+            ? Math.sin(slot * 1.15) * 6.4
+            : (slot % 2 === 0 ? -1 : 1) * (1.6 + Math.floor(slot / 2) * 1.8);
+      const formZ =
+        tacticCfg.formation === 'line'
+          ? 2.4 + Math.floor(slot / 2) * 0.9
+          : tacticCfg.formation === 'scatter'
+            ? Math.cos(slot * 1.15) * 3.8 + 2.0
+            : -0.6 + Math.floor(slot / 2) * 2.1;
+      const sinY = Math.sin(this.playerYaw);
+      const cosY = Math.cos(this.playerYaw);
+      desiredX = this.playerPos.x - sinY * formZ + cosY * formX;
+      desiredZ = this.playerPos.z - cosY * formZ - sinY * formX;
+
+      let moving = false;
+      if (target) {
+        const dist = Math.hypot(target.pos.x - a.pos.x, target.pos.z - a.pos.z);
+        const engageRange =
+          a.role === 'arbalest' ? 15.5 : a.role === 'mage' ? 16.5 : a.role === 'halberd' ? 3.5 : 2.85;
+        if (dist > engageRange) {
+          desiredX = target.pos.x;
+          desiredZ = target.pos.z;
+        } else {
+          desiredX = a.pos.x;
+          desiredZ = a.pos.z;
+          a.yaw = Math.atan2(target.pos.x - a.pos.x, target.pos.z - a.pos.z);
+          if (a.attackCooldown <= 0) {
+            a.attackCooldown =
+              a.role === 'arbalest'
+                ? 1.5
+                : a.role === 'mage'
+                  ? 1.85
+                  : a.role === 'veydran'
+                    ? 0.85
+                    : a.role === 'commander'
+                      ? 1.05
+                      : 1.12;
+            a.attackAnim = 1.0;
+            const hitDmg = Math.round(a.damage * tDef.damageMult);
+            if (a.role === 'mage') {
+              // Battle Mage casts frost-slow bolt + periodic AoE heal/ward for Sovereign & nearby allies
+              this.damageEnemy(target, hitDmg, 32, false, 'ice');
+              target.slowTimer = Math.max(target.slowTimer ?? 0, 3.6);
+              this.spawnBurst(target.pos.x, target.pos.y + 1.4, target.pos.z, 0x64d2ff, 12, 5.2);
+              this.spawnShockwave(target.pos.x, target.pos.z, 0x64d2ff, 0.3, 2.8, 0.35);
+              if (this.hp < this.stats.maxHp && this.hp > 0) {
+                this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.012));
+              }
+            } else if (a.role === 'commander') {
+              // Commander shock-slam staggers enemies and rallies nearby troops
+              this.damageEnemy(target, hitDmg, 54, false, 'shock');
+              target.slowTimer = Math.max(target.slowTimer ?? 0, 2.0);
+              this.spawnShockwave(target.pos.x, target.pos.z, 0xf2b458, 0.4, 3.2, 0.36);
+              this.spawnBurst(target.pos.x, target.pos.y + 1.2, target.pos.z, 0xf2b458, 8, 4.4);
+            } else if (a.role === 'veydran') {
+              // Veydran heavy shock cleave with knockback CC
+              this.damageEnemy(target, hitDmg, 64, true, 'shock');
+              target.staggerTimer = Math.max(target.staggerTimer, target.kind === 'boss' ? 0.55 : 1.0);
+              this.spawnBurst(target.pos.x, target.pos.y + 1.2, target.pos.z, 0xffd27a, 9, 4.8);
+            } else if (a.role === 'halberd') {
+              // Halberdier snare sweep slows targets
+              this.damageEnemy(target, hitDmg, 34, false, 'normal');
+              target.slowTimer = Math.max(target.slowTimer ?? 0, 2.2);
+            } else {
+              this.damageEnemy(target, hitDmg, 22, false, 'normal');
+              if (a.role === 'arbalest') {
+                target.slowTimer = Math.max(target.slowTimer ?? 0, 1.4);
+                this.spawnBurst(target.pos.x, target.pos.y + 1.3, target.pos.z, 0x85d4e8, 5, 4.0);
+              }
+            }
+          }
+        }
+      }
+
+      const dx = desiredX - a.pos.x;
+      const dz = desiredZ - a.pos.z;
+      const dMove = Math.hypot(dx, dz);
+      if (dMove > 0.75) {
+        const spd = a.speed * tDef.speedMult;
+        a.pos.x += (dx / dMove) * Math.min(dMove, spd * dt);
+        a.pos.z += (dz / dMove) * Math.min(dMove, spd * dt);
+        a.yaw = Math.atan2(dx, dz);
+        moving = true;
+      }
+
+      // Soft separation between allies so squads read clearly
+      for (const other of this.allies) {
+        if (other === a || !other.alive) continue;
+        const ox = a.pos.x - other.pos.x;
+        const oz = a.pos.z - other.pos.z;
+        const od = Math.hypot(ox, oz);
+        if (od > 0.01 && od < 1.35) {
+          a.pos.x += (ox / od) * (1.35 - od) * dt * 3.2;
+          a.pos.z += (oz / od) * (1.35 - od) * dt * 3.2;
+        }
+      }
+
+      this.clampToJourney(a.pos, 1.4);
+      a.pos.y = this.getGroundY(a.pos.x, a.pos.z, a.pos.y);
+      a.rig.root.position.copy(a.pos);
+      a.rig.root.rotation.y = a.yaw;
+
+      // Animate walk stride + attack swing
+      if (moving) {
+        a.walkPhase += dt * 10.5;
+        a.rig.leftLeg.rotation.x = Math.sin(a.walkPhase) * 0.52;
+        a.rig.rightLeg.rotation.x = -Math.sin(a.walkPhase) * 0.52;
+      } else {
+        a.rig.leftLeg.rotation.x = THREE.MathUtils.damp(a.rig.leftLeg.rotation.x, 0, 10, dt);
+        a.rig.rightLeg.rotation.x = THREE.MathUtils.damp(a.rig.rightLeg.rotation.x, 0, 10, dt);
+      }
+      if (a.attackAnim > 0) {
+        a.rig.rightArm.rotation.x = -1.6 + (1 - a.attackAnim) * 2.1;
+      } else {
+        a.rig.rightArm.rotation.x = THREE.MathUtils.damp(a.rig.rightArm.rotation.x, moving ? Math.sin(a.walkPhase + 3.1) * 0.3 : -0.25, 9, dt);
+      }
+
+      // Billboard HP strip + passive damage check from close enemies
+      a.rig.hpBarGroup.lookAt(this.camera.position);
+      const hpPct = Math.max(0.01, a.hp / Math.max(1, a.maxHp));
+      a.rig.hpBarFill.scale.x = hpPct;
+      a.rig.hpBarFill.position.x = -(1 - hpPct) * 0.57;
+
+      // Subtle slow trickle damage if overwhelmed so allies feel alive in mass battles
+      for (const e of this.enemies) {
+        if (e.aggro && e.staggerTimer <= 0 && Math.hypot(e.pos.x - a.pos.x, e.pos.z - a.pos.z) < 2.2 + e.radius) {
+          const dps = (e.damage * 0.22) * (1 - tDef.armorBonus);
+          a.hp -= dps * dt;
+        }
+      }
+      if (a.hp <= 0) {
+        a.alive = false;
+        a.rig.root.visible = false;
+        this.pushNotification('ALLY FALLEN', `${a.name} withdrew to regroup`, 'trap', 3.0);
+      }
+    }
   }
 
   private applyFormVisuals(): void {
@@ -3232,6 +4004,63 @@ export class SovereignEngine {
     if (this.mode !== 'playing' || this.battleEnded) return;
     this.audio.unlock();
 
+    // Cinder Bastion interactive doors, Court members, War Room, Throne Room, Armory, & Library
+    if (this.isFortress) {
+      const it = this.getNearbyFortressInteractable(4.2);
+      if (it) {
+        if (it.kind === 'door' && it.doorId) {
+          const door = this.fortressDoors.find((d) => d.id === it.doorId);
+          if (door) {
+            door.isOpen = !door.isOpen;
+            this.audio.playDoorCreak(door.isOpen);
+            this.pushNotification(
+              door.isOpen ? `OPENED · ${door.label.toUpperCase()}` : `CLOSED · ${door.label.toUpperCase()}`,
+              door.isOpen ? 'Step inside' : 'Door latched',
+              'gold',
+              2.0,
+            );
+          }
+          return;
+        }
+        this.audio.playHarvest();
+        let targetId = it.id;
+        if (it.id === 'station_war_table') targetId = 'war_table';
+        else if (it.id === 'station_throne') targetId = 'throne_room';
+        else if (it.id === 'station_forge') targetId = 'armory';
+        else if (it.id === 'station_codex' || it.id === 'station_codex_vizier') targetId = 'library';
+        else if (it.id === 'station_sanctuary') targetId = 'war_table';
+        else if (it.retainerId) targetId = it.retainerId;
+        else if (it.id.startsWith('npc_guard_')) targetId = 'ash_soldier';
+        this.callbacks.onFortressInteract?.(targetId);
+      }
+      return;
+    }
+
+    // Loot Chests interactable with [V]
+    const chest = this.getNearbyChest(3.9);
+    if (chest) {
+      chest.opened = true;
+      chest.lidPivot.rotation.x = -1.15;
+      chest.glowMesh.visible = false;
+      chest.light.intensity = 0;
+      this.openedChests.add(chest.spec.id);
+      this.sessionEssence += chest.spec.essence;
+      this.audio.playVictoryBell();
+      this.spawnShockwave(chest.spec.x, chest.spec.z, 0xf2c66d, 0.5, 5.4, 0.6);
+      this.spawnBurst(chest.spec.x, chest.group.position.y + 1.0, chest.spec.z, 0xf2c66d, 26, 7.2);
+      const matSummary = Object.entries(chest.spec.materials)
+        .map(([k, v]) => {
+          const def = CRAFTING_MATERIALS.find((m) => m.id === k);
+          return `+${v} ${def?.name ?? k}`;
+        })
+        .join(', ');
+      this.pushNotification('CHEST OPENED', `+${chest.spec.essence} Essence${matSummary ? ` · ${matSummary}` : ''}`, 'chest', 5.0);
+      this.combatLogEvent = `Opened ${chest.spec.name}`;
+      this.callbacks.onChestOpened?.(chest.spec.id, chest.spec.essence, chest.spec.materials);
+      this.emitHud();
+      return;
+    }
+
     let harvested = 0;
     for (let i = this.remnants.length - 1; i >= 0; i--) {
       const r = this.remnants[i];
@@ -3303,7 +4132,7 @@ export class SovereignEngine {
         startVictimY: target.rig.bodyPivot.position.y,
       };
       this.audio.playHarvest();
-      this.showBanner(execInfo.label, `${this.weapon.name} · Execution`, 'destruction', 2.4);
+      this.pushNotification('EXECUTION', `${execInfo.label} · ${this.weapon.name}`, 'execute', 3.6);
       this.combatLogEvent = `${execInfo.label} · ${this.weapon.name}`;
       return;
     }
@@ -3406,7 +4235,22 @@ export class SovereignEngine {
   }
 
   public triggerApocalypse(): void {
-    if (this.mode !== 'playing' || this.battleEnded || this.apocalypseActive) return;
+    if (this.mode !== 'playing' || this.battleEnded) return;
+    if (this.apocalypseActive) {
+      // Pressing G while active cleanly cancels Mourning Apocalypse
+      this.apocalypseActive = false;
+      this.apocalypseTime = 0;
+      this.stats.maxHp = Math.max(100, this.stats.maxHp - this.apocalypseBonusHp);
+      this.stats.maxSorrow = Math.max(50, this.stats.maxSorrow - this.apocalypseBonusSorrow);
+      this.hp = Math.min(this.hp, this.stats.maxHp);
+      this.sorrow = Math.min(this.sorrow, this.stats.maxSorrow);
+      this.apocalypseBonusHp = 0;
+      this.apocalypseBonusSorrow = 0;
+      this.applyFormVisuals();
+      this.pushNotification('ASCENSION CANCELLED', 'Returned to standard stance', 'gold', 2.4);
+      this.combatLogEvent = 'Ultimate cancelled';
+      return;
+    }
     if (this.sorrow < this.stats.maxSorrow * 0.75) {
       this.combatLogEvent = 'Requires 75% Sorrow';
       return;
@@ -3423,13 +4267,13 @@ export class SovereignEngine {
     this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.45));
     this.sorrow = this.stats.maxSorrow;
     this.applyFormVisuals();
-    this.execFocusPos.set(this.playerPos.x, 1.85, this.playerPos.z);
-    this.triggerCinematic('apocalypse', 1.65, 0.45, -0.04);
+    this.execFocusPos.set(this.playerPos.x, this.playerPos.y + 1.85, this.playerPos.z);
+    // No cinematic ultimate lock or center ultimate-name banner
     this.audio.playApocalypse();
     this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xf5be58, 1.2, 16.0, 0.85);
     this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xc8382b, 0.8, 12.2, 0.68);
-    this.showBanner('The Mourning Apocalypse', '7 Sigils Unsealed · Power Overwhelming', 'gold', 3.4);
-    this.shakeStrength = 0.85;
+    this.pushNotification('ASCENDED', '+35% Power · Damage Surge Active', 'gold', 3.8);
+    this.shakeStrength = 0.6;
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -3459,11 +4303,18 @@ export class SovereignEngine {
 
   private triggerSlashArc(tilt: number, scale: number): void {
     if (!this.slashArcMesh) return;
-    this.slashArcTimer = 0.24;
-    this.slashArcMesh.position.set(this.playerPos.x, 1.38, this.playerPos.z);
+    this.slashArcTimer = 0.28;
+    this.fpSwingRecoil = 1.0;
+    this.slashArcMesh.position.set(this.playerPos.x, this.playerPos.y + 1.38, this.playerPos.z);
     this.slashArcMesh.rotation.set(-Math.PI / 2, tilt, -this.playerYaw + Math.PI / 2);
     this.slashArcMesh.scale.setScalar(scale * (this.weapon.reach / 3.9));
-    (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0.92;
+    const colHex = this.form === 'destruction' ? 0xff6b44 : 0xb47bff;
+    (this.slashArcMesh.material as THREE.MeshBasicMaterial).color.setHex(colHex);
+    (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0.96;
+    // Directional blade sparks along swing arc
+    const fwdX = this.playerPos.x + Math.sin(this.playerYaw) * 2.1;
+    const fwdZ = this.playerPos.z + Math.cos(this.playerYaw) * 2.1;
+    this.spawnBurst(fwdX, this.playerPos.y + 1.4, fwdZ, colHex, 7, 5.8);
   }
 
   private findExecutableEnemy(): EnemyEntity | null {
@@ -3500,6 +4351,33 @@ export class SovereignEngine {
 
   private resolveAttackHit(): void {
     const has = (id: string) => this.save.unlockedSkills.includes(id);
+
+    // Allow striking the Cinder Bastion Training Dummy for live damage feedback
+    if (this.isFortress && this.trainingDummy) {
+      const td = this.trainingDummy;
+      const d = Math.hypot(td.x - this.playerPos.x, td.z - this.playerPos.z);
+      if (d <= this.weapon.reach + 1.8) {
+        const isCrit = Math.random() < this.stats.critChance;
+        const dmg = Math.round(this.stats.baseDamage * (this.attackKind === 'heavy' ? 1.8 : 1.0) * (isCrit ? 1.65 : 1.0));
+        this.spawnDamageNumber(new THREE.Vector3(td.x, td.y + 1.9, td.z), `${dmg}`, isCrit ? 'crit' : 'normal');
+        this.spawnBurst(td.x, td.y + 1.4, td.z, 0xe8b45c, 8, 5.2);
+        td.shake = 1.0;
+        this.audio.playHit(isCrit, false);
+        this.comboCount++;
+        this.comboDisplayTimer = 3.2;
+      }
+      return;
+    }
+
+    // Allow player attacks near destructible oil casks or crumbling pillars to detonate traps onto foes!
+    for (const tr of this.traps) {
+      if (tr.destroyed || tr.cooldownLeft > 0) continue;
+      if (tr.spec.kind === 'oil_cask' || tr.spec.kind === 'crumbling_pillar') {
+        if (Math.hypot(tr.spec.x - this.playerPos.x, tr.spec.z - this.playerPos.z) <= this.weapon.reach + 2.4) {
+          this.detonateTrap(tr, 'your strike');
+        }
+      }
+    }
 
     if (this.attackKind === 'light') {
       const reach = this.weapon.reach + (this.apocalypseActive ? 1.15 : 0);
@@ -3547,6 +4425,7 @@ export class SovereignEngine {
           }
         }
         this.audio.playHit(isFinisher || this.comboStep === 2, hits.length > 1);
+        this.audio.playWeaponResonance(isFinisher || this.comboStep === 2, hits.length > 1);
       }
     } else if (this.attackKind === 'heavy') {
       const wid = this.weapon.id;
@@ -3956,6 +4835,14 @@ export class SovereignEngine {
     this.sessionEssence += ess;
     this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + (e.kind === 'boss' ? 40 : 12));
 
+    // Enemy & Boss Material Loot Drops for Forging / Upgrades
+    const drop = rollMaterialDropForEnemy(this.region.id, e.kind);
+    if (drop) {
+      const mDef = CRAFTING_MATERIALS.find((m) => m.id === drop.materialId);
+      this.pushNotification('LOOT DROPPED', `+${drop.amount} ${mDef?.name ?? drop.materialId}`, 'loot', 3.8);
+      this.callbacks.onLootDrop?.(drop.materialId, drop.amount);
+    }
+
     this.spawnBloodDecal(e.pos.x, e.pos.z, e.kind === 'boss' ? 2.2 : 1.15);
     this.spawnBurst(e.pos.x, 1.25, e.pos.z, 0xb01512, e.kind === 'boss' ? 56 : 26, 9.8);
     this.spawnBurst(e.pos.x, 1.45, e.pos.z, 0x70060a, e.kind === 'boss' ? 36 : 16, 7.6);
@@ -3996,11 +4883,11 @@ export class SovereignEngine {
         this.audio.setMusicMode('explore');
         this.audio.playVictoryBell();
         const nextDoor = getZoneById(this.currentZoneId, this.layout).northDoor;
-        this.showBanner(
-          `${e.name.toUpperCase()} VANQUISHED`,
-          nextDoor ? `Northern Passage Unsealed · Proceed to ${nextDoor.targetZoneName}` : 'Sanctum Guardian Defeated',
+        this.pushNotification(
+          'BOSS VANQUISHED',
+          nextDoor ? `Northern Passage Unsealed · ${nextDoor.targetZoneName}` : 'Sanctum Guardian Defeated',
           'gold',
-          4.2,
+          4.8,
         );
         this.combatLogEvent = `Passage Unsealed · +${healBonus} HP & +1 Flask`;
         if (this.activeZoneBoss?.bossKey) {
@@ -4572,16 +5459,16 @@ export class SovereignEngine {
         this.spawnDamageNumber(ex.enemy.pos, `${ex.execDmg}`, 'execute');
         if (ex.killsTarget || ex.enemy.hp <= 0) {
           this.killEnemy(ex.enemy, true);
-          this.showBanner(ex.styleName, `+${ex.execEssence} Essence · +${ex.heal} HP`, 'destruction', 2.2);
+          this.pushNotification('EXECUTED', `${ex.enemy.name} · +${ex.execEssence} Essence · +${ex.heal} HP`, 'execute', 4.0);
         } else {
-          // Surviving 25x-HP boss rises back enraged and bloody!
+          // Surviving boss rises back enraged and bloody!
           ex.enemy.rig.bodyPivot.position.y = ex.startVictimY;
           ex.enemy.rig.bodyPivot.rotation.set(0, 0, 0);
           ex.enemy.staggerTimer = 0.4;
           ex.enemy.attackCooldown = 1.1;
           this.enemies.push(ex.enemy);
           this.spawnBloodDecal(vp.x, vp.z, 1.8);
-          this.showBanner(ex.styleName, `Boss Wounded · -${ex.execDmg} HP`, 'gold', 2.2);
+          this.pushNotification('BOSS WOUNDED', `${ex.styleName} · -${ex.execDmg} HP`, 'gold', 3.6);
         }
       }
     }
@@ -4664,17 +5551,21 @@ export class SovereignEngine {
       }
     }
 
-    // Consistent kingdom background music — NEVER interrupted by minor enemy aggro (only Boss or Apocalypse!)
-    const musicBoss = this.enemies.find((e) => e.kind === 'boss' && e.aggro);
-    this.audio.setMusicMode(
-      this.apocalypseActive
-        ? 'apocalypse'
-        : this.aggroedBossZones.has(this.currentZoneId) && !this.defeatedBossZones.has(this.currentZoneId)
-        ? musicBoss && musicBoss.bossPhase >= 2
-          ? 'boss_phase2'
-          : 'boss'
-        : 'explore',
-    );
+    // Dedicated Bastion music inside Cinder Bastion; consistent kingdom soundtrack elsewhere
+    if (this.isFortress) {
+      this.audio.setMusicMode('bastion');
+    } else {
+      const musicBoss = this.enemies.find((e) => e.kind === 'boss' && e.aggro);
+      this.audio.setMusicMode(
+        this.apocalypseActive
+          ? 'apocalypse'
+          : this.aggroedBossZones.has(this.currentZoneId) && !this.defeatedBossZones.has(this.currentZoneId)
+          ? musicBoss && musicBoss.bossPhase >= 2
+            ? 'boss_phase2'
+            : 'boss'
+          : 'explore',
+      );
+    }
 
     if (!this.isSprinting && !this.isBlocking) {
       this.stamina = Math.min(this.stats.maxStamina, this.stamina + this.stats.staminaRegen * dt);
@@ -4906,7 +5797,7 @@ export class SovereignEngine {
       this.playerPos.addScaledVector(this.playerVel, dt);
     }
 
-    // Jump gravity, Sovereign wing flight (Space ascend, aim camera downward to dive-slam, Shift swoop!) & landing
+    const groundYHere = this.getGroundY(this.playerPos.x, this.playerPos.z, this.playerPos.y);
     if (this.isFlying) {
       const ascend = this.keys.has('Space');
       const effPitchNow = this.camPitch + this.cursorPitchOffset;
@@ -4918,7 +5809,7 @@ export class SovereignEngine {
         ? THREE.MathUtils.lerp(-5.5, -18.5, diveStrength)
         : Math.sin(this.elapsed * 3.1) * 0.65;
       this.playerVy = THREE.MathUtils.damp(this.playerVy, targetVy, 8.5, dt);
-      this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.playerVy * dt, 0, 12.5);
+      this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.playerVy * dt, groundYHere, groundYHere + 12.5);
       // Fast airborne glide boost
       if (this.sprintHeld) {
         this.playerPos.x += this.playerVel.x * 0.48 * dt;
@@ -4936,8 +5827,8 @@ export class SovereignEngine {
         this.audio.playWingFlap();
         this.spawnBurst(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 4, 3.2);
       }
-      if (this.playerPos.y <= 0) {
-        this.playerPos.y = 0;
+      if (this.playerPos.y <= groundYHere + 0.02) {
+        this.playerPos.y = groundYHere;
         const wasDiveSlam = dive && this.playerVy < -7.5;
         this.isFlying = false;
         this.isGrounded = true;
@@ -4947,7 +5838,7 @@ export class SovereignEngine {
           this.shakeStrength = Math.max(this.shakeStrength, 0.55);
           this.audio.playShockwave();
           this.spawnShockwave(this.playerPos.x, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 0.8, 6.2, 0.48);
-          this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 0.7, 3.0);
+          this.spawnVfxObject('sigil', this.playerPos.x, groundYHere + 0.08, this.playerPos.z, this.form === 'sorrow' ? 0xb47bff : 0xe6294b, 0.7, 3.0);
           for (const e of this.enemies) {
             if (e.pos.distanceTo(this.playerPos) <= 6.2 + e.radius) {
               this.damageEnemy(e, this.stats.baseDamage * 1.9, 55, true, 'crit');
@@ -4958,40 +5849,66 @@ export class SovereignEngine {
           this.audio.playFootstep(false);
         }
       }
-    } else if (!this.isGrounded || this.playerVy !== 0 || this.playerPos.y > 0) {
+    } else if (!this.isGrounded || this.playerVy !== 0 || this.playerPos.y > groundYHere + 0.25) {
       this.playerVy -= 30.5 * dt;
       this.playerPos.y += this.playerVy * dt;
-      if (this.playerPos.y <= 0) {
-        this.playerPos.y = 0;
+      if (this.playerPos.y <= groundYHere) {
+        this.playerPos.y = groundYHere;
         if (!this.isGrounded) {
           this.isGrounded = true;
           this.landingSquash = 0.9;
           this.audio.playFootstep(false);
-          this.spawnBurst(this.playerPos.x, 0.14, this.playerPos.z, 0x857b70, 9, 3.2);
+          this.spawnBurst(this.playerPos.x, groundYHere + 0.14, this.playerPos.z, 0x857b70, 9, 3.2);
         }
         this.playerVy = 0;
       }
+    } else {
+      // Smoothly walk up/down steep terrain slopes, stairs & climbable building ramps
+      this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, groundYHere, 18, dt);
     }
 
     this.clampToJourney(this.playerPos, 1.35);
 
-    // Doors/passages are now entered ONLY when clicked directly or by pressing V near them (no auto-walk traversal!)
-
-    // Deferred Sanctum Boss Reveal: works seamlessly across twin-boss sanctums (Korrath & Vyra, Seraphine & Morvath) and all final Sanctums!
-    const zoneBoss = this.layout.bossesByZone[this.currentZoneId];
-    const curZone = getZoneById(this.currentZoneId, this.layout);
-    const bossTriggerZ = curZone.northDoor ? 8 : -4;
-    if (
-      zoneBoss &&
-      !this.defeatedBossZones.has(this.currentZoneId) &&
-      !this.aggroedBossZones.has(this.currentZoneId) &&
-      this.playerPos.z < bossTriggerZ
-    ) {
-      if (!this.spawnedBossZones.has(this.currentZoneId)) {
-        this.spawnBossForZone(zoneBoss, this.currentZoneId);
+    // Tick HUD notifications queue (shown below the Hits box)
+    for (let ni = this.notifications.length - 1; ni >= 0; ni--) {
+      this.notifications[ni].age += rawDt;
+      if (this.notifications[ni].age >= this.notifications[ni].maxAge) {
+        this.notifications.splice(ni, 1);
       }
-      const boss = this.enemies.find((e) => e.kind === 'boss');
-      if (boss) this.awakenBoss(boss);
+    }
+
+    // Animate Cinder Bastion retainers & attackable training dummy
+    if (this.isFortress) {
+      for (const rr of this.fortressRetainerRigs) {
+        rr.rig.bodyPivot.position.y = Math.sin(this.elapsed * 2.2 + rr.baseYaw) * 0.025;
+      }
+      if (this.trainingDummy && this.trainingDummy.shake > 0) {
+        this.trainingDummy.shake = Math.max(0, this.trainingDummy.shake - dt * 4.2);
+        this.trainingDummy.pivot.rotation.z = Math.sin(this.elapsed * 32) * this.trainingDummy.shake * 0.34;
+        this.trainingDummy.pivot.rotation.x = Math.cos(this.elapsed * 26) * this.trainingDummy.shake * 0.22;
+      } else if (this.trainingDummy) {
+        this.trainingDummy.pivot.rotation.z = THREE.MathUtils.damp(this.trainingDummy.pivot.rotation.z, 0, 10, dt);
+        this.trainingDummy.pivot.rotation.x = THREE.MathUtils.damp(this.trainingDummy.pivot.rotation.x, 0, 10, dt);
+      }
+    }
+
+    // Deferred Sanctum Boss Reveal: works seamlessly across twin-boss sanctums and final Sanctums!
+    if (!this.isFortress) {
+      const zoneBoss = this.layout.bossesByZone[this.currentZoneId];
+      const curZone = getZoneById(this.currentZoneId, this.layout);
+      const bossTriggerZ = curZone.northDoor ? 8 : -4;
+      if (
+        zoneBoss &&
+        !this.defeatedBossZones.has(this.currentZoneId) &&
+        !this.aggroedBossZones.has(this.currentZoneId) &&
+        this.playerPos.z < bossTriggerZ
+      ) {
+        if (!this.spawnedBossZones.has(this.currentZoneId)) {
+          this.spawnBossForZone(zoneBoss, this.currentZoneId);
+        }
+        const boss = this.enemies.find((e) => e.kind === 'boss');
+        if (boss) this.awakenBoss(boss);
+      }
     }
 
     this.playerRig.root.position.copy(this.playerPos);
@@ -5003,7 +5920,7 @@ export class SovereignEngine {
       const t = this.getActiveRangedTarget();
       if (t) {
         this.targetMarkerGroup.visible = true;
-        this.targetMarkerGroup.position.set(t.pos.x, 0.04, t.pos.z);
+        this.targetMarkerGroup.position.set(t.pos.x, t.pos.y + 0.04, t.pos.z);
         this.targetMarkerGroup.rotation.y += dt * 1.9;
         const sc = Math.max(0.85, t.radius * 0.92);
         this.targetMarkerGroup.scale.setScalar(sc);
@@ -5016,7 +5933,10 @@ export class SovereignEngine {
 
     if (this.slashArcMesh && this.slashArcTimer > 0) {
       this.slashArcTimer = Math.max(0, this.slashArcTimer - dt);
-      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = (this.slashArcTimer / 0.24) * 0.92;
+      const t = this.slashArcTimer / 0.28;
+      (this.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = t * 0.96;
+      const expand = 1.0 + (1.0 - t) * 0.24;
+      this.slashArcMesh.scale.multiplyScalar(1 + dt * 0.35 * expand);
     }
 
     for (let i = this.dmgNumbers.length - 1; i >= 0; i--) {
@@ -5027,6 +5947,120 @@ export class SovereignEngine {
     }
 
     this.updateEnemies(dt);
+    // Keep all enemies & rooftop archers cleanly seated on terrain slopes & building roofs
+    if (!this.isFortress) {
+      for (const e of this.enemies) {
+        const gy = this.getGroundY(e.pos.x, e.pos.z, e.pos.y);
+        e.pos.y = THREE.MathUtils.damp(e.pos.y, gy, 16, dt);
+        e.rig.root.position.y = e.pos.y;
+      }
+    }
+    this.updateTraps(dt);
+    this.updateAllies(dt);
+    if (this.isFortress) {
+      // Solid interior & curtain wall collision (minimum-penetration push-out)
+      const pPad = 0.56;
+      for (const wc of this.fortressWallColliders) {
+        if (
+          this.playerPos.x > wc.xMin - pPad &&
+          this.playerPos.x < wc.xMax + pPad &&
+          this.playerPos.z > wc.zMin - pPad &&
+          this.playerPos.z < wc.zMax + pPad
+        ) {
+          const penLeft = this.playerPos.x - (wc.xMin - pPad);
+          const penRight = wc.xMax + pPad - this.playerPos.x;
+          const penTop = this.playerPos.z - (wc.zMin - pPad);
+          const penBot = wc.zMax + pPad - this.playerPos.z;
+          const minPen = Math.min(penLeft, penRight, penTop, penBot);
+          if (minPen === penLeft) this.playerPos.x = wc.xMin - pPad;
+          else if (minPen === penRight) this.playerPos.x = wc.xMax + pPad;
+          else if (minPen === penTop) this.playerPos.z = wc.zMin - pPad;
+          else this.playerPos.z = wc.zMax + pPad;
+        }
+      }
+      // Smooth hinged Bastion room doors
+      for (const d of this.fortressDoors) {
+        const target = d.isOpen ? d.openAngle : d.closedAngle;
+        d.currentAngle = THREE.MathUtils.damp(d.currentAngle, target, 7.5, dt);
+        d.pivot.rotation.y = d.currentAngle;
+        // Closed doors gently block passage
+        if (!d.isOpen && Math.abs(this.playerPos.x - d.x) < d.colliderHalfW + 0.55 && Math.abs(this.playerPos.z - d.z) < d.colliderHalfD + 0.55) {
+          if (d.colliderHalfW > d.colliderHalfD) {
+            this.playerPos.z = this.playerPos.z > d.z ? d.z + d.colliderHalfD + 0.58 : d.z - d.colliderHalfD - 0.58;
+          } else {
+            this.playerPos.x = this.playerPos.x > d.x ? d.x + d.colliderHalfW + 0.58 : d.x - d.colliderHalfW - 0.58;
+          }
+        }
+      }
+      // Natural NPC wandering, pacing, facing player, & per-role idle animations inside Bastion rooms
+      for (const m of this.fortressNpcMotions) {
+        const distPlayer = Math.hypot(this.playerPos.x - m.x, this.playerPos.z - m.z);
+        const wp = m.waypoints[m.wpIdx];
+        let isWalking = false;
+        if (distPlayer < 4.2 && m.id !== 'soldier') {
+          // Turn respectfully toward Sovereign when player visits their room
+          const targetYaw = Math.atan2(this.playerPos.x - m.x, this.playerPos.z - m.z);
+          m.rig.root.rotation.y = THREE.MathUtils.damp(m.rig.root.rotation.y, targetYaw, 6, dt);
+        } else if (m.waitTimer > 0) {
+          m.waitTimer -= dt;
+        } else if (wp) {
+          const dx = wp.x - m.x;
+          const dz = wp.z - m.z;
+          const dd = Math.hypot(dx, dz);
+          if (dd > 0.25) {
+            m.x += (dx / dd) * Math.min(dd, m.speed * dt);
+            m.z += (dz / dd) * Math.min(dd, m.speed * dt);
+            m.rig.root.position.set(m.x, sampleTerrainBaseY(FORTRESS_ZONE_DEF, m.x, m.z), m.z);
+            m.rig.root.rotation.y = THREE.MathUtils.damp(m.rig.root.rotation.y, Math.atan2(dx, dz), 7, dt);
+            isWalking = true;
+          } else {
+            m.wpIdx = (m.wpIdx + 1) % m.waypoints.length;
+            m.waitTimer = 2.2 + ((m.phase * 1.7) % 2.4);
+          }
+        }
+        const t = this.elapsed + m.phase;
+        if (isWalking) {
+          const stride = Math.sin(t * 7.2) * 0.44;
+          m.rig.leftLeg.rotation.x = stride;
+          m.rig.rightLeg.rotation.x = -stride;
+          m.rig.leftArm.rotation.x = -stride * 0.55;
+          m.rig.rightArm.rotation.x = stride * 0.45;
+          m.rig.bodyPivot.position.y = Math.abs(Math.cos(t * 7.2)) * 0.05;
+        } else {
+          m.rig.leftLeg.rotation.x = THREE.MathUtils.damp(m.rig.leftLeg.rotation.x, 0, 8, dt);
+          m.rig.rightLeg.rotation.x = THREE.MathUtils.damp(m.rig.rightLeg.rotation.x, 0, 8, dt);
+          m.rig.bodyPivot.position.y = Math.sin(t * 1.9) * 0.032;
+          if (m.idleKind === 'weapon_flourish') {
+            m.rig.rightArm.rotation.x = -0.35 + Math.sin(t * 1.7) * 0.28;
+            m.rig.leftArm.rotation.x = -0.15 + Math.cos(t * 1.2) * 0.08;
+          } else if (m.idleKind === 'cast_orb') {
+            m.rig.rightArm.rotation.x = -0.78 + Math.sin(t * 2.1) * 0.14;
+            if (m.rig.staffOrb) m.rig.staffOrb.rotation.y += dt * 2.4;
+          } else if (m.idleKind === 'read_tome') {
+            m.rig.leftArm.rotation.x = -0.62 + Math.sin(t * 1.3) * 0.06;
+            m.rig.rightArm.rotation.x = -0.42 + Math.cos(t * 1.1) * 0.08;
+          } else if (m.idleKind === 'pray') {
+            m.rig.rightArm.rotation.x = -0.88 + Math.sin(t * 1.4) * 0.06;
+            m.rig.leftArm.rotation.x = -0.88 + Math.sin(t * 1.4) * 0.06;
+          } else if (m.idleKind === 'look_around') {
+            m.rig.bodyPivot.rotation.y = Math.sin(t * 0.85) * 0.22;
+            m.rig.rightArm.rotation.x = -0.12 + Math.sin(t * 1.6) * 0.06;
+          } else {
+            m.rig.rightArm.rotation.x = Math.sin(t * 1.6) * 0.06;
+            m.rig.leftArm.rotation.x = -Math.sin(t * 1.6) * 0.05;
+          }
+        }
+        // Keep interactable ring synced to moving NPC
+        if (m.id !== 'soldier') {
+          const ring = this.fortressInteractables.find((it) => it.retainerId === m.id);
+          if (ring) {
+            ring.x = m.x;
+            ring.z = m.z;
+            ring.ringMesh.position.set(m.x, m.rig.root.position.y + 0.06, m.z);
+          }
+        }
+      }
+    }
     this.updatePullTethersAndHazards(dt);
     this.updateProjectiles(dt);
     this.updateRemnants(dt);
@@ -7523,44 +8557,36 @@ export class SovereignEngine {
       }
 
       if (this.cinematicType === 'execution') {
+        // Pulled-back wide execution kill-cam for clean battlefield framing without wall clipping
         const arch = this.activeExec?.archetype ?? 'greatsword';
-        let sweep = this.playerYaw + Math.PI * 0.35 + (p - 0.5) * 1.45;
-        let rad = 5.2;
-        let h = 2.0;
-        let fov = 42;
+        let sweep = this.playerYaw + Math.PI * 0.35 + (p - 0.5) * 1.35;
+        let rad = 11.8;
+        let h = 4.2;
+        let fov = 50;
         if (arch === 'hammer' || arch === 'spear') {
-          // High crane tracking overhead hoist and ground impact
-          sweep = this.playerYaw + Math.PI * 0.55 + (p - 0.5) * 1.1;
-          rad = THREE.MathUtils.lerp(4.8, 7.6, p);
-          h = p < 0.48 ? THREE.MathUtils.lerp(1.6, 5.2, p / 0.48) : THREE.MathUtils.lerp(5.2, 1.4, (p - 0.48) / 0.52);
-          fov = 44;
+          sweep = this.playerYaw + Math.PI * 0.52 + (p - 0.5) * 1.0;
+          rad = THREE.MathUtils.lerp(11.6, 14.8, p);
+          h = p < 0.48 ? THREE.MathUtils.lerp(3.8, 6.4, p / 0.48) : THREE.MathUtils.lerp(6.4, 3.6, (p - 0.48) / 0.52);
+          fov = 52;
         } else if (arch === 'chakram' || arch === 'fan' || arch === 'claws') {
-          // Rapid 360 orbit around aerial blades/flurry
-          sweep = this.playerYaw + p * Math.PI * 2.2;
-          rad = 5.6 + Math.sin(p * Math.PI) * 1.4;
-          h = 2.1 + Math.sin(p * Math.PI * 2) * 0.65;
-          fov = 47;
-        } else if (arch === 'staff' || arch === 'summon' || arch === 'scythe') {
-          // Intimate low side profile closing in before burst
-          sweep = this.playerYaw + Math.PI * 0.48 - p * 0.72;
-          rad = p < 0.6 ? THREE.MathUtils.lerp(4.6, 3.5, p / 0.6) : THREE.MathUtils.lerp(3.5, 7.2, (p - 0.6) / 0.4);
-          h = THREE.MathUtils.lerp(1.5, 2.8, p);
-          fov = p < 0.6 ? 38 : 50;
+          sweep = this.playerYaw + p * Math.PI * 1.8;
+          rad = 12.2 + Math.sin(p * Math.PI) * 2.0;
+          h = 4.4 + Math.sin(p * Math.PI * 2) * 0.8;
+          fov = 52;
         } else {
-          // Tight low push-in then rip pull-back (greatsword, katana, whip, cannon, bow)
-          sweep = this.playerYaw + Math.PI * 0.25 + p * 0.9;
-          rad = p < 0.5 ? THREE.MathUtils.lerp(6.0, 3.8, p / 0.5) : THREE.MathUtils.lerp(3.8, 6.8, (p - 0.5) / 0.5);
-          h = THREE.MathUtils.lerp(1.15, 2.3, p);
-          fov = p < 0.55 ? 39 : 46;
+          sweep = this.playerYaw + Math.PI * 0.28 + p * 0.85;
+          rad = p < 0.5 ? THREE.MathUtils.lerp(11.4, 13.0, p / 0.5) : THREE.MathUtils.lerp(13.0, 14.4, (p - 0.5) / 0.5);
+          h = THREE.MathUtils.lerp(3.6, 5.2, p);
+          fov = 50;
         }
         _camDesired.set(
           this.execFocusPos.x + Math.sin(sweep) * rad,
-          h,
+          this.execFocusPos.y + h,
           this.execFocusPos.z + Math.cos(sweep) * rad,
         );
-        this.clampCameraToWall(_camDesired, 1.25);
-        this.camera.position.lerp(_camDesired, Math.min(1, dt * 8.2));
-        this.camLookSmooth.lerp(this.execFocusPos, Math.min(1, dt * 11.0));
+        this.clampCameraToWall(_camDesired, 1.5);
+        this.camera.position.lerp(_camDesired, Math.min(1, dt * 7.8));
+        this.camLookSmooth.lerp(this.execFocusPos, Math.min(1, dt * 10.0));
         this.camera.lookAt(this.camLookSmooth);
         this.camera.rotation.z += this.camRoll;
         if (this.shakeStrength > 0.005) {
@@ -7572,37 +8598,94 @@ export class SovereignEngine {
         this.camera.updateProjectionMatrix();
         return;
       }
-
-      if (this.cinematicType === 'apocalypse') {
-        const sweep = this.playerYaw + Math.PI * 0.8 + p * 1.85;
-        const rad = THREE.MathUtils.lerp(5.2, 8.8, p);
-        _camDesired.set(
-          this.playerPos.x + Math.sin(sweep) * rad,
-          THREE.MathUtils.lerp(1.6, 3.6, p),
-          this.playerPos.z + Math.cos(sweep) * rad,
-        );
-        _camLook.set(this.playerPos.x, 2.0, this.playerPos.z);
-        this.camera.position.lerp(_camDesired, Math.min(1, dt * 5.8));
-        this.camLookSmooth.lerp(_camLook, Math.min(1, dt * 8.5));
-        this.camera.lookAt(this.camLookSmooth);
-        this.camera.rotation.z += this.camRoll;
-        if (this.shakeStrength > 0.005) {
-          this.camera.position.x += (Math.random() - 0.5) * this.shakeStrength;
-          this.camera.position.y += (Math.random() - 0.5) * this.shakeStrength;
-          this.shakeStrength *= Math.exp(-9 * dt);
-        }
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 47 + p * 14, 6, dt);
-        this.camera.updateProjectionMatrix();
-        return;
-      }
     }
 
-    // Closer heroic over-the-shoulder distance that smoothly follows the player vertically during flight!
+    // Scrollable zoom from panoramic overhead pan (24m) all the way into First-Person View (<1.35m)
+    this.camDist = THREE.MathUtils.damp(this.camDist, this.camDistTarget, 10.0, dt);
     const effYaw = this.camYaw + this.cursorYawOffset;
-    const effPitch = THREE.MathUtils.clamp(this.camPitch + this.cursorPitchOffset, 0.14, 1.12);
+    const effPitch = THREE.MathUtils.clamp(this.camPitch + this.cursorPitchOffset, -0.55, 1.38);
+    const isFirstPerson = this.camDist < 1.35 && this.mode === 'playing';
+    this.playerRig.root.visible = !isFirstPerson;
+    this.fpWeaponGroup.visible = isFirstPerson;
+
+    // Auto-hide vaulted room roofs when camera pans high overhead so nothing blocks visibility
+    const showRoofs = !(effPitch > 0.85 || this.camDist > 16.5);
+    for (let i = 0; i < this.roomRoofGroups.length; i++) {
+      this.roomRoofGroups[i].visible = showRoofs;
+    }
+
+    if (isFirstPerson) {
+      const eyeY = this.playerPos.y + 1.82 + (this.isSprinting ? Math.sin(this.walkPhase * 2) * 0.05 : 0);
+      _camDesired.set(this.playerPos.x, eyeY, this.playerPos.z);
+      _camLook.set(
+        this.playerPos.x - Math.sin(effYaw) * Math.cos(effPitch) * 10,
+        eyeY - Math.sin(effPitch) * 10,
+        this.playerPos.z - Math.cos(effYaw) * Math.cos(effPitch) * 10,
+      );
+      this.camera.position.lerp(_camDesired, Math.min(1, dt * 18));
+      this.camLookSmooth.lerp(_camLook, Math.min(1, dt * 18));
+      this.camera.lookAt(this.camLookSmooth);
+
+      // Dynamic First-Person Weapon Animation (idle breathe, walk/sprint bob, guard raise, attack swing)
+      const isMoving = Math.hypot(this.playerVel.x, this.playerVel.z) > 0.6;
+      const bobX = isMoving ? Math.cos(this.walkPhase) * (this.isSprinting ? 0.032 : 0.016) : Math.sin(this.elapsed * 1.4) * 0.005;
+      const bobY = isMoving ? Math.abs(Math.sin(this.walkPhase)) * (this.isSprinting ? 0.036 : 0.018) : Math.cos(this.elapsed * 1.8) * 0.008;
+      this.fpSwingRecoil = Math.max(0, this.fpSwingRecoil - dt * 4.2);
+
+      // Form glow color sync
+      const glowHex = this.form === 'destruction' ? 0xff6b44 : 0xb47bff;
+      this.fpWeaponGlowMat.color.setHex(glowHex);
+      this.fpWeaponGlowMat.emissive.setHex(glowHex);
+
+      let tx = 0.42 + bobX;
+      let ty = -0.34 - bobY;
+      let tz = -0.78;
+      let rx = -0.18;
+      let ry = -0.35;
+      let rz = 0.14;
+
+      if (this.isBlocking) {
+        tx = 0.12;
+        ty = -0.22;
+        tz = -0.68;
+        rx = -0.08;
+        ry = 0.55;
+        rz = 1.05;
+      } else if (this.attackTimer > 0 && this.attackDuration > 0) {
+        const prog = 1 - this.attackTimer / this.attackDuration;
+        const swing = Math.sin(prog * Math.PI);
+        if (this.attackKind === 'heavy') {
+          tx = 0.42 - swing * 0.58;
+          ty = -0.34 + Math.sin(prog * Math.PI * 1.5) * 0.28 - swing * 0.18;
+          tz = -0.78 - swing * 0.34;
+          rx = -0.18 - swing * 1.15;
+          ry = -0.35 + swing * 0.85;
+          rz = 0.14 + swing * 1.05;
+        } else {
+          const dir = this.comboStep % 2 === 0 ? 1 : -1;
+          tx = 0.42 - dir * swing * 0.48;
+          ty = -0.34 - swing * 0.12;
+          tz = -0.78 - swing * 0.26;
+          rx = -0.18 - swing * 0.72;
+          ry = -0.35 + dir * swing * 0.92;
+          rz = 0.14 + dir * swing * 0.82;
+        }
+      } else if (this.fpSwingRecoil > 0) {
+        tz -= this.fpSwingRecoil * 0.08;
+        rx -= this.fpSwingRecoil * 0.16;
+      }
+
+      this.fpWeaponGroup.position.set(tx, ty, tz);
+      this.fpWeaponGroup.rotation.set(rx, ry, rz);
+
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.isSprinting ? 72 : 66, 8, dt);
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+
     const activeDist =
       this.cinematicType === 'parry'
-        ? 5.9
+        ? Math.min(this.camDist, 6.2)
         : this.isFlying
         ? this.camDist + 1.9
         : this.isSprinting
@@ -7613,16 +8696,51 @@ export class SovereignEngine {
     const offY = this.playerPos.y + Math.sin(effPitch) * activeDist + (this.cinematicType === 'parry' ? 1.65 : this.isFlying ? 2.65 : 2.15) + bobY;
     const offZ = Math.cos(effYaw) * Math.cos(effPitch) * activeDist;
 
-    // Slight right shoulder framing
-    const rightX = Math.cos(effYaw) * 0.82;
-    const rightZ = -Math.sin(effYaw) * 0.82;
+    // Slight right shoulder framing (reduced smoothly when zooming overhead)
+    const shoulderWeight = THREE.MathUtils.clamp(1 - Math.abs(effPitch) * 0.72, 0, 1);
+    const rightX = Math.cos(effYaw) * 0.82 * shoulderWeight;
+    const rightZ = -Math.sin(effYaw) * 0.82 * shoulderWeight;
 
     _camDesired.set(
       this.playerPos.x + offX + rightX,
       offY,
       this.playerPos.z + offZ + rightZ,
     );
-    this.clampCameraToWall(_camDesired, 1.2);
+    this.clampCameraToWall(_camDesired, 0.9);
+    // Keep Bastion indoor camera in front of solid partition walls/closed doors so player stays visible
+    if (this.isFortress && effPitch <= 0.85 && this.camDist <= 16.5 && this.fortressWallColliders.length > 0) {
+      const eyeX = this.playerPos.x;
+      const eyeZ = this.playerPos.z;
+      const dx = _camDesired.x - eyeX;
+      const dz = _camDesired.z - eyeZ;
+      const segLen = Math.hypot(dx, dz);
+      if (segLen > 0.6) {
+        const steps = 16;
+        let hitT = 1.0;
+        for (let s = 2; s <= steps; s++) {
+          const t = s / steps;
+          const sx = eyeX + dx * t;
+          const sz = eyeZ + dz * t;
+          let blocked = false;
+          for (let w = 0; w < this.fortressWallColliders.length; w++) {
+            const wc = this.fortressWallColliders[w];
+            if (sx > wc.xMin - 0.35 && sx < wc.xMax + 0.35 && sz > wc.zMin - 0.35 && sz < wc.zMax + 0.35) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) {
+            hitT = Math.max(0.28, (s - 1.2) / steps);
+            break;
+          }
+        }
+        if (hitT < 1.0) {
+          _camDesired.x = eyeX + dx * hitT;
+          _camDesired.z = eyeZ + dz * hitT;
+          _camDesired.y = Math.max(_camDesired.y, this.playerPos.y + 2.35);
+        }
+      }
+    }
     _camLook.set(
       this.playerPos.x + rightX * 0.45 - Math.sin(effYaw) * 0.85,
       this.playerPos.y + 1.95 - this.cursorPitchOffset * 0.65 + bobY * 0.4,
@@ -7665,8 +8783,14 @@ export class SovereignEngine {
     const boss = this.enemies.find((e) => e.kind === 'boss') || null;
     const execTarget = this.findExecutableEnemy();
     const canHarvestCount = this.remnants.filter((r) => r.pos.distanceTo(this.playerPos) < 13).length;
-    const interactable = this.getNearbyInteractable();
-    const interactPrompt = interactable
+    const interactable = this.isFortress ? null : this.getNearbyInteractable();
+    const nearbyChest = this.isFortress ? null : this.getNearbyChest(3.9);
+    const nearbyFortress = this.isFortress ? this.getNearbyFortressInteractable(4.2) : null;
+    const interactPrompt = nearbyFortress
+      ? `Press V · ${nearbyFortress.label} (${nearbyFortress.subtitle})`
+      : nearbyChest
+      ? `Press V · Open ${nearbyChest.spec.name}`
+      : interactable
       ? interactable.type === 'sanctuary'
         ? this.enemies.length > 0
           ? `Clear ${this.enemies.length} Foes to Light Sanctuary · ${interactable.name}`
@@ -7676,7 +8800,7 @@ export class SovereignEngine {
         : `Press V to Claim Relic · ${interactable.name}`
       : '';
 
-    const currentZone = getZoneById(this.currentZoneId, this.layout);
+    const currentZone = this.getActiveZoneDef();
     const zoneIndex = currentZone.index;
     const localProgress = THREE.MathUtils.clamp(
       (currentZone.zStart - this.playerPos.z) / Math.max(1, currentZone.zStart - currentZone.zEnd),
@@ -7848,7 +8972,7 @@ export class SovereignEngine {
       lowHpVignette: this.hp / Math.max(1, this.stats.maxHp) < 0.28 ? 0.62 : 0,
       cinematicBars: this.cinematicBars,
       damageNumbers: projected,
-      notifications: [],
+      notifications: this.notifications.map((n) => ({ ...n })),
       playerX: this.playerPos.x,
       playerZ: this.playerPos.z,
       playerYaw: this.playerYaw,
@@ -7870,6 +8994,29 @@ export class SovereignEngine {
       sanctuaryScreenAlpha: this.sanctuaryScreenAlpha,
       sanctuaryScreenTitle: this.sanctuaryRitualTitle,
       sanctuaryScreenSubtitle: this.sanctuaryRitualSubtitle,
+      isFortress: this.isFortress,
+      cameraDist: this.camDist,
+      isFirstPerson: this.camDist < 1.35 && this.mode === 'playing',
+      tacticDoctrine: this.save.tactics?.doctrine ?? DEFAULT_TACTICS.doctrine,
+      tacticLabel:
+        ARMY_TACTICS.find((t) => t.doctrine === (this.save.tactics?.doctrine ?? DEFAULT_TACTICS.doctrine))?.name ??
+        'Crimson Vanguard',
+      alliesAlive: this.allies.filter((a) => a.alive).length,
+      allyVeydranHpPct: (() => {
+        const v = this.allies.find((a) => a.role === 'veydran');
+        return v ? Math.max(0, Math.round((v.hp / Math.max(1, v.maxHp)) * 100)) : 0;
+      })(),
+      alliedUnits: this.allies.map((a) => ({
+        id: String(a.id),
+        name: a.name,
+        role: a.role,
+        hp: Math.max(0, Math.round(a.hp)),
+        maxHp: Math.max(1, Math.round(a.maxHp)),
+        alive: a.alive,
+      })),
+      chestsOpenedInZone: this.chests.filter((c) => c.opened).length,
+      chestsTotalInZone: this.chests.length,
+      trapsActiveInZone: this.traps.filter((t) => !t.destroyed).length,
     });
   }
 
@@ -7887,8 +9034,10 @@ export class SovereignEngine {
       this.triggerRoll();
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'AltLeft') {
       this.setSprinting(true);
-    } else if ((e.code === 'KeyC' || e.code === 'KeyB') && !wasDown) {
+    } else if (e.code === 'KeyC' && !wasDown) {
       this.setBlocking(true);
+    } else if (e.code === 'KeyB' && !wasDown) {
+      this.callbacks.onTacticCycled?.();
     } else if (e.code === 'KeyJ') {
       this.triggerLightAttack();
     } else if (e.code === 'KeyK') {
@@ -7932,11 +9081,7 @@ export class SovereignEngine {
     ) {
       this.setSprinting(false);
     }
-    if (
-      (e.code === 'KeyC' || e.code === 'KeyB') &&
-      !this.keys.has('KeyC') &&
-      !this.keys.has('KeyB')
-    ) {
+    if (e.code === 'KeyC' && !this.keys.has('KeyC')) {
       this.setBlocking(false);
     }
   };
@@ -7963,7 +9108,7 @@ export class SovereignEngine {
     }
     if (document.pointerLockElement === this.renderer.domElement) {
       this.camYaw -= e.movementX * 0.0042;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * 0.0034, 0.14, 1.12);
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * 0.0034, -0.55, 1.38);
       return;
     }
     // Integrated cursor mode: when hidden [H], moving the mouse directly turns camera smoothly without holding LMB!
@@ -7978,7 +9123,7 @@ export class SovereignEngine {
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
       this.camYaw -= dx * 0.0052;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0038, 0.14, 1.12);
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0038, -0.55, 1.38);
       return;
     }
     if (!this.draggingCamera) return;
@@ -7987,11 +9132,18 @@ export class SovereignEngine {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.camYaw -= dx * 0.005;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.004, 0.16, 1.12);
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.004, -0.55, 1.38);
   };
 
   private onPointerUp = () => {
     this.draggingCamera = false;
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    if (this.mode !== 'playing' || this.dialogueOpen) return;
+    e.preventDefault();
+    const delta = e.deltaY * 0.011;
+    this.camDistTarget = THREE.MathUtils.clamp(this.camDistTarget + delta, 0.25, 24.0);
   };
 
   private onContextMenu = (e: MouseEvent) => {
@@ -8016,6 +9168,7 @@ export class SovereignEngine {
     el.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    el.addEventListener('wheel', this.onWheel, { passive: false });
     el.addEventListener('contextmenu', this.onContextMenu);
   }
 
@@ -8073,6 +9226,7 @@ export class SovereignEngine {
     window.removeEventListener('pointerup', this.onPointerUp);
     const el = this.renderer.domElement;
     el.removeEventListener('pointerdown', this.onPointerDown);
+    el.removeEventListener('wheel', this.onWheel);
     el.removeEventListener('contextmenu', this.onContextMenu);
     el.removeEventListener('webglcontextlost', this.handleContextLost);
     el.removeEventListener('webglcontextrestored', this.handleContextRestored);

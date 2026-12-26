@@ -1,6 +1,6 @@
 import { RegionId, WeaponId } from './types';
 
-export type MusicMode = 'title' | 'explore' | 'battle' | 'boss' | 'boss_phase2' | 'apocalypse';
+export type MusicMode = 'title' | 'bastion' | 'explore' | 'battle' | 'boss' | 'boss_phase2' | 'apocalypse';
 
 interface KingdomMusicTheme {
   rootHz: number; // Base tonic frequency (e.g. 73.42 for D2)
@@ -436,6 +436,8 @@ export class DarkAudioEngine {
         ? theme.battleStepMs
         : this.musicMode === 'title'
         ? 230
+        : this.musicMode === 'bastion'
+        ? 275
         : theme.exploreStepMs;
     this.musicTimer = window.setInterval(() => this.tickMusic(), stepMs);
   }
@@ -455,6 +457,8 @@ export class DarkAudioEngine {
       ? 0.38
       : this.musicMode === 'title'
       ? 0.28
+      : this.musicMode === 'bastion'
+      ? 0.30
       : 0.34;
     const wetTarget = this.muted
       ? 0
@@ -462,6 +466,8 @@ export class DarkAudioEngine {
       ? 0.32
       : this.musicMode === 'boss'
       ? 0.29
+      : this.musicMode === 'bastion'
+      ? 0.34
       : 0.28;
     const droneTarget = this.muted
       ? 0
@@ -469,6 +475,8 @@ export class DarkAudioEngine {
       ? 0.064
       : this.musicMode === 'title'
       ? 0.056
+      : this.musicMode === 'bastion'
+      ? 0.040
       : 0.054;
     const droneCutoff =
       isExtreme ? 245 : this.musicMode === 'boss' ? 198 : 172;
@@ -960,6 +968,36 @@ export class DarkAudioEngine {
       }
       const mel = TITLE_MELODY[stepInPhrase];
       if (mel) this.playLeadNote(N[mel], 1.65, 0.13, false);
+      return;
+    }
+
+    if (this.musicMode === 'bastion') {
+      // Warm stately fortress theme (G Dorian hearth harp + soft strings + gentle bell)
+      const bastionChords = [
+        [196.0, 233.08, 293.66, 392.0], // Gm
+        [174.61, 220.0, 261.63, 349.23], // F
+        [155.56, 196.0, 233.08, 311.13], // Eb
+        [146.83, 220.0, 261.63, 329.63], // Dm7/sus
+      ];
+      const chord = bastionChords[bar % bastionChords.length];
+      if (beat === 0) {
+        this.playEnsembleChord(chord, 4.4, 0.22, 680);
+        if (bar % 2 === 0) this.playChoirChord(chord, 4.0, 0.13, true);
+        if (bar === 0 || bar === 2) this.playCathedralBell(chord[0] * 1.5, 0.08);
+      }
+      if (beat % 2 === 0) {
+        const arpPattern = [0, 2, 1, 3, 2, 1, 3, 2];
+        const idx = arpPattern[(beat / 2) % arpPattern.length];
+        this.playHarpNote(chord[idx] * (beat % 4 === 0 ? 1 : 2), 1.85, 0.13);
+      }
+      const melNotes: Array<number | null> = [
+        392.0, null, null, 440.0, 466.16, null, 440.0, null, 392.0, null, 349.23, null, 392.0, null, null, null,
+        349.23, null, null, 392.0, 440.0, null, 392.0, null, 349.23, null, 293.66, null, 329.63, null, null, null,
+        311.13, null, 349.23, null, 392.0, null, 466.16, null, 440.0, null, 392.0, null, 349.23, null, null, null,
+        293.66, null, null, 349.23, 392.0, null, 349.23, null, 293.66, null, 261.63, null, 293.66, null, null, null,
+      ];
+      const mn = melNotes[stepInPhrase];
+      if (mn) this.playLeadNote(mn, 1.9, 0.11, false);
       return;
     }
 
@@ -1981,5 +2019,85 @@ export class DarkAudioEngine {
     g.connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.045);
+  }
+
+  public playDoorCreak(open: boolean): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Low heavy wooden hinge groan
+    const osc = this.ctx.createOscillator();
+    const filt = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(open ? 78 : 118, now);
+    osc.frequency.exponentialRampToValueAtTime(open ? 128 : 66, now + 0.34);
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(240, now);
+    filt.Q.setValueAtTime(4.2, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(filt);
+    filt.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.4);
+    // Iron latch clank
+    const latch = this.ctx.createOscillator();
+    const lg = this.ctx.createGain();
+    latch.type = 'triangle';
+    latch.frequency.setValueAtTime(open ? 420 : 280, now + 0.02);
+    latch.frequency.exponentialRampToValueAtTime(open ? 180 : 110, now + 0.1);
+    lg.gain.setValueAtTime(0.09, now + 0.02);
+    lg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    latch.connect(lg);
+    lg.connect(this.ctx.destination);
+    latch.start(now + 0.02);
+    latch.stop(now + 0.14);
+  }
+
+  public playPauseSfx(paused: boolean): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const freqs = paused ? [440, 293.66] : [293.66, 440];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx) return;
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, now + idx * 0.045);
+      g.gain.setValueAtTime(0.001, now + idx * 0.045);
+      g.gain.linearRampToValueAtTime(0.06, now + idx * 0.045 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.045 + 0.24);
+      o.connect(g);
+      g.connect(this.ctx.destination);
+      o.start(now + idx * 0.045);
+      o.stop(now + idx * 0.045 + 0.26);
+    });
+  }
+
+  public playWeaponResonance(heavy = false, crit = false): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Layered metallic overtone ring + airy steel tear
+    const base = crit ? 1480 : heavy ? 780 : 1040;
+    const o1 = this.ctx.createOscillator();
+    const o2 = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o1.type = 'sine';
+    o2.type = 'triangle';
+    o1.frequency.setValueAtTime(base, now);
+    o1.frequency.exponentialRampToValueAtTime(base * 0.45, now + (heavy ? 0.26 : 0.16));
+    o2.frequency.setValueAtTime(base * 1.49, now);
+    o2.frequency.exponentialRampToValueAtTime(base * 0.72, now + (heavy ? 0.2 : 0.12));
+    g.gain.setValueAtTime(crit ? 0.085 : heavy ? 0.06 : 0.04, now);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + (heavy ? 0.28 : 0.18));
+    o1.connect(g);
+    o2.connect(g);
+    g.connect(this.ctx.destination);
+    o1.start(now);
+    o2.start(now);
+    o1.stop(now + 0.3);
+    o2.stop(now + 0.3);
   }
 }

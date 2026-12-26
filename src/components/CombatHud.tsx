@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { HudSnapshot, RegionDef, RegionId } from '../game/types';
 import { JourneyMap } from './JourneyMap';
+import { BastionMap } from './BastionMap';
 
 const STAGE_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 
@@ -52,6 +53,8 @@ interface CombatHudProps {
   onFlask: () => void;
   onToggleAutoAim: () => void;
   onCycleTarget: () => void;
+  onCycleTactic?: () => void;
+  onEnterFortress?: () => void;
 }
 
 export const CombatHud: React.FC<CombatHudProps> = ({
@@ -79,6 +82,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onFlask,
   onToggleAutoAim,
   onCycleTarget,
+  onCycleTactic,
+  onEnterFortress,
 }) => {
   const [mapOpen, setMapOpen] = useState(false);
 
@@ -409,6 +414,60 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 SRW {Math.round(hud.sorrow)}
               </span>
             </div>
+
+            {/* Deployed Allied Units Health Bars directly under the player's vitals */}
+            {!hud.isFortress && hud.alliedUnits && hud.alliedUnits.length > 0 && (
+              <div className="pt-2 space-y-1 w-full">
+                {hud.alliedUnits.slice(0, 6).map((unit) => {
+                  const pct = Math.max(
+                    0,
+                    Math.min(100, (unit.hp / Math.max(1, unit.maxHp)) * 100),
+                  );
+                  const roleColor =
+                    unit.role === 'veydran'
+                      ? '#d8b566'
+                      : unit.role === 'commander'
+                      ? '#e68a3e'
+                      : unit.role === 'mage'
+                      ? '#5ec2d4'
+                      : '#68b88a';
+                  return (
+                    <div
+                      key={unit.id}
+                      className={`w-full bg-[#09070c]/86 border border-white/10 px-2 py-0.5 ${
+                        unit.alive ? '' : 'opacity-45'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[9px] font-mono leading-tight">
+                        <span
+                          className="truncate uppercase tracking-[0.08em]"
+                          style={{ color: unit.alive ? roleColor : '#7a726a' }}
+                        >
+                          {unit.name}
+                        </span>
+                        <span className="tabular-nums text-[#b8afa2] shrink-0">
+                          {unit.alive ? `${Math.round(pct)}%` : 'FALLEN'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 h-1 w-full bg-[#17121c] overflow-hidden">
+                        <div
+                          className="h-full"
+                          style={{
+                            width: `${unit.alive ? pct : 0}%`,
+                            backgroundColor: roleColor,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+                {hud.alliedUnits.length > 6 && (
+                  <div className="text-[9px] font-mono text-[#9e968d] pl-0.5">
+                    +{hud.alliedUnits.length - 6} Guard Units Deployed
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -459,19 +518,54 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
           </div>
-          <div className="hidden sm:block">
-            <JourneyMap
+          {!hud.isFortress && (
+            <div className="hidden sm:block">
+              <JourneyMap
+                hud={hud}
+                region={region}
+                conqueredRegions={conqueredRegions}
+                isOpen={mapOpen}
+                onToggleOpen={() => setMapOpen((v) => !v)}
+              />
+            </div>
+          )}
+
+          {/* Army & Tactic Status Readout tucked cleanly above Hit Counter */}
+          {!hud.isFortress && (hud.alliesAlive ?? 0) > 0 && (
+            <button
+              onClick={onCycleTactic}
+              title="Cycle Ash Guard Tactic [B]"
+              className="pointer-events-auto w-[164px] bg-[#08060c]/88 border border-[#c8a86b]/32 hover:border-[#c8a86b]/75 px-2.5 py-1.5 text-left transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-[9px] font-mono text-[#c8a86b]">
+                <span>ASH GUARD · {hud.alliesAlive}</span>
+                <span>[B]</span>
+              </div>
+              <div className="text-[10.5px] font-display text-[#ece6dc] truncate leading-tight mt-0.5">
+                {hud.tacticLabel || 'Crimson Vanguard'}
+              </div>
+              {hud.allyVeydranHpPct !== undefined && (
+                <div className="mt-1 h-1 w-full bg-[#1a1520] overflow-hidden">
+                  <div
+                    className="h-full bg-[#c8a86b] transition-[width] duration-150"
+                    style={{ width: `${Math.max(0, Math.min(100, hud.allyVeydranHpPct))}%` }}
+                  />
+                </div>
+              )}
+            </button>
+          )}
+
+          {hud.isFortress && (
+            <BastionMap
               hud={hud}
-              region={region}
-              conqueredRegions={conqueredRegions}
               isOpen={mapOpen}
               onToggleOpen={() => setMapOpen((v) => !v)}
             />
-          </div>
+          )}
 
           {/* Hit Counter tucked directly underneath the Zone Map */}
           {hud.comboCount >= 2 && (
-            <div className="pointer-events-none w-[148px] bg-[#08060c]/88 border border-[#c8a86b]/38 px-3 py-1.5 flex items-baseline justify-between shadow-[0_6px_18px_rgba(0,0,0,0.88)]">
+            <div className="pointer-events-none w-[164px] bg-[#08060c]/88 border border-[#c8a86b]/38 px-3 py-1.5 flex items-baseline justify-between shadow-[0_6px_18px_rgba(0,0,0,0.88)]">
               <span className="font-display text-[10px] tracking-[0.22em] text-[#c8a86b]">
                 HITS
               </span>
@@ -486,38 +580,56 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               </span>
             </div>
           )}
+
+          {/* Stacked Combat, Execution, Loot & Tactic Notifications directly beneath the Hits Box */}
+          {hud.notifications && hud.notifications.length > 0 && (
+            <div className="pointer-events-none flex flex-col items-end gap-1.5 w-[220px]">
+              {hud.notifications.slice(0, 5).map((n) => {
+                const alpha =
+                  n.age < 0.08
+                    ? n.age / 0.08
+                    : n.age > 0.72
+                    ? Math.max(0, (1 - n.age) / 0.28)
+                    : 1;
+                const borderHex =
+                  n.tone === 'execute'
+                    ? '#e6483b'
+                    : n.tone === 'loot'
+                    ? '#78d4a0'
+                    : n.tone === 'chest' || n.tone === 'gold'
+                    ? '#e8c47a'
+                    : n.tone === 'trap'
+                    ? '#f07838'
+                    : '#7ca8d8';
+                return (
+                  <div
+                    key={n.id}
+                    className="w-full bg-[#08060c]/90 border px-2.5 py-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.88)]"
+                    style={{ opacity: alpha, borderColor: `${borderHex}88` }}
+                  >
+                    <div
+                      className="text-[10px] font-display font-semibold tracking-[0.12em] uppercase leading-tight truncate"
+                      style={{ color: borderHex }}
+                    >
+                      {n.title}
+                    </div>
+                    {n.detail && (
+                      <div className="text-[10px] font-mono text-[#d5cdc2] leading-snug truncate">
+                        {n.detail}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Grand Center Banner ("PARRIED", Zone Entry, Boss Intro, Phase Shift) */}
-      {hud.bannerAlpha > 0.02 && (
-        <div
-          className="fixed top-[22%] left-1/2 -translate-x-1/2 text-center pointer-events-none transition-opacity duration-200 z-20 px-6 py-4 bg-gradient-to-r from-transparent via-[#050408]/68 to-transparent"
-          style={{ opacity: hud.bannerAlpha }}
-        >
-          <div className="mx-auto mb-2.5 h-px w-64 bg-gradient-to-r from-transparent via-[#c8a86b]/75 to-transparent" />
-          <h2
-            className="font-display text-3xl sm:text-5xl font-semibold tracking-[0.18em] uppercase [text-wrap:balance]"
-            style={{
-              color:
-                hud.bannerTone === 'gold'
-                  ? '#f0d28d'
-                  : hud.bannerTone === 'destruction'
-                  ? '#e6294b'
-                  : hud.bannerTone === 'sorrow'
-                  ? '#b47bff'
-                  : '#ece6dc',
-              textShadow: '0 6px 32px rgba(0,0,0,0.98)',
-            }}
-          >
-            {hud.bannerText}
-          </h2>
-          {hud.bannerSubtext && (
-            <div className="mt-2 font-display text-xs sm:text-sm tracking-[0.22em] text-[#c8beb0]">
-              {hud.bannerSubtext}
-            </div>
-          )}
-          <div className="mx-auto mt-3 h-px w-64 bg-gradient-to-r from-transparent via-[#c8a86b]/75 to-transparent" />
+      {/* Subtle First-Person / Fortress indicator (center completely unobstructed — no big intro/ultimate/execution words) */}
+      {(hud.isFirstPerson || (hud.bannerAlpha > 0.05 && hud.bannerTone === 'neutral' && hud.isFortress)) && (
+        <div className="fixed top-[14%] left-1/2 -translate-x-1/2 pointer-events-none z-20 flex items-center gap-2 text-[10px] font-mono tracking-[0.18em] text-[#d5cdc2] px-3 py-1 bg-[#060508]/75 border border-[#c8a86b]/25">
+          <span>{hud.isFirstPerson ? 'FIRST PERSON · SCROLL OUT' : hud.bannerText}</span>
         </div>
       )}
 
@@ -830,7 +942,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   <Crown className="w-7 h-7 text-[#ffccd5]" />
                 ) : (
                   <Sparkles
-                    className="w-7 h-7 transition-transform duration-150 group-hover:scale-110"
+                    className="w-7 h-7"
                     style={{ color: apocReady ? '#f5be58' : formColor }}
                   />
                 )}
@@ -1037,12 +1149,31 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           )}
           <span className="text-[#4f4944]">·</span>
           <span>
+            <strong className="text-[#d8bc82] font-normal">Scroll</strong> Zoom / 1P
+          </span>
+          <span className="text-[#4f4944]">·</span>
+          <span>
+            <strong className="text-[#d8bc82] font-normal">B</strong> Tactics
+          </span>
+          <span className="text-[#4f4944]">·</span>
+          <span>
             <strong className="text-[#d8bc82] font-normal">M</strong> Map
           </span>
           <span className="text-[#4f4944]">·</span>
           <span>
             <strong className="text-[#d8bc82] font-normal">Esc</strong> Court
           </span>
+          {onEnterFortress && !hud.isFortress && (
+            <>
+              <span className="text-[#4f4944]">·</span>
+              <button
+                onClick={onEnterFortress}
+                className="pointer-events-auto text-[#c8a86b] hover:text-[#f0d28d] cursor-pointer"
+              >
+                Bastion
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

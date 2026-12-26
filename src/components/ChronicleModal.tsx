@@ -22,9 +22,19 @@ export const ChronicleModal: React.FC<ChronicleModalProps> = ({ save, onClose })
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
-  const unlockedCount = CHRONICLE_CHAPTERS.filter(
-    (ch) => !ch.regionId || save.conqueredRegions.includes(ch.regionId) || save.selectedRegion === ch.regionId,
-  ).length;
+  const isChapterUnlocked = (ch: (typeof CHRONICLE_CHAPTERS)[number]) => {
+    if (!ch.regionId) return true;
+    const savedChronicles = save.unlockedChronicles ?? [];
+    return (
+      savedChronicles.includes(ch.regionId) ||
+      savedChronicles.includes(ch.id) ||
+      save.conqueredRegions.includes(ch.regionId) ||
+      save.selectedRegion === ch.regionId ||
+      save.newGamePlus > 0
+    );
+  };
+
+  const unlockedCount = CHRONICLE_CHAPTERS.filter(isChapterUnlocked).length;
 
   return (
     <div
@@ -51,6 +61,7 @@ export const ChronicleModal: React.FC<ChronicleModalProps> = ({ save, onClose })
               </h2>
               <p className="text-[11px] font-mono tabular-nums text-[#9e968d]">
                 Campaign Story · {unlockedCount}/{CHRONICLE_CHAPTERS.length} Chapters Unlocked
+                {save.newGamePlus > 0 ? ` · Cycle ${save.newGamePlus + 1} Archive` : ''}
               </p>
             </div>
           </div>
@@ -66,9 +77,11 @@ export const ChronicleModal: React.FC<ChronicleModalProps> = ({ save, onClose })
         {/* Story Chapters Only */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {CHRONICLE_CHAPTERS.map((ch) => {
-            const conquered = ch.regionId ? save.conqueredRegions.includes(ch.regionId) : true;
+            const conquered = ch.regionId
+              ? save.conqueredRegions.includes(ch.regionId) || (save.unlockedChronicles ?? []).includes(ch.regionId)
+              : true;
             const isCurrent = ch.regionId ? save.selectedRegion === ch.regionId : false;
-            const unlocked = !ch.regionId || conquered || isCurrent;
+            const unlocked = isChapterUnlocked(ch);
 
             return (
               <div

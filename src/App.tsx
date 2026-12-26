@@ -4,10 +4,13 @@ import { ChronicleModal } from './components/ChronicleModal';
 import { CombatHud } from './components/CombatHud';
 import { DialogueOverlay } from './components/DialogueOverlay';
 import { RoyalCourt } from './components/RoyalCourt';
+import { ENDING_IMAGE_MAP } from './components/Portraits';
 import {
+  ARMY_TACTICS,
   ASSETS,
   DEFAULT_SAVE,
   ENDINGS,
+  evaluateRecommendedEnding,
   getRegionById,
   loadSave,
   persistSave,
@@ -21,6 +24,7 @@ import {
   BOSS_KEY_DEFEAT_DIALOGUES,
   BOSS_KEY_DEFEAT_SCENES,
   BOSS_KEY_DIALOGUES,
+  FORTRESS_DIALOGUES,
   PROLOGUE_SEQUENCE,
   REGION_INTROS,
   VICTORY_DIALOGUES,
@@ -28,9 +32,11 @@ import {
 } from './game/story';
 import {
   BattleResult,
+  DialogueChoice,
   EndingId,
   GameMode,
   HudSnapshot,
+  MaterialId,
   PlayerSave,
   RegionId,
   StorySequence,
@@ -152,6 +158,9 @@ export default function App() {
   const [lastResult, setLastResult] = useState<BattleResult | null>(null);
   const [selectedEnding, setSelectedEnding] = useState<EndingId>('absolute_sovereign');
   const [battleInProgress, setBattleInProgress] = useState(false);
+  const [courtSection, setCourtSection] = useState<
+    'all' | 'war_table' | 'throne_room' | 'armory' | 'library'
+  >('war_table');
   const [chronicleOpen, setChronicleOpen] = useState(false);
   const [activeDialogue, setActiveDialogue] = useState<{
     sequence: StorySequence;
@@ -290,6 +299,9 @@ export default function App() {
         const conquered = rawResult.victory
           ? Array.from(new Set([...prev.conqueredRegions, rawResult.regionId]))
           : prev.conqueredRegions;
+        const unlockedChronicles = rawResult.victory
+          ? Array.from(new Set([...(prev.unlockedChronicles ?? []), rawResult.regionId]))
+          : prev.unlockedChronicles ?? [];
         const fragments =
           rawResult.fragmentEarned
             ? Array.from(new Set([...prev.fragments, rawResult.fragmentEarned]))
@@ -312,6 +324,7 @@ export default function App() {
           skillPoints,
           attributePoints,
           conqueredRegions: conquered,
+          unlockedChronicles,
           fragments,
           selectedRegion: nextRegion,
           totalKills: prev.totalKills + rawResult.kills,
@@ -362,6 +375,126 @@ export default function App() {
     [updateSave],
   );
 
+  const handleLootDrop = useCallback(
+    (matId: MaterialId, qty: number) => {
+      updateSave((prev) => ({
+        ...prev,
+        materials: {
+          ...(prev.materials ?? {}),
+          [matId]: (prev.materials?.[matId] ?? 0) + qty,
+        },
+      }));
+    },
+    [updateSave],
+  );
+
+  const handleChestOpened = useCallback(
+    (chestId: string, essence: number, materials: Partial<Record<MaterialId, number>>) => {
+      updateSave((prev) => {
+        const nextMats = { ...(prev.materials ?? {}) };
+        for (const [k, v] of Object.entries(materials)) {
+          const id = k as MaterialId;
+          nextMats[id] = (nextMats[id] ?? 0) + (v ?? 0);
+        }
+        return {
+          ...prev,
+          essence: prev.essence + essence,
+          materials: nextMats,
+          openedChests: Array.from(new Set([...(prev.openedChests ?? []), chestId])),
+        };
+      });
+    },
+    [updateSave],
+  );
+
+  const handleFortressInteract = useCallback(
+    (npcId: string) => {
+      if (
+        npcId === 'war_table' ||
+        npcId === 'throne_room' ||
+        npcId === 'armory' ||
+        npcId === 'library' ||
+        npcId === 'forge_anvil'
+      ) {
+        const section: 'war_table' | 'throne_room' | 'armory' | 'library' =
+          npcId === 'forge_anvil' ? 'armory' : npcId;
+        dialogueOpenRef.current = false;
+        setActiveDialogue(null);
+        engineRef.current?.setDialogueOpen(false);
+        engineRef.current?.setMode('paused');
+        setCourtSection(section);
+        setMode('court');
+        return;
+      }
+      const seq = FORTRESS_DIALOGUES[npcId];
+      if (seq) {
+        openDialogue({
+          sequence: seq,
+          after: 'resume',
+        });
+      }
+    },
+    [openDialogue],
+  );
+
+  const handleDialogueChoice = useCallback(
+    (choice: DialogueChoice) => {
+      updateSave((prev) => {
+        const nextFlags = choice.storyFlag
+          ? Array.from(new Set([...(prev.storyFlags ?? []), choice.storyFlag]))
+          : prev.storyFlags ?? [];
+        const nextAlign = {
+          ruin: prev.choiceAlignments?.ruin ?? 0,
+          sorrow: prev.choiceAlignments?.sorrow ?? 0,
+          mercy: prev.choiceAlignments?.mercy ?? 0,
+          tyranny: prev.choiceAlignments?.tyranny ?? 0,
+        };
+        if (choice.alignment) {
+          nextAlign[choice.alignment] = (nextAlign[choice.alignment] ?? 0) + 1;
+        }
+        const nextMats = { ...(prev.materials ?? {}) };
+        if (choice.rewardMaterial) {
+          nextMats[choice.rewardMaterial] = (nextMats[choice.rewardMaterial] ?? 0) + 1;
+        }
+        return {
+          ...prev,
+          essence: prev.essence + (choice.rewardEssence ?? 0),
+          materials: nextMats,
+          storyFlags: nextFlags,
+          choiceAlignments: nextAlign,
+        };
+      });
+    },
+    [updateSave],
+  );
+
+  const handleCycleTactic = useCallback(() => {
+    updateSave((prev) => {
+      const current = prev.tactics?.doctrine ?? 'aggressive_vanguard';
+      const idx = ARMY_TACTICS.findIndex((t) => t.doctrine === current);
+      const nextDef = ARMY_TACTICS[(idx + 1) % ARMY_TACTICS.length];
+      return {
+        ...prev,
+        tactics: {
+          ...(prev.tactics ?? {
+            doctrine: 'aggressive_vanguard',
+            formation: 'wedge',
+            prioritizeRanged: true,
+            veydranGuardSovereign: false,
+          }),
+          doctrine: nextDef.doctrine,
+          veydranGuardSovereign: nextDef.doctrine === 'sovereign_bastion',
+        },
+      };
+    });
+  }, [updateSave]);
+
+  const enterFortress = useCallback(() => {
+    setBattleInProgress(true);
+    setMode('playing');
+    engineRef.current?.enterFortress(saveRef.current);
+  }, []);
+
   // Mount Three.js engine once
   useEffect(() => {
     if (!canvasHostRef.current) return;
@@ -372,23 +505,43 @@ export default function App() {
       onMidBossDefeated: handleMidBossDefeated,
       onZoneEnter: handleZoneEnter,
       onCheckpointSave: handleCheckpointSave,
+      onLootDrop: handleLootDrop,
+      onChestOpened: handleChestOpened,
+      onFortressInteract: handleFortressInteract,
+      onTacticCycled: handleCycleTactic,
     });
     engineRef.current = engine;
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [handleBattleEnd, handleBossEncounter, handleMidBossDefeated, handleZoneEnter, handleCheckpointSave]);
+  }, [
+    handleBattleEnd,
+    handleBossEncounter,
+    handleMidBossDefeated,
+    handleZoneEnter,
+    handleCheckpointSave,
+    handleLootDrop,
+    handleChestOpened,
+    handleFortressInteract,
+    handleCycleTactic,
+  ]);
 
-  // Global court shortcut (Escape ONLY — C is reserved for Block!)
+  // Global pause shortcut (Escape)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialogueOpenRef.current || chronicleOpenRef.current) return;
       if (e.code === 'Escape') {
         if (modeRef.current === 'playing') {
+          engineRef.current?.playPauseSfx(true);
           engineRef.current?.setMode('paused');
-          setMode('court');
+          setMode('paused');
+        } else if (modeRef.current === 'paused') {
+          engineRef.current?.playPauseSfx(false);
+          engineRef.current?.setMode('playing');
+          setMode('playing');
         } else if (modeRef.current === 'court' && battleInProgress) {
+          engineRef.current?.playPauseSfx(false);
           engineRef.current?.setMode('playing');
           setMode('playing');
         }
@@ -443,13 +596,17 @@ export default function App() {
     [openDialogue],
   );
 
-  const openCourt = useCallback(() => {
-    dialogueOpenRef.current = false;
-    setActiveDialogue(null);
-    engineRef.current?.setDialogueOpen(false);
-    engineRef.current?.setMode(battleInProgress ? 'paused' : 'title');
-    setMode('court');
-  }, [battleInProgress]);
+  const openCourt = useCallback(
+    (section: 'all' | 'war_table' | 'throne_room' | 'armory' | 'library' = 'war_table') => {
+      dialogueOpenRef.current = false;
+      setActiveDialogue(null);
+      engineRef.current?.setDialogueOpen(false);
+      engineRef.current?.setMode(battleInProgress ? 'paused' : 'title');
+      setCourtSection(section);
+      setMode('court');
+    },
+    [battleInProgress],
+  );
 
   const openChronicle = useCallback(() => {
     if (modeRef.current === 'playing') {
@@ -486,6 +643,9 @@ export default function App() {
     updateSave((prev) => ({
       ...prev,
       conqueredRegions: [],
+      unlockedChronicles: Array.from(
+        new Set([...(prev.unlockedChronicles ?? []), ...prev.conqueredRegions]),
+      ),
       selectedRegion: 'ashen_throne',
       newGamePlus: prev.newGamePlus + 1,
       lastSanctuary: null,
@@ -540,25 +700,12 @@ export default function App() {
                 “They mistook his silence for weakness. They will remember it as the silence before
                 extinction.”
               </p>
-              <div className="pt-3 flex flex-wrap items-center gap-4">
+              <div className="pt-4">
                 <button
-                  onClick={() => startRegionBattle(save.selectedRegion)}
-                  className="px-8 py-3.5 text-sm font-semibold tracking-wide bg-[#c8382b] text-[#f5efe6] hover:bg-[#da4839] border border-[#f5be58]/25 transition-colors cursor-pointer"
+                  onClick={enterFortress}
+                  className="px-12 py-4 text-base font-display font-semibold tracking-[0.22em] uppercase bg-[#c8382b] text-[#f5efe6] hover:bg-[#da4839] border border-[#f5be58]/35 transition-colors cursor-pointer"
                 >
-                  {hasProgress ? 'Continue Campaign' : 'Enter Battle'}
-                </button>
-                <button
-                  onClick={openCourt}
-                  className="px-7 py-3.5 text-sm font-medium tracking-wide bg-[#0b0910]/85 border border-[#c8a86b]/45 text-[#ece6dc] hover:border-[#c8a86b] transition-colors cursor-pointer"
-                >
-                  Royal Court
-                </button>
-                <button
-                  onClick={openChronicle}
-                  className="px-6 py-3.5 text-sm font-medium tracking-wide bg-[#0b0910]/85 border border-[#b47bff]/40 text-[#e4d9f2] hover:border-[#b47bff] transition-colors cursor-pointer flex items-center gap-2"
-                >
-                  <BookOpen className="w-4 h-4 text-[#b47bff]" />
-                  <span>Chronicle</span>
+                  PLAY
                 </button>
               </div>
             </div>
@@ -593,13 +740,13 @@ export default function App() {
         </div>
       )}
 
-      {/* COMBAT HUD */}
-      {mode === 'playing' && (
+      {/* COMBAT HUD — completely hidden during dialogue */}
+      {mode === 'playing' && !activeDialogue && (
         <CombatHud
           hud={hud}
           region={activeRegion}
           conqueredRegions={save.conqueredRegions}
-          onOpenCourt={openCourt}
+          onOpenCourt={() => openCourt('war_table')}
           onOpenChronicle={openChronicle}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onToggleCursor={() => engineRef.current?.toggleCursorVisibility()}
@@ -620,16 +767,36 @@ export default function App() {
           onFlask={() => engineRef.current?.triggerFlask()}
           onToggleAutoAim={() => engineRef.current?.toggleAutoAim()}
           onCycleTarget={() => engineRef.current?.cycleRangedTarget()}
+          onCycleTactic={handleCycleTactic}
+          onEnterFortress={enterFortress}
         />
+      )}
+
+      {/* PAUSE OVERLAY — low-opacity live canvas with ONLY Return button */}
+      {mode === 'paused' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#06050c]/42 pointer-events-auto">
+          <button
+            onClick={() => {
+              engineRef.current?.playPauseSfx(false);
+              engineRef.current?.setMode('playing');
+              setMode('playing');
+            }}
+            className="px-14 py-4 font-display text-lg font-semibold tracking-[0.26em] uppercase bg-[#0e0b16]/88 text-[#f2e7cf] border border-[#c8a86b]/75 hover:border-[#f5d58c] hover:bg-[#1a1428] shadow-[0_14px_44px_rgba(0,0,0,0.85)] transition-colors cursor-pointer"
+          >
+            Return
+          </button>
+        </div>
       )}
 
       {/* ROYAL COURT OVERLAY */}
       {mode === 'court' && (
         <RoyalCourt
           save={save}
+          lockedSection={courtSection}
           onUpdateSave={updateSave}
           onStartBattle={startRegionBattle}
           onResumeBattle={resumeBattle}
+          onEnterFortress={enterFortress}
           canResume={battleInProgress}
           onResetSave={resetCampaign}
           onOpenChronicle={openChronicle}
@@ -711,10 +878,10 @@ export default function App() {
 
             <div className="flex flex-wrap gap-3 pt-2">
               <button
-                onClick={openCourt}
+                onClick={() => openCourt('war_table')}
                 className="flex-1 py-2.5 text-sm font-semibold bg-[#c8382b] text-[#ece6dc] hover:bg-[#d94638] transition-colors cursor-pointer"
               >
-                Return to Court
+                Return to War Table
               </button>
               <button
                 onClick={() => startRegionBattle(lastResult.regionId)}
@@ -729,57 +896,79 @@ export default function App() {
       )}
 
       {/* FINAL ENDING CHOICE */}
-      {mode === 'ending_choice' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center p-6 bg-[#09080c]/92">
-          <img
-            src={ASSETS.endingSovereign}
-            alt="Shattered imperial citadel doors"
-            referrerPolicy="no-referrer"
-            className="fixed inset-0 w-full h-full object-cover opacity-28 pointer-events-none"
-          />
-          <div className="relative z-10 w-full max-w-4xl space-y-6">
-            <div className="text-center space-y-2">
-              <div className="text-xs text-[#c8a86b]">The First Sovereign Has Fallen</div>
-              <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#ece6dc]">
-                Decree the Fate of Hell
-              </h2>
-            </div>
+      {mode === 'ending_choice' && (() => {
+        const recommendedId = evaluateRecommendedEnding(save);
+        return (
+          <div className="fixed inset-0 z-40 flex items-center justify-center p-6 bg-[#09080c]/92 overflow-y-auto">
+            <img
+              src={ENDING_IMAGE_MAP[recommendedId] || ASSETS.endingSovereign}
+              alt="Shattered imperial citadel doors"
+              referrerPolicy="no-referrer"
+              className="fixed inset-0 w-full h-full object-cover opacity-26 pointer-events-none"
+            />
+            <div className="relative z-10 w-full max-w-5xl space-y-6 my-auto">
+              <div className="text-center space-y-2">
+                <div className="text-xs text-[#c8a86b]">The First Sovereign Has Fallen</div>
+                <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#ece6dc]">
+                  Decree the Fate of Hell
+                </h2>
+              </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {ENDINGS.map((end) => (
-                <button
-                  key={end.id}
-                  onClick={() => chooseEnding(end.id)}
-                  className="text-left p-6 bg-[#121017]/92 border border-[#c8a86b]/25 hover:border-[#c8a86b] transition-colors flex flex-col justify-between gap-4 cursor-pointer"
-                >
-                  <div className="space-y-2">
-                    <div className="text-xs" style={{ color: end.accent }}>
-                      {end.numeral}
-                    </div>
-                    <h3 className="font-display text-lg font-semibold text-[#ece6dc]">
-                      {end.title}
-                    </h3>
-                    <div className="text-xs text-[#9e968d]">{end.subtitle}</div>
-                    <p className="text-xs text-[#c8beb0] leading-relaxed pt-2">
-                      {end.epilogue}
-                    </p>
-                  </div>
-                  <div className="text-xs font-semibold text-[#c8a86b]">Choose Destiny</div>
-                </button>
-              ))}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {ENDINGS.map((end) => {
+                  const isRec = end.id === recommendedId;
+                  return (
+                    <button
+                      key={end.id}
+                      onClick={() => chooseEnding(end.id)}
+                      className={`group text-left bg-[#121017]/92 border transition-colors flex flex-col justify-between overflow-hidden cursor-pointer ${
+                        isRec
+                          ? 'border-[#e8c47a] shadow-[0_0_24px_rgba(232,196,122,0.22)]'
+                          : 'border-[#c8a86b]/25 hover:border-[#c8a86b]'
+                      }`}
+                    >
+                      <div className="relative h-28 w-full overflow-hidden bg-[#08060c]">
+                        <img
+                          src={ENDING_IMAGE_MAP[end.id]}
+                          alt={end.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#121017] via-transparent to-transparent" />
+                      </div>
+                      <div className="p-4 flex flex-col justify-between gap-3 flex-1">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px] font-mono">
+                            <span style={{ color: end.accent }}>{end.numeral}</span>
+                            {isRec && <span className="text-[#e8c47a]">SHAPED BY CHOICES</span>}
+                          </div>
+                          <h3 className="font-display text-base font-semibold text-[#ece6dc]">
+                            {end.title}
+                          </h3>
+                          <div className="text-[11px] text-[#9e968d]">{end.subtitle}</div>
+                          <p className="text-xs text-[#c8beb0] leading-relaxed line-clamp-3">
+                            {end.epilogue}
+                          </p>
+                        </div>
+                        <div className="text-xs font-semibold text-[#c8a86b]">Choose Destiny</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ENDING EPILOGUE */}
       {mode === 'ending' && (
         <div className="fixed inset-0 z-40 flex items-end p-8 sm:p-16 bg-[#09080c]">
           <img
-            src={ASSETS.endingSovereign}
-            alt="The victorious Sovereign of Sorrow"
+            src={ENDING_IMAGE_MAP[endingDef.id] || ASSETS.endingSovereign}
+            alt={endingDef.title}
             referrerPolicy="no-referrer"
-            className="fixed inset-0 w-full h-full object-cover opacity-55"
+            className="fixed inset-0 w-full h-full object-cover opacity-65"
           />
           <div className="fixed inset-0 bg-gradient-to-t from-[#09080c] via-[#09080c]/55 to-transparent" />
           <div className="relative z-10 max-w-2xl space-y-5">
@@ -798,10 +987,10 @@ export default function App() {
                 Begin New Cycle (NG+)
               </button>
               <button
-                onClick={openCourt}
+                onClick={() => openCourt('war_table')}
                 className="px-6 py-3 text-sm font-medium bg-[#121017]/88 border border-[#c8a86b]/35 text-[#ece6dc] hover:border-[#c8a86b]/70 transition-colors cursor-pointer"
               >
-                Return to Royal Court
+                Return to War Table
               </button>
             </div>
           </div>
@@ -813,6 +1002,7 @@ export default function App() {
         <DialogueOverlay
           sequence={activeDialogue.sequence}
           onComplete={handleDialogueComplete}
+          onChoiceSelect={handleDialogueChoice}
           onTypeTick={() => engineRef.current?.playDialogueTick()}
           sceneBackdrop={
             activeDialogue.sceneBackdrop ??

@@ -776,5 +776,6 @@ export const SevenKingdomsMap: React.FC<SevenKingdomsMapProps> = ({
 
 export function getDemonKingForTerritory(id: TerritorySelectionId) {
   const t = WORLD_TERRITORIES.find((w) => w.id === id) ?? WORLD_TERRITORIES[0];
-  return DEMON_KING_LORE.find((k) => k.id === t.demonKingId) ?? DEMON_KING_LORE[0];
+  const lookupId = t.demonKingId === 'vaelor_betrayer' ? 'forsaken_sovereign' : t.demonKingId;
+  return DEMON_KING_LORE.find((k) => k.id === lookupId) ?? DEMON_KING_LORE[0];
 }

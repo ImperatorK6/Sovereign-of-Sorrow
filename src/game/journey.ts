@@ -90,35 +90,35 @@ interface RawZoneBlueprint {
 function getKingdomBlueprints(region: RegionDef): RawZoneBlueprint[] {
   switch (region.id) {
     case 'ashen_throne':
-      // Kingdom of Sorrow — 5 Rebuilt Zones (Diagonal bastion & split forum)
+      // Kingdom of Sorrow — Regional Atlas Edition (Vaelor, Sorrow Seat)
       return [
         {
           id: 'at_causeway',
-          name: 'Cinder Causeway',
-          subtitle: 'Zone I · Curved Bastion Bridge',
+          name: 'The Ashen Barrens',
+          subtitle: 'Zone I · Shattered Viaduct Approach',
           kind: 'bridge',
           zStart: 60,
           zEnd: -60,
-          halfWidth: 34,
+          halfWidth: 36,
           segments: [
             { xMin: -12, xMax: 12, zMin: 34, zMax: 60 },
-            { xMin: -30, xMax: 8, zMin: 14, zMax: 38 },
+            { xMin: -30, xMax: 10, zMin: 14, zMax: 38 },
             { xMin: -32, xMax: -10, zMin: -20, zMax: 18 },
             { xMin: -28, xMax: 16, zMin: -38, zMax: -14 },
             { xMin: -12, xMax: 12, zMin: -60, zMax: -34 },
           ],
           enemyCount: 13,
-          doorLabelToNext: 'Arch to Ruined Forum',
+          doorLabelToNext: 'Arch to Ruined Avenues',
           hasSanctuary: true,
-          sanctuaryName: 'Cinder Gate Ember',
+          sanctuaryName: 'Ashen Gate Ember',
           sanctuaryPos: [0, 48],
           relicName: 'Broken Oath Blade',
           relicPos: [-22, 0],
         },
         {
           id: 'at_forum',
-          name: 'The Ruined Forum',
-          subtitle: 'Zone II · Hollow-Ring Market Square',
+          name: 'The Ruined Avenues',
+          subtitle: 'Zone II · Hollow-Ring Market & Bridges',
           kind: 'city',
           zStart: 58,
           zEnd: -58,
@@ -131,14 +131,14 @@ function getKingdomBlueprints(region: RegionDef): RawZoneBlueprint[] {
             { xMin: -20, xMax: 20, zMin: -58, zMax: -26 },
           ],
           enemyCount: 16,
-          doorLabelToNext: 'Stairs to Watchtower',
+          doorLabelToNext: 'Stairs to Fallen Cathedrals',
           relicName: 'Ashen Sovereign Signet',
           relicPos: [32, 16],
         },
         {
           id: 'at_watchtower',
-          name: 'Shattered Watchtower',
-          subtitle: 'Zone III · Stepped Terrace Ramparts',
+          name: 'The Fallen Cathedrals',
+          subtitle: 'Zone III · Twilight Nave Terraces',
           kind: 'courtyard',
           zStart: 56,
           zEnd: -56,
@@ -150,17 +150,17 @@ function getKingdomBlueprints(region: RegionDef): RawZoneBlueprint[] {
             { xMin: -18, xMax: 18, zMin: -56, zMax: -30 },
           ],
           enemyCount: 16,
-          doorLabelToNext: 'Gate to Gallery of Traitors',
+          doorLabelToNext: 'Gate to The Black Spire',
           hasSanctuary: true,
-          sanctuaryName: 'Watchtower Hearth',
+          sanctuaryName: 'Cathedral Hearth',
           sanctuaryPos: [-12, 42],
           relicName: 'Vaelor’s Forged Writ',
           relicPos: [32, 10],
         },
         {
           id: 'at_gallery',
-          name: 'Gallery of Traitors',
-          subtitle: 'Zone IV · Twin-Wing Royal Hall',
+          name: 'The Black Spire',
+          subtitle: 'Zone IV · Obsidian Ascent & Monoliths',
           kind: 'nave',
           zStart: 54,
           zEnd: -54,
@@ -171,14 +171,14 @@ function getKingdomBlueprints(region: RegionDef): RawZoneBlueprint[] {
             { xMin: 10, xMax: 40, zMin: -28, zMax: -4 },
           ],
           enemyCount: 15,
-          doorLabelToNext: 'Doors to Ashen Throne',
+          doorLabelToNext: 'Doors to Sorrowful Palace',
           relicName: 'Weeping Crown Shard',
           relicPos: [-28, 16],
         },
         {
           id: 'sanctum',
-          name: 'The Ashen Throne',
-          subtitle: 'Zone V · Seat of Vaelor',
+          name: 'The Sorrowful Palace',
+          subtitle: 'Zone V · Inner Sanctum of Vaelor',
           kind: 'sanctum',
           zStart: 56,
           zEnd: -56,
@@ -1040,15 +1040,15 @@ function generateZoneTraps(
   const rand = createZoneSeededRng(seed + 7919);
   const traps: ZoneTrapSpec[] = [];
   const regionTrapPool: Record<RegionId, ZoneTrapKind[]> = {
-    ashen_throne: ['oil_cask', 'flame_grate', 'spike_plate'],
-    weeping_forest: ['spore_vent', 'spike_plate', 'oil_cask'],
-    crimson_marches: ['flame_grate', 'oil_cask', 'crumbling_pillar'],
-    hollow_dominion: ['spike_plate', 'crumbling_pillar', 'oil_cask'],
-    pale_kingdom: ['crumbling_pillar', 'flame_grate', 'spike_plate'],
-    obsidian_depths: ['crumbling_pillar', 'spore_vent', 'oil_cask'],
-    imperial_citadel: ['flame_grate', 'spike_plate', 'crumbling_pillar'],
+    ashen_throne: ['oil_cask', 'flame_fissure', 'vine_snare', 'water_pool', 'spike_plate'],
+    weeping_forest: ['vine_snare', 'water_pool', 'spore_vent', 'spike_plate', 'oil_cask'],
+    crimson_marches: ['flame_fissure', 'flame_grate', 'oil_cask', 'crumbling_pillar'],
+    hollow_dominion: ['spike_plate', 'crumbling_pillar', 'water_pool', 'oil_cask', 'flame_fissure'],
+    pale_kingdom: ['water_pool', 'crumbling_pillar', 'flame_grate', 'vine_snare', 'spike_plate'],
+    obsidian_depths: ['water_pool', 'crumbling_pillar', 'spore_vent', 'vine_snare', 'oil_cask'],
+    imperial_citadel: ['flame_fissure', 'flame_grate', 'spike_plate', 'crumbling_pillar', 'water_pool'],
   };
-  const pool = regionTrapPool[regionId] || ['oil_cask', 'spike_plate', 'flame_grate'];
+  const pool = regionTrapPool[regionId] || ['oil_cask', 'vine_snare', 'water_pool', 'flame_fissure'];
 
   if (zone.kind === 'sanctum' || zone.isCircular) {
     // Symmetrical boss-arena environmental hazards & pillars bosses stomp/detonate
@@ -1193,9 +1193,10 @@ export function sampleTerrainBaseY(zone: JourneyZoneDef, x: number, z: number): 
   const pat = zone.slopePattern || (
     zone.kind === 'forest' ? 'hill'
     : zone.kind === 'bridge' ? 'ridge'
-    : zone.kind === 'graveyard' ? 'crater'
-    : 'terrace'
+    : zone.kind === 'graveyard' ? 'flat'
+    : 'flat'
   );
+  if (pat === 'flat') return 0;
 
   let h = 0;
   if (pat === 'hill') {
@@ -1268,14 +1269,18 @@ export function sampleZoneElevationY(
 export const FORTRESS_ZONE_DEF: JourneyZoneDef = {
   id: 'fortress',
   index: 0,
-  name: 'Cinder Bastion',
-  subtitle: 'Base of Operations · Courtyard of Six Oaths',
-  zStart: 42,
-  zEnd: -42,
-  halfWidth: 38,
+  name: 'The Bastion',
+  subtitle: 'Power. Order. Eternity.',
+  zStart: 35,
+  zEnd: -35,
+  halfWidth: 70,
   kind: 'courtyard',
   slopePattern: 'flat',
-  segments: [{ xMin: -36, xMax: 36, zMin: -40, zMax: 40 }],
+  segments: [
+    { xMin: -37, xMax: 37, zMin: -33, zMax: 33 },
+    { xMin: 36, xMax: 50.5, zMin: -4, zMax: 4 },
+    { xMin: 49, xMax: 69.5, zMin: -10.5, zMax: 10.5 },
+  ],
 };
 
 function getDefaultBossForRegion(region: RegionDef): ZoneBossConfig {
@@ -1379,7 +1384,15 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
     const isSanct = bp.kind === 'sanctum';
     const scale = isSanct ? 1.24 : 1.44; // Expand all maps & sanctums significantly!
     const resolvedBoss = bp.boss ?? (isSanct ? fallbackBoss : undefined);
-    const slopeCycle: JourneyZoneDef['slopePattern'][] = ['hill', 'terrace', 'ridge', 'crater'];
+    const slopeForBiome: JourneyZoneDef['slopePattern'] = isSanct
+      ? 'flat'
+      : bp.kind === 'forest'
+      ? (index % 2 === 0 ? 'hill' : 'crater')
+      : bp.kind === 'bridge'
+      ? 'ridge'
+      : bp.kind === 'approach'
+      ? (region.id === 'crimson_marches' || region.id === 'weeping_forest' ? 'terrace' : 'flat')
+      : 'flat';
     return {
       id: bp.id,
       index,
@@ -1390,7 +1403,7 @@ export function buildJourneyLayout(region: RegionDef): JourneyLayout {
       halfWidth: Math.round(bp.halfWidth * scale),
       kind: bp.kind,
       isCircular: bp.isCircular,
-      slopePattern: isSanct ? 'flat' : slopeCycle[(index + region.act) % slopeCycle.length],
+      slopePattern: slopeForBiome,
       segments: bp.segments?.map((seg) => ({
         xMin: Math.round(seg.xMin * scale),
         xMax: Math.round(seg.xMax * scale),

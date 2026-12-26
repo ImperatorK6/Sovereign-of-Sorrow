@@ -1203,21 +1203,25 @@ export const EnemyPortrait: React.FC<{
 /* -------------------------------------------------------------------------- */
 /*  5. CODEX ENDING & CHRONICLE CHAPTER PORTRAITS                             */
 /* -------------------------------------------------------------------------- */
+export const ENDING_IMAGE_MAP: Record<EndingId, string> = {
+  absolute_sovereign: ASSETS.endingSovereign,
+  end_of_all_things: ASSETS.endingEndOfAllThings,
+  restored_kingdom: ASSETS.endingRestoredKingdom,
+  ash_republic: ASSETS.endingCinderCovenant,
+  eclipse_eternal: ASSETS.endingEclipseEternal,
+  crimson_hegemone: ASSETS.endingCrimsonHegemony,
+};
+
 export const EndingPortrait: React.FC<{ id: EndingId; title: string; accent: string }> = ({
   id,
   title,
   accent,
 }) => {
   const [failed, setFailed] = useState(false);
-  const src =
-    id === 'absolute_sovereign'
-      ? ASSETS.endingSovereign
-      : id === 'end_of_all_things'
-      ? ASSETS.codexEmpires
-      : ASSETS.courtSanctuary;
+  const src = ENDING_IMAGE_MAP[id] || ASSETS.endingSovereign;
   return (
     <div
-      className="relative w-16 h-16 shrink-0 border overflow-hidden bg-[#0a080f]"
+      className="relative w-24 h-16 shrink-0 border overflow-hidden bg-[#0a080f]"
       style={{ borderColor: `${accent}88` }}
     >
       {!failed ? (
@@ -1244,23 +1248,39 @@ export const ChapterPortrait: React.FC<{ chapterId: string; title: string; unloc
   unlocked,
 }) => {
   const [failed, setFailed] = useState(false);
-  const src = chapterId.includes('prologue')
-    ? ASSETS.storyPrologueBetrayal
-    : chapterId.includes('ashen') || chapterId.includes('act_1') || chapterId.includes('throne')
-    ? ASSETS.storyAct1AshenMarch
-    : chapterId.includes('forest') || chapterId.includes('weeping') || chapterId.includes('act_2')
-    ? ASSETS.storyAct2IronwoodHunt
-    : chapterId.includes('crimson') || chapterId.includes('act_3')
-    ? ASSETS.storyAct3CrimsonSiege
-    : chapterId.includes('dominion') || chapterId.includes('act_4')
-    ? ASSETS.storyAct4DominionChains
-    : chapterId.includes('pale') || chapterId.includes('kingdom')
-    ? ASSETS.kingdomRuin
-    : chapterId.includes('obsidian') || chapterId.includes('act_5')
-    ? ASSETS.storyAct5ObsidianMirror
-    : chapterId.includes('citadel')
-    ? ASSETS.codexEmpires
-    : ASSETS.endingSovereign;
+  const byId: Record<string, string> = {
+    ch_prologue: ASSETS.storyPrologueBetrayal,
+    ch_cinder_keep: ASSETS.chronCinderKeep,
+    ch_dual_authority: ASSETS.chronDualAuthority,
+    ch_ashen: ASSETS.storyAct1AshenMarch,
+    ch_forest: ASSETS.storyAct2IronwoodHunt,
+    ch_wrath: ASSETS.storyAct3CrimsonSiege,
+    ch_dominion: ASSETS.storyAct4DominionChains,
+    ch_pale: ASSETS.kingdomRuin,
+    ch_abyss: ASSETS.storyAct5ObsidianMirror,
+    ch_forge_lore: ASSETS.chronForgeLore,
+    ch_citadel: ASSETS.codexEmpires,
+    ch_six_fates: ASSETS.chronSixFates,
+  };
+  const src =
+    byId[chapterId] ??
+    (chapterId.includes('prologue')
+      ? ASSETS.storyPrologueBetrayal
+      : chapterId.includes('ashen') || chapterId.includes('act_1') || chapterId.includes('throne')
+      ? ASSETS.storyAct1AshenMarch
+      : chapterId.includes('forest') || chapterId.includes('weeping') || chapterId.includes('act_2')
+      ? ASSETS.storyAct2IronwoodHunt
+      : chapterId.includes('crimson') || chapterId.includes('wrath') || chapterId.includes('act_3')
+      ? ASSETS.storyAct3CrimsonSiege
+      : chapterId.includes('dominion') || chapterId.includes('act_4')
+      ? ASSETS.storyAct4DominionChains
+      : chapterId.includes('pale') || chapterId.includes('kingdom')
+      ? ASSETS.kingdomRuin
+      : chapterId.includes('obsidian') || chapterId.includes('abyss') || chapterId.includes('act_5')
+      ? ASSETS.storyAct5ObsidianMirror
+      : chapterId.includes('citadel')
+      ? ASSETS.codexEmpires
+      : ASSETS.chronSixFates);
 
   return (
     <div className="relative w-16 h-20 sm:w-20 sm:h-24 shrink-0 border border-[#c8a86b]/35 overflow-hidden bg-[#09070c]">
@@ -1274,9 +1294,9 @@ export const ChapterPortrait: React.FC<{ chapterId: string; title: string; unloc
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center bg-gradient-to-b from-[#17121e] to-[#08060c]">
-          {chapterId.includes('crimson') ? (
+          {chapterId.includes('crimson') || chapterId.includes('wrath') ? (
             <Swords className="w-5 h-5 text-[#6d655e]" />
-          ) : chapterId.includes('obsidian') ? (
+          ) : chapterId.includes('obsidian') || chapterId.includes('abyss') ? (
             <Sparkles className="w-5 h-5 text-[#6d655e]" />
           ) : (
             <Shield className="w-5 h-5 text-[#6d655e]" />
@@ -1284,7 +1304,7 @@ export const ChapterPortrait: React.FC<{ chapterId: string; title: string; unloc
         </div>
       )}
       {unlocked && (
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09070c]/65 via-transparent to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09070c]/55 via-transparent to-transparent" />
       )}
       <BrassCorners color={unlocked ? '#d8bc82' : '#4f4944'} />
     </div>
@@ -1357,6 +1377,62 @@ function resolveSpeakerPortraitSrc(speaker: string): string {
     return ASSETS.codexEmpires;
   }
   return ASSETS.titleKeyArt;
+}
+
+function resolveSpeakerSpriteSrc(speaker: string): { src: string; isChroma: boolean } {
+  const s = speaker.toLowerCase();
+  if (s.includes('forsaken') || s.includes('sovereign of sorrow')) {
+    return { src: ASSETS.spriteSovereign, isChroma: true };
+  }
+  if (s.includes('veydran') || s.includes('first knight')) {
+    return { src: ASSETS.spriteVeydran, isChroma: true };
+  }
+  if (s.includes('malveris') || s.includes('grand vizier')) {
+    return { src: ASSETS.spriteMalveris, isChroma: true };
+  }
+  if (s.includes('serepha') || s.includes('royal magister')) {
+    return { src: ASSETS.spriteSerepha, isChroma: true };
+  }
+  if (s.includes('orvath') || s.includes('blood steward')) {
+    return { src: ASSETS.spriteOrvath, isChroma: true };
+  }
+  if (s.includes('kaelith') || s.includes('huntress')) {
+    return { src: ASSETS.spriteKaelith, isChroma: true };
+  }
+  if (s.includes('thalor') || s.includes('high priest')) {
+    return { src: ASSETS.spriteThalor, isChroma: true };
+  }
+  if (s.includes('demon emperor') || s.includes('first sovereign')) {
+    return { src: ASSETS.spriteEmperor, isChroma: true };
+  }
+  if (s.includes('seraphine') || s.includes('arch-inquisitor')) {
+    return { src: ASSETS.spriteSeraphine, isChroma: true };
+  }
+  if (s.includes('vaelor') || s.includes('betrayer')) {
+    return { src: ASSETS.spriteVaelor, isChroma: true };
+  }
+  if (s.includes('korrath')) {
+    return { src: ASSETS.spriteKorrath, isChroma: true };
+  }
+  if (s.includes('malakor')) {
+    return { src: ASSETS.spriteMalakor, isChroma: true };
+  }
+  if (s.includes('aurex')) {
+    return { src: ASSETS.spriteAurex, isChroma: true };
+  }
+  if (s.includes('nyxara')) {
+    return { src: ASSETS.spriteNyxara, isChroma: true };
+  }
+  if (s.includes('vyra')) {
+    return { src: ASSETS.spriteVyra, isChroma: true };
+  }
+  if (s.includes('morvath') || s.includes('malthor')) {
+    return { src: ASSETS.spriteMorvath, isChroma: true };
+  }
+  if (s.includes('sentinel') || s.includes('guard')) {
+    return { src: ASSETS.spriteSentinel, isChroma: true };
+  }
+  return { src: resolveSpeakerPortraitSrc(speaker), isChroma: false };
 }
 
 const ChronicleSymbolSeal: React.FC<{ accent: string }> = ({ accent }) => (
@@ -1456,6 +1532,197 @@ export const SpeakerPortrait: React.FC<{
       )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#08060c]/75 via-transparent to-transparent" />
       <BrassCorners color={accent} />
+    </div>
+  );
+};
+
+const cutoutDataUrlCache = new Map<string, string>();
+
+function useKeyedCutout(src: string, isChroma: boolean): string | null {
+  const cacheKey = `${isChroma ? 'c' : 'b'}:${src}`;
+  const [cutoutUrl, setCutoutUrl] = useState<string | null>(() => cutoutDataUrlCache.get(cacheKey) ?? null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (cutoutDataUrlCache.has(cacheKey)) {
+      setCutoutUrl(cutoutDataUrlCache.get(cacheKey)!);
+      return;
+    }
+    setCutoutUrl(null);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const maxDim = 560;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imageData = ctx.getImageData(0, 0, w, h);
+        const data = imageData.data;
+
+        if (isChroma) {
+          // Pure chroma-green (#00FF00) removal with despill — keeps 100% of character pixels fully opaque
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const greenExcess = g - Math.max(r, b);
+            if (greenExcess > 52 && g > 110) {
+              data[i + 3] = 0;
+            } else if (greenExcess > 20 && g > 85) {
+              // Edge pixel: despill green tint while keeping clean silhouette
+              const factor = Math.max(0, Math.min(1, (52 - greenExcess) / 32));
+              data[i + 1] = Math.min(g, Math.round(Math.max(r, b) * 1.05));
+              data[i + 3] = factor < 0.35 ? 0 : 255;
+            } else {
+              // Guarantee 100% opaque character body
+              data[i + 3] = 255;
+              if (greenExcess > 4) {
+                data[i + 1] = Math.round(Math.max(r, b));
+              }
+            }
+          }
+        } else {
+          // Corner flood-fill for painted portraits WITHOUT deleting dark interior armor/hair
+          const samples: Array<[number, number, number]> = [];
+          const addSample = (px: number, py: number) => {
+            const i = (py * w + px) * 4;
+            samples.push([data[i], data[i + 1], data[i + 2]]);
+          };
+          for (const sx of [2, Math.floor(w * 0.12), Math.floor(w * 0.88), w - 3]) {
+            addSample(Math.max(0, Math.min(w - 1, sx)), 2);
+          }
+          addSample(2, Math.floor(h * 0.18));
+          addSample(w - 3, Math.floor(h * 0.18));
+
+          const visited = new Uint8Array(w * h);
+          const queue = new Int32Array(w * h * 2);
+          let qHead = 0;
+          let qTail = 0;
+
+          const isBackdrop = (idx: number): boolean => {
+            const o = idx * 4;
+            const r = data[o];
+            const g = data[o + 1];
+            const b = data[o + 2];
+            for (let s = 0; s < samples.length; s++) {
+              const dr = r - samples[s][0];
+              const dg = g - samples[s][1];
+              const db = b - samples[s][2];
+              if (dr * dr + dg * dg + db * db < 30 * 30) return true;
+            }
+            return false;
+          };
+
+          const push = (x: number, y: number) => {
+            if (x < 0 || x >= w || y < 0 || y >= h) return;
+            const idx = y * w + x;
+            if (visited[idx]) return;
+            visited[idx] = 1;
+            if (isBackdrop(idx)) {
+              queue[qTail++] = x;
+              queue[qTail++] = y;
+            }
+          };
+
+          for (let x = 0; x < w; x++) push(x, 0);
+          for (let y = 0; y < Math.floor(h * 0.72); y++) {
+            push(0, y);
+            push(w - 1, y);
+          }
+
+          while (qHead < qTail) {
+            const cx = queue[qHead++];
+            const cy = queue[qHead++];
+            data[(cy * w + cx) * 4 + 3] = 0;
+            push(cx + 1, cy);
+            push(cx - 1, cy);
+            push(cx, cy + 1);
+            push(cx, cy - 1);
+          }
+          // Guarantee non-keyed body remains 100% opaque
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] > 0) data[i + 3] = 255;
+          }
+        }
+
+        ctx.putImageData(imageData, 0, 0);
+        const url = canvas.toDataURL('image/png');
+        cutoutDataUrlCache.set(cacheKey, url);
+        if (!cancelled) setCutoutUrl(url);
+      } catch {
+        // Leave fallback masked display active
+      }
+    };
+    img.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [cacheKey, src, isChroma]);
+
+  return cutoutUrl;
+}
+
+export const CutoutSpeakerPortrait: React.FC<{
+  speaker: string;
+  accent: string;
+  tone: 'sovereign' | 'retainer' | 'boss' | 'narrator';
+  align?: 'left' | 'right';
+  active?: boolean;
+}> = ({ speaker, accent, tone, align = 'left', active = true }) => {
+  const isChronicle = speaker.toLowerCase().includes('chronicle') || tone === 'narrator';
+  const resolved = resolveSpeakerSpriteSrc(speaker);
+  const cutoutUrl = useKeyedCutout(resolved.src, resolved.isChroma);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolved.src]);
+
+  if (isChronicle) {
+    return null;
+  }
+
+  return (
+    <div
+      className={`pointer-events-none select-none flex items-end justify-center shrink-0 transition-[filter] duration-200 ${
+        align === 'right' ? 'order-last' : ''
+      }`}
+      style={{
+        filter: active
+          ? `brightness(1) saturate(1.04) drop-shadow(0 12px 24px rgba(0,0,0,0.88)) drop-shadow(0 0 14px ${accent}38)`
+          : 'brightness(0.38) saturate(0.55) drop-shadow(0 10px 20px rgba(0,0,0,0.92))',
+      }}
+      aria-label={`${speaker} character art`}
+    >
+      {!failed ? (
+        <img
+          src={cutoutUrl ?? resolved.src}
+          alt={speaker}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="h-[68vh] sm:h-[78vh] md:h-[84vh] w-auto max-w-[44vw] object-contain object-bottom opacity-100"
+          style={
+            cutoutUrl
+              ? { opacity: 1 }
+              : {
+                  opacity: 1,
+                  WebkitMaskImage:
+                    'radial-gradient(ellipse 72% 88% at 50% 45%, black 62%, transparent 98%)',
+                  maskImage:
+                    'radial-gradient(ellipse 72% 88% at 50% 45%, black 62%, transparent 98%)',
+                }
+          }
+        />
+      ) : null}
     </div>
   );
 };
