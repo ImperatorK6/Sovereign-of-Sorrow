@@ -250,7 +250,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           {/* Projected 3D Floating Combat Callouts */}
           <div className="fixed inset-0 pointer-events-none overflow-hidden z-20">
             {/* Ranged Auto-Aim Target Marker Reticle */}
-            {hud.activeWeaponIsRanged && hud.autoAimEnabled && hud.lockedTargetScreen && (
+            {!hud.isFortress && hud.activeWeaponIsRanged && hud.autoAimEnabled && hud.lockedTargetScreen && (
               <div
                 className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
                 style={{
@@ -329,8 +329,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
       {/* Top Row: Symmetrical Ornate Soulsborne Vitals (Left) + Dead-Center Zone Plaque + Right Actions & Map */}
       <div className="relative z-20 flex items-start justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-4 px-4 pt-3.5 sm:px-6 sm:pt-4">
-        {/* Top-Left: Form Crest + Vital / Sorrow / Stamina Bars */}
-        <div className={`flex items-start gap-3 justify-self-start ${mapOpen ? 'hidden' : ''}`}>
+        {/* Top-Left: Form Crest + Vital / Sorrow / Stamina Bars (hidden inside unarmed Bastion) */}
+        <div className={`flex items-start gap-3 justify-self-start ${mapOpen || hud.isFortress ? 'invisible pointer-events-none' : ''}`}>
           <div
             className="relative w-11 h-11 mt-0.5 flex items-center justify-center bg-[#09070c]/92 border border-[#c8a86b]/45 shrink-0 rotate-45"
             style={{
@@ -746,7 +746,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </div>
         )}
 
-        {/* SYMMETRICAL 3-COLUMN GOTHIC COMBAT DECK: Equal-Width 6-Slot Wings Flanking Dead-Center Ultimate Medallion */}
+        {/* SYMMETRICAL 3-COLUMN GOTHIC COMBAT DECK (hidden inside unarmed Bastion) */}
+        {!hud.isFortress && (
         <div className="w-full max-w-[1380px] grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] items-end gap-3 lg:gap-5 pointer-events-none">
           {/* LEFT WING (6 Uniform Slots): WEAPON & MOVEMENT */}
           <div className="relative w-full max-w-[468px] justify-self-center lg:justify-self-end pointer-events-auto bg-[#08060c]/92 border border-[#c8a86b]/42 px-3 pt-2 pb-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.92)]">
@@ -1109,8 +1110,10 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             </div>
           </div>
         </div>
+        )}
 
-        {/* Always-Visible Compact Movement & Utility Controls Strip */}
+        {/* Always-Visible Compact Movement & Utility Controls Strip (hidden inside Bastion) */}
+        {!hud.isFortress && (
         <div className="hidden md:flex items-center justify-center gap-x-3 gap-y-0.5 px-4 py-0.5 bg-[#060508]/78 border border-white/8 text-[10px] font-mono tracking-wide text-[#a8a095]">
           <span>
             <strong className="text-[#d8bc82] font-normal">WASD</strong> Move
@@ -1195,6 +1198,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             </>
           )}
         </div>
+        )}
       </div>
     </div>
   );

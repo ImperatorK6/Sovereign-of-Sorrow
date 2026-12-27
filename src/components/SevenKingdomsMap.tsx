@@ -215,6 +215,7 @@ export const WORLD_TERRITORIES: TerritoryMeta[] = [
   },
   {
     id: 'kingdom_of_greed',
+    regionId: 'kingdom_of_greed',
     kingdomName: 'Kingdom of Greed',
     territoryTitle: 'The Gold Catacombs',
     demonKingId: 'malthor_greed',

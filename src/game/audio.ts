@@ -130,6 +130,33 @@ const KINGDOM_THEMES: Record<RegionId, KingdomMusicTheme> = {
     timpaniMult: 0.85,
     choirOpen: false,
   },
+  kingdom_of_greed: {
+    // D Phrygian / Gilded Vault — echoing metallic bells, heavy brass & bullion resonance
+    rootHz: 73.42,
+    scale: [0, 1, 3, 5, 7, 8, 10],
+    exploreStepMs: 262,
+    battleStepMs: 146,
+    bossStepMs: 132,
+    exploreChords: [
+      [0, 2, 4, 7],
+      [1, 3, 5, 8],
+      [4, 6, 8, 11],
+      [0, 2, 4, 7],
+    ],
+    bossChords: [
+      [0, 2, 4, 7],
+      [4, 6, 8, 11],
+      [1, 3, 5, 8],
+      [5, 7, 9, 12],
+    ],
+    exploreMel: [4, null, 7, null, 8, null, 7, null, 5, null, 4, null, 1, null, 0, null],
+    bossMel: [7, 8, 11, null, 12, 11, 8, 7, 5, 7, 8, 11, 14, 12, 11, null],
+    brightness: 820,
+    leadBrassy: true,
+    bellMult: 1.18,
+    timpaniMult: 1.05,
+    choirOpen: true,
+  },
   pale_kingdom: {
     // G Aeolian / Sacred Requiem — solemn alabaster cathedral choir
     rootHz: 98.0,
@@ -2356,5 +2383,57 @@ export class DarkAudioEngine {
       osc.stop(now + 0.48);
     });
   }
-}
 
+  public playSwordBurstLaunch(pitchStep = 0): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const base = 620 + (pitchStep % 5) * 95;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(base * 1.4, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.42, now + 0.14);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playImpale(): void {
+    if (this.muted || !this.ctx) return;
+    if (!this.canTriggerSfx('impale', 0.055)) return;
+    const now = this.ctx.currentTime;
+    const ring = this.ctx.createOscillator();
+    ring.type = 'sawtooth';
+    ring.frequency.setValueAtTime(980 + Math.random() * 180, now);
+    ring.frequency.exponentialRampToValueAtTime(220, now + 0.12);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1650, now);
+    bp.Q.value = 2.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.13, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+    ring.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    ring.start(now);
+    ring.stop(now + 0.16);
+
+    const thud = this.ctx.createOscillator();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(165, now);
+    thud.frequency.exponentialRampToValueAtTime(48, now + 0.11);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.16, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    thud.connect(tg);
+    tg.connect(this.ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.13);
+  }
+}

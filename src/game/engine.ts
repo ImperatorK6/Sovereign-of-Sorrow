@@ -374,6 +374,32 @@ export class SovereignEngine {
   private roomRoofGroups: THREE.Object3D[] = [];
   private stealthTimer = 0;
   private isSittingOnThrone = false;
+  private savedFortressState: { x: number; y: number; z: number; yaw: number; camYaw: number; camPitch: number } | null = null;
+  private pendingBurstShots: Array<{
+    delay: number;
+    yaw: number;
+    damage: number;
+    color: number;
+    speed: number;
+    stagger: number;
+    piercing: boolean;
+    crit: boolean;
+    tone: FloatingDamageNumber['tone'];
+    slowDuration: number;
+    homing: boolean;
+    step: number;
+    impale?: boolean;
+  }> = [];
+  private impaledBlades: Array<{
+    mesh: THREE.Mesh;
+    enemy: EnemyEntity | null;
+    offset: THREE.Vector3;
+    life: number;
+    explodeDelay: number;
+    exploded: boolean;
+    color: number;
+    damage: number;
+  }> = [];
 
   private playerRig: CharacterRig;
   private save: PlayerSave;
@@ -659,8 +685,8 @@ export class SovereignEngine {
     this.keyLight = new THREE.DirectionalLight(this.region.keyLightColor, this.region.keyLightIntensity);
     this.keyLight.position.set(18, 28, 16);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
-    const d = 42;
+    this.keyLight.shadow.mapSize.set(this.isSoftwareGl ? 512 : 2048, this.isSoftwareGl ? 512 : 2048);
+    const d = 46;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
@@ -1385,13 +1411,160 @@ export class SovereignEngine {
     return muted;
   }
 
-  public enterFortress(save: PlayerSave): void {
+  public isInFortress(): boolean {
+    return this.isFortress;
+  }
+
+  private cancelApocalypse(notify = false): void {
+    if (!this.apocalypseActive) return;
+    this.apocalypseActive = false;
+    this.apocalypseTime = 0;
+    this.stats.maxHp = Math.max(100, this.stats.maxHp - this.apocalypseBonusHp);
+    this.stats.maxSorrow = Math.max(50, this.stats.maxSorrow - this.apocalypseBonusSorrow);
+    this.hp = Math.min(this.hp, this.stats.maxHp);
+    this.sorrow = Math.min(this.sorrow, this.stats.maxSorrow);
+    this.apocalypseBonusHp = 0;
+    this.apocalypseBonusSorrow = 0;
+    this.applyFormVisuals();
+    if (notify) {
+      this.pushNotification('ASCENSION CANCELLED', 'Returned to standard stance', 'gold', 2.4);
+      this.combatLogEvent = 'Ultimate cancelled';
+    }
+  }
+
+  private queueProjectileBurst(
+    count: number,
+    intervalSec: number,
+    buildShot: (i: number) => {
+      yaw: number;
+      damage: number;
+      color: number;
+      speed: number;
+      stagger: number;
+      piercing: boolean;
+      crit: boolean;
+      tone: FloatingDamageNumber['tone'];
+      slowDuration?: number;
+      homing?: boolean;
+      impale?: boolean;
+    },
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const s = buildShot(i);
+      this.pendingBurstShots.push({
+        delay: i * intervalSec,
+        yaw: s.yaw,
+        damage: s.damage,
+        color: s.color,
+        speed: s.speed,
+        stagger: s.stagger,
+        piercing: s.piercing,
+        crit: s.crit,
+        tone: s.tone,
+        slowDuration: s.slowDuration ?? 0,
+        homing: !!s.homing,
+        step: i,
+        impale: s.impale,
+      });
+    }
+  }
+
+  private spawnImpaledBlade(
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    damage: number,
+    enemy: EnemyEntity | null,
+    rotZ: number,
+  ): void {
+    const mat = new THREE.MeshBasicMaterial({ color, toneMapped: false });
+    const mesh = new THREE.Mesh(new THREE.ConeGeometry(0.11, 1.8, 4), mat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.set(Math.PI * 0.42, (Math.random() - 0.5) * 0.4, rotZ);
+    this.scene.add(mesh);
+    const offset = enemy
+      ? new THREE.Vector3(x - enemy.pos.x, y - enemy.rig.bodyPivot.position.y, z - enemy.pos.z)
+      : new THREE.Vector3();
+    this.impaledBlades.push({
+      mesh,
+      enemy,
+      offset,
+      life: 2.8,
+      explodeDelay: 0.72,
+      exploded: false,
+      color,
+      damage,
+    });
+    this.audio.playImpale();
+    this.spawnBurst(x, y, z, color, 8, 5.4);
+  }
+
+  private updateBurstAndImpaled(dt: number): void {
+    for (let i = this.pendingBurstShots.length - 1; i >= 0; i--) {
+      const b = this.pendingBurstShots[i];
+      b.delay -= dt;
+      if (b.delay <= 0) {
+        this.pendingBurstShots.splice(i, 1);
+        this.firePlayerProjectile(
+          b.yaw,
+          b.damage,
+          b.color,
+          b.speed,
+          b.stagger,
+          b.piercing,
+          b.crit,
+          b.tone,
+          b.slowDuration,
+          b.homing,
+        );
+        this.audio.playSwordBurstLaunch(b.step);
+      }
+    }
+    for (let i = this.impaledBlades.length - 1; i >= 0; i--) {
+      const ib = this.impaledBlades[i];
+      ib.life -= dt;
+      ib.explodeDelay -= dt;
+      if (ib.enemy && ib.enemy.hp > 0) {
+        ib.mesh.position.set(
+          ib.enemy.pos.x + ib.offset.x,
+          ib.enemy.rig.bodyPivot.position.y + ib.offset.y,
+          ib.enemy.pos.z + ib.offset.z,
+        );
+      }
+      if (!ib.exploded && ib.explodeDelay <= 0) {
+        ib.exploded = true;
+        const px = ib.mesh.position.x;
+        const py = ib.mesh.position.y;
+        const pz = ib.mesh.position.z;
+        this.spawnShockwave(px, pz, ib.color, 0.3, 4.2, 0.34);
+        this.spawnBurst(px, py, pz, ib.color, 18, 9.2);
+        this.spawnBurst(px, py, pz, 0xffaa44, 10, 7.0);
+        this.audio.playExplosion(0.85);
+        this.shakeStrength = Math.max(this.shakeStrength, 0.22);
+        for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+          const e = this.enemies[ei];
+          if (Math.hypot(e.pos.x - px, e.pos.z - pz) <= 4.2 + e.radius) {
+            this.damageEnemy(e, ib.damage * 0.55, 16, true, 'crit');
+          }
+        }
+      }
+      if (ib.life <= 0) {
+        this.scene.remove(ib.mesh);
+        this.impaledBlades.splice(i, 1);
+      }
+    }
+  }
+
+  public enterFortress(save: PlayerSave, forceResetPos = false): void {
     this.audio.unlock();
     this.syncSave(save);
     this.isFortress = true;
     this.battleEnded = false;
     this.dialogueOpen = false;
     this.notifications = [];
+    this.cancelApocalypse(false);
+    this.pendingBurstShots = [];
     this.hp = this.stats.maxHp;
     this.hpGhost = this.hp;
     this.sorrow = this.stats.maxSorrow;
@@ -1455,18 +1628,28 @@ export class SovereignEngine {
     this.collectRoomRoofs(this.arenaGroup);
 
     this.currentZoneId = 'fortress';
-    this.playerPos.set(0, 0, 5.2);
+    if (!forceResetPos && this.savedFortressState) {
+      this.playerPos.set(this.savedFortressState.x, this.savedFortressState.y, this.savedFortressState.z);
+      this.playerYaw = this.savedFortressState.yaw;
+      this.camYaw = this.savedFortressState.camYaw;
+      this.camPitch = this.savedFortressState.camPitch;
+    } else {
+      this.playerPos.set(0, 0, 5.2);
+      this.playerYaw = Math.PI;
+      this.camYaw = 0;
+      this.camPitch = 0.28;
+    }
     this.playerVel.set(0, 0, 0);
-    this.playerYaw = Math.PI;
-    this.camYaw = 0;
-    this.camPitch = 0.28;
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
-    this.camLookSmooth.set(0, 1.9, 3.6);
-    this.camera.position.set(0.25, 3.25, 8.6);
+    // Unarmed inside The Bastion
+    this.playerRig.weaponMount.visible = false;
+    if (this.playerRig.offhandMount) this.playerRig.offhandMount.visible = false;
+    this.camLookSmooth.set(this.playerPos.x, 1.9, this.playerPos.z - 1.6);
+    this.camera.position.set(this.playerPos.x + 0.25, 3.25, this.playerPos.z + 3.4);
     this.audio.setMusicMode('bastion');
     this.combatLogEvent = 'The Bastion · [V] Open Doors & Interact · [M] Map · Scroll up to pan above';
-    this.pushNotification('THE BASTION', 'Power. Order. Eternity. · Press [M] for Map', 'gold', 5.0);
+    this.pushNotification('THE BASTION', 'Power. Order. Eternity. · Press [M] for Map', 'gold', 4.5);
     this.mode = 'playing';
     this.emitHud();
   }
@@ -1670,8 +1853,13 @@ export class SovereignEngine {
       this.scene.remove(this.activeExec.enemy.rig.root);
       this.activeExec = null;
     }
+    this.pendingBurstShots = [];
+    for (const ib of this.impaledBlades) {
+      this.scene.remove(ib.mesh);
+    }
+    this.impaledBlades = [];
     this.thrownWeaponTimer = 0;
-    this.playerRig.weaponMount.visible = true;
+    this.playerRig.weaponMount.visible = !this.isFortress;
     this.dmgNumbers = [];
   }
 
@@ -2627,11 +2815,22 @@ export class SovereignEngine {
         }
         this.spawnBurst(this.playerPos.x + Math.sin(aimYaw) * 1.1, this.playerPos.y + 1.45, this.playerPos.z + Math.cos(aimYaw) * 1.1, projColor, 8, 5.2);
       } else if (style === 'summon_swords') {
-        const count = this.weapon.projectileCount ?? 3;
-        for (let i = 0; i < count; i++) {
-          const off = (i - (count - 1) * 0.5) * 0.19;
-          this.firePlayerProjectile(aimYaw + off, dmg * 0.62, projColor, speed, 20 * this.weapon.staggerMult, false, isCrit, isCrit ? 'crit' : 'sorrow', 0, true);
-        }
+        const count = Math.max(3, this.weapon.projectileCount ?? 3);
+        this.queueProjectileBurst(count, 0.085, (i) => {
+          const off = (i - (count - 1) * 0.5) * 0.17;
+          return {
+            yaw: aimYaw + off,
+            damage: dmg * 0.68,
+            color: projColor,
+            speed,
+            stagger: 22 * this.weapon.staggerMult,
+            piercing: false,
+            crit: isCrit,
+            tone: isCrit ? 'crit' : 'sorrow',
+            homing: true,
+            impale: true,
+          };
+        });
         this.spawnShockwave(this.playerPos.x, this.playerPos.z, projColor, 0.4, 3.8, 0.25);
       } else {
         const count = this.weapon.projectileCount ?? 1;
@@ -2751,8 +2950,14 @@ export class SovereignEngine {
           if (this.stealthTimer > 0 && hits === 0) {
             this.stealthTimer = 0;
             this.setStealthVisual(false);
-            this.damageEnemy(e, Math.max(e.maxHp, e.hp), 999, true, 'execute');
-            this.pushNotification('SHADOW EXECUTION', `${e.name} · 100% Max HP`, 'execute', 3.4);
+            const execCap = e.kind === 'boss' ? Math.round(e.maxHp * 0.2) : Math.max(e.maxHp, e.hp);
+            this.damageEnemy(e, execCap, 999, true, 'execute');
+            this.pushNotification(
+              e.kind === 'boss' ? 'SHADOW STRIKE (BOSS)' : 'SHADOW EXECUTION',
+              e.kind === 'boss' ? `${e.name} · 20% Max HP` : `${e.name} · 100% Max HP`,
+              'execute',
+              3.4,
+            );
           } else {
             this.damageEnemy(e, this.stats.baseDamage * dmgMult * apocMult, stagger, true, tone);
           }
@@ -3552,12 +3757,21 @@ export class SovereignEngine {
         this.attackHitApplied = true;
         const y = this.findRangedAimYaw();
         this.playerYaw = y;
-        for (let i = -2; i <= 3; i++) {
-          this.firePlayerProjectile(y + i * 0.24, this.stats.baseDamage * 1.24 * apocMult, 0xf5be58, 46, 36, false, true, 'crit', 0, true);
-        }
+        this.queueProjectileBurst(6, 0.085, (i) => ({
+          yaw: y + (i - 2.5) * 0.22,
+          damage: this.stats.baseDamage * 1.28 * apocMult,
+          color: 0xf5be58,
+          speed: 48,
+          stagger: 36,
+          piercing: false,
+          crit: true,
+          tone: 'crit',
+          homing: true,
+          impale: true,
+        }));
         this.audio.playRangedShot('summon_swords');
         this.spawnVfxObject('ring', this.playerPos.x, 1.9, this.playerPos.z, 0xf5be58, 0.5, 2.4);
-        this.combatLogEvent = `${rmbLabel} · 6 Crowned Swords`;
+        this.combatLogEvent = `${rmbLabel} · 6-Sword Burst`;
         return;
       }
       case 'eclipse_bladeswarm': {
@@ -3567,13 +3781,22 @@ export class SovereignEngine {
         this.attackHitApplied = true;
         const y = this.findRangedAimYaw();
         this.playerYaw = y;
-        for (let i = 0; i < 8; i++) {
-          this.firePlayerProjectile(y + (i / 8) * Math.PI * 2, this.stats.baseDamage * 1.12 * apocMult, 0xb47bff, 48, 30, false, true, 'sorrow', 0, true);
-        }
+        this.queueProjectileBurst(8, 0.07, (i) => ({
+          yaw: y + (i / 8) * Math.PI * 2,
+          damage: this.stats.baseDamage * 1.15 * apocMult,
+          color: 0xb47bff,
+          speed: 50,
+          stagger: 32,
+          piercing: false,
+          crit: true,
+          tone: 'sorrow',
+          homing: true,
+          impale: true,
+        }));
         healSelf(0.04);
         this.audio.playRangedShot('summon_swords');
         this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0xb47bff, 0.5, 7.6, 0.36);
-        this.combatLogEvent = `${rmbLabel} · 8 Void Claymores`;
+        this.combatLogEvent = `${rmbLabel} · 8-Blade Burst`;
         return;
       }
       case 'tarot_of_ash': {
@@ -4218,8 +4441,8 @@ export class SovereignEngine {
           e.aggro = false;
         }
       }
-      this.pushNotification('SHADOW VEIL', 'Stealthed · Next strike/execute deals 100% HP', 'execute', 3.4);
-      this.combatLogEvent = 'Shadow Veil · Stealthed (Still vulnerable · LMB/[V] 100% Exec)';
+      this.pushNotification('SHADOW VEIL', 'Stealthed · Executions deal 100% HP (20% to bosses)', 'execute', 3.4);
+      this.combatLogEvent = 'Shadow Veil · Stealthed (Still vulnerable · 20% boss cap)';
     } else {
       // RUIN [4] · TARGETABLE AOE · APOCALYPTIC JUDGMENT: 7-pillar crimson-gold storm!
       const cost = this.apocalypseActive ? 0 : 26;
@@ -4404,12 +4627,13 @@ export class SovereignEngine {
         this.stealthTimer = 0;
         this.setStealthVisual(false);
       }
-      const execDmg = wasStealthed
-        ? Math.max(target.maxHp, target.hp)
-        : target.kind === 'boss'
-        ? Math.round(this.stats.baseDamage * 8.5)
-        : target.hp + 9999;
-      const killsTarget = target.hp - execDmg <= 0;
+      const execDmg =
+        target.kind === 'boss'
+          ? Math.round(target.maxHp * 0.2)
+          : wasStealthed
+          ? Math.max(target.maxHp, target.hp)
+          : target.hp + 9999;
+      const killsTarget = target.kind !== 'boss' && target.hp - execDmg <= 0;
 
       // Remove from active combat AI ONLY while keeping the victim rig VISIBLE in the scene!
       const ei = this.enemies.indexOf(target);
@@ -4535,17 +4759,7 @@ export class SovereignEngine {
     if (this.mode !== 'playing' || this.battleEnded) return;
     if (this.apocalypseActive) {
       // Pressing G while active cleanly cancels Mourning Apocalypse
-      this.apocalypseActive = false;
-      this.apocalypseTime = 0;
-      this.stats.maxHp = Math.max(100, this.stats.maxHp - this.apocalypseBonusHp);
-      this.stats.maxSorrow = Math.max(50, this.stats.maxSorrow - this.apocalypseBonusSorrow);
-      this.hp = Math.min(this.hp, this.stats.maxHp);
-      this.sorrow = Math.min(this.sorrow, this.stats.maxSorrow);
-      this.apocalypseBonusHp = 0;
-      this.apocalypseBonusSorrow = 0;
-      this.applyFormVisuals();
-      this.pushNotification('ASCENSION CANCELLED', 'Returned to standard stance', 'gold', 2.4);
-      this.combatLogEvent = 'Ultimate cancelled';
+      this.cancelApocalypse(true);
       return;
     }
     if (this.sorrow < this.stats.maxSorrow * 0.75) {
@@ -4713,8 +4927,14 @@ export class SovereignEngine {
           if (this.stealthTimer > 0 && hi === 0) {
             this.stealthTimer = 0;
             this.setStealthVisual(false);
-            this.damageEnemy(e, Math.max(e.maxHp, e.hp), 999, true, 'execute');
-            this.pushNotification('SHADOW EXECUTION', `${e.name} · 100% Max HP`, 'execute', 3.4);
+            const execCap = e.kind === 'boss' ? Math.round(e.maxHp * 0.2) : Math.max(e.maxHp, e.hp);
+            this.damageEnemy(e, execCap, 999, true, 'execute');
+            this.pushNotification(
+              e.kind === 'boss' ? 'SHADOW STRIKE (BOSS)' : 'SHADOW EXECUTION',
+              e.kind === 'boss' ? `${e.name} · 20% Max HP` : `${e.name} · 100% Max HP`,
+              'execute',
+              3.4,
+            );
           } else {
             const isCrit = Math.random() < this.stats.critChance + (this.getWeaponElementEffect(this.weapon).critBonus ?? 0);
             const dmg =
@@ -4784,8 +5004,14 @@ export class SovereignEngine {
           if (this.stealthTimer > 0 && count === 0) {
             this.stealthTimer = 0;
             this.setStealthVisual(false);
-            this.damageEnemy(e, Math.max(e.maxHp, e.hp), 999, true, 'execute');
-            this.pushNotification('SHADOW EXECUTION', `${e.name} · 100% Max HP`, 'execute', 3.4);
+            const execCap = e.kind === 'boss' ? Math.round(e.maxHp * 0.2) : Math.max(e.maxHp, e.hp);
+            this.damageEnemy(e, execCap, 999, true, 'execute');
+            this.pushNotification(
+              e.kind === 'boss' ? 'SHADOW STRIKE (BOSS)' : 'SHADOW EXECUTION',
+              e.kind === 'boss' ? `${e.name} · 20% Max HP` : `${e.name} · 100% Max HP`,
+              'execute',
+              3.4,
+            );
           } else {
             const isCrit = Math.random() < this.stats.critChance + (this.getWeaponElementEffect(this.weapon).critBonus ?? 0) + (isStorm ? 0.25 : 0.12);
             const dmg =
@@ -5187,6 +5413,7 @@ export class SovereignEngine {
 
     if (e.kind === 'boss') {
       this.defeatedBossZones.add(this.currentZoneId);
+      this.cancelApocalypse(false);
       this.cinematicBars = 1.0;
       this.hitstop = 0.14;
       this.shakeStrength = 0.85;
@@ -6381,7 +6608,23 @@ export class SovereignEngine {
     // Non-pass-through collision separation across all active characters & obstacles
     this.resolveCharacterSeparation();
     this.updatePullTethersAndHazards(dt);
+    this.updateBurstAndImpaled(dt);
     this.updateProjectiles(dt);
+    if (this.isFortress) {
+      this.savedFortressState = {
+        x: this.playerPos.x,
+        y: this.playerPos.y,
+        z: this.playerPos.z,
+        yaw: this.playerYaw,
+        camYaw: this.camYaw,
+        camPitch: this.camPitch,
+      };
+      this.playerRig.weaponMount.visible = false;
+      if (this.playerRig.offhandMount) this.playerRig.offhandMount.visible = false;
+    } else if (this.thrownWeaponTimer <= 0) {
+      this.playerRig.weaponMount.visible = true;
+      if (this.playerRig.offhandMount) this.playerRig.offhandMount.visible = true;
+    }
     this.updateRemnants(dt);
     this.updateParticles(dt);
     this.updateShockwaves(dt);
@@ -8681,12 +8924,22 @@ export class SovereignEngine {
             }
             if (p.isStealthStrike) {
               p.isStealthStrike = false;
-              this.damageEnemy(e, Math.max(e.maxHp, e.hp), 999, true, 'execute');
-              this.pushNotification('SHADOW EXECUTION', `${e.name} · 100% Max HP`, 'execute', 3.4);
+              const execCap = e.kind === 'boss' ? Math.round(e.maxHp * 0.2) : Math.max(e.maxHp, e.hp);
+              this.damageEnemy(e, execCap, 999, true, 'execute');
+              this.pushNotification(
+                e.kind === 'boss' ? 'SHADOW STRIKE (BOSS)' : 'SHADOW EXECUTION',
+                e.kind === 'boss' ? `${e.name} · 20% Max HP` : `${e.name} · 100% Max HP`,
+                'execute',
+                3.4,
+              );
             } else {
               this.damageEnemy(e, p.damage, p.stagger ?? 16, !!p.crit, p.tone ?? 'normal');
             }
-            this.spawnBurst(p.pos.x, Math.max(0.5, ey), p.pos.z, p.color, 6, 4.2);
+            if (p.mesh.geometry instanceof THREE.ConeGeometry && this.weapon.rangedStyle === 'summon_swords') {
+              this.spawnImpaledBlade(p.pos.x, Math.max(0.8, ey), p.pos.z, p.color, p.damage, e, p.mesh.rotation.z);
+            } else {
+              this.spawnBurst(p.pos.x, Math.max(0.5, ey), p.pos.z, p.color, 10, 5.6);
+            }
             this.comboCount += 1;
             this.comboDisplayTimer = 3.8;
             this.sorrow = Math.min(this.stats.maxSorrow, this.sorrow + 6 * this.stats.sorrowBonus);

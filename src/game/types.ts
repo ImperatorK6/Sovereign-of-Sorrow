@@ -76,6 +76,7 @@ export type RegionId =
   | 'weeping_forest'
   | 'crimson_marches'
   | 'hollow_dominion'
+  | 'kingdom_of_greed'
   | 'pale_kingdom'
   | 'obsidian_depths'
   | 'imperial_citadel';
@@ -86,6 +87,7 @@ export type ZoneBossKey =
   | 'vyra'
   | 'malakor'
   | 'aurex'
+  | 'malthor'
   | 'seraphine'
   | 'morvath'
   | 'nyxara'

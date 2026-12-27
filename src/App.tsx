@@ -492,8 +492,31 @@ export default function App() {
   const enterFortress = useCallback(() => {
     setBattleInProgress(true);
     setMode('playing');
-    engineRef.current?.enterFortress(saveRef.current);
+    if (engineRef.current?.isInFortress()) {
+      engineRef.current?.setMode('playing');
+      return;
+    }
+    engineRef.current?.enterFortress(saveRef.current, false);
   }, []);
+
+  const handleLoginPlay = useCallback(() => {
+    const s = saveRef.current;
+    const last = s.lastSanctuary;
+    const hasActiveFront =
+      !!last &&
+      !!last.regionId &&
+      !s.conqueredRegions.includes(last.regionId);
+    if (hasActiveFront && last) {
+      setBattleInProgress(true);
+      setMode('playing');
+      const nextSave: PlayerSave = { ...s, selectedRegion: last.regionId };
+      saveRef.current = nextSave;
+      setSave(nextSave);
+      engineRef.current?.startBattle(nextSave);
+    } else {
+      enterFortress();
+    }
+  }, [enterFortress]);
 
   // Mount Three.js engine once
   useEffect(() => {
@@ -702,7 +725,7 @@ export default function App() {
               </p>
               <div className="pt-4">
                 <button
-                  onClick={enterFortress}
+                  onClick={handleLoginPlay}
                   className="px-12 py-4 text-base font-display font-semibold tracking-[0.22em] uppercase bg-[#c8382b] text-[#f5efe6] hover:bg-[#da4839] border border-[#f5be58]/35 transition-colors cursor-pointer"
                 >
                   PLAY
@@ -710,7 +733,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Sovereign Painted Gothic Portrait Frame */}
+            {/* Chaein Painted Gothic Portrait Frame */}
             <div className="hidden lg:block relative w-56 xl:w-64 shrink-0 bg-[#08060c]/88 border border-[#c8a86b]/40 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.9)]">
               <span className="absolute -left-px -top-px w-2.5 h-2.5 border-t border-l border-[#f0d28d]" />
               <span className="absolute -right-px -top-px w-2.5 h-2.5 border-t border-r border-[#f0d28d]" />
@@ -719,14 +742,14 @@ export default function App() {
               <div className="relative aspect-[3/4] overflow-hidden bg-[#050408]">
                 <img
                   src={ASSETS.portraitForsakenSovereign}
-                  alt="The Forsaken Sovereign"
+                  alt="Chaein, King of Sorrow and Destruction"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-top"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#08060c]/85 via-transparent to-transparent" />
               </div>
               <div className="pt-2 pb-1 px-1 flex items-center justify-between text-[10px] font-mono tracking-[0.14em] text-[#c8beb0]">
-                <span className="text-[#f0d28d]">THE FORSAKEN</span>
+                <span className="text-[#f0d28d]">CHAEIN</span>
                 <span className="text-[#b47bff]">LVL {save.level}</span>
               </div>
             </div>

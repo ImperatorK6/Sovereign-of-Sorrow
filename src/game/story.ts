@@ -38,6 +38,13 @@ export const BOSS_DEFEAT_SCENES: Record<RegionId, BossDefeatScene> = {
     epitaph: 'Aurex the Fettered · Scepter Cloven',
     accent: '#c8a86b',
   },
+  kingdom_of_greed: {
+    imageSrc: ASSETS.kingMalthor,
+    dyingImageSrc: ASSETS.kingMalthor,
+    title: 'The Blood Ledger Closed',
+    epitaph: 'Malthor the Gilded · Vaults Claimed',
+    accent: '#e6b84e',
+  },
   pale_kingdom: {
     imageSrc: ASSETS.defeatPaleKingdom,
     dyingImageSrc: ASSETS.dyingMorvath,
@@ -119,7 +126,7 @@ export const PROLOGUE_SEQUENCE: StorySequence = {
       sceneEpitaph: 'The Shattered Crown',
     },
     {
-      speaker: 'The Forsaken Sovereign',
+      speaker: 'Chaein',
       title: 'Demon King of Sorrow & Destruction',
       text: 'They forgot why Griefbringer sleeps wrapped in ash. Sorrow remembers every debt carved into stone, and Destruction collects every ounce of interest. Rise, loyal six—leave this ruined vault and unbar the road north.',
       tone: 'sovereign',
@@ -137,7 +144,7 @@ export const PROLOGUE_SEQUENCE: StorySequence = {
       sceneEpitaph: 'March to the Ashen Throne',
     },
     {
-      speaker: 'The Forsaken Sovereign',
+      speaker: 'Chaein',
       speakerKey: 'sovereign',
       title: 'The King Unbound',
       text: 'They mistook my silence for submission and my grief for cowardice. Yet before the Ash Guard marches beyond our shattered gate, what oath binds our warhost?',
@@ -247,7 +254,7 @@ export const REGION_INTROS: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Sanctuary Embers',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'The Forsaken',
         text: 'Even burned to mortar, my city knows my footsteps. Every traitor wearing my crest owes a debt in bone and blood. Clear the causeway and open the throne room.',
         tone: 'sovereign',
@@ -298,7 +305,7 @@ export const REGION_INTROS: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Passage to the Cistern',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'The Forsaken',
         text: 'Then we cut down the blind warden at his altar first—and follow the poisoned water straight down to the queen who brewed it.',
         tone: 'sovereign',
@@ -349,7 +356,7 @@ export const REGION_INTROS: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'The Crucible Opens',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'The Forsaken',
         text: 'Wrath roars loudest before its fire cools. Let every drum in the marches fall quiet tonight as we quench Malakor’s furnace.',
         tone: 'sovereign',
@@ -400,13 +407,148 @@ export const REGION_INTROS: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Sunder the Phalanx',
       },
       {
-        speaker: 'The Forsaken Sovereign',
-        title: 'The Forsaken',
+        speaker: 'Chaein',
+        title: 'King of Sorrow and Destruction',
         text: 'A sovereign who rules through iron collars lives in terror of an unchained sword. Tonight we shatter Aurex’s locks and read the Emperor’s handwriting for ourselves.',
         tone: 'sovereign',
         accent: '#b47bff',
         sceneImage: ASSETS.storyAct4DominionChains,
         sceneEpitaph: 'Break the Fetters',
+        choices: [
+          {
+            id: 'hd_break_chains',
+            label: '“Melt every collar into weapons for our vanguard.”',
+            hint: 'Mercy · Strengthens the Ash Guard',
+            alignment: 'mercy',
+            rewardEssence: 120,
+            responseLines: [
+              {
+                speaker: 'First Knight Veydran',
+                speakerKey: 'first_knight',
+                title: 'Vanguard Commander',
+                text: 'Half his garrison will throw down their spears before the gate falls, Majesty. Well spoken.',
+                tone: 'retainer',
+                accent: '#68b88a',
+              },
+            ],
+          },
+          {
+            id: 'hd_burn_edicts',
+            label: '“Burn the archives once we take the Emperor’s seal.”',
+            hint: 'Ruin · Purges the tax ledgers',
+            alignment: 'ruin',
+            rewardMaterial: 'gilded_bullion',
+            responseLines: [
+              {
+                speaker: 'Royal Magister Serepha',
+                speakerKey: 'royal_magister',
+                title: 'Weaver of Dual Authority',
+                text: 'Then no future lord shall rule by ink and starvation again, Chaein.',
+                tone: 'retainer',
+                accent: '#e6294b',
+              },
+            ],
+          },
+          {
+            id: 'hd_keep_ledger',
+            label: '“Preserve every decree. Leverage rules longer than fire.”',
+            hint: 'Tyranny · Reclaims Imperial authority',
+            alignment: 'tyranny',
+            rewardMaterial: 'imperial_crownite',
+            responseLines: [
+              {
+                speaker: 'Grand Vizier Malveris',
+                speakerKey: 'grand_vizier',
+                title: 'Keeper of Seals',
+                text: 'A shrewd ruler studies his enemy’s chains before wearing them, Sire.',
+                tone: 'retainer',
+                accent: '#c8a86b',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  kingdom_of_greed: {
+    id: 'intro_kingdom_of_greed',
+    heading: 'Act III · The Gold Catacombs',
+    lines: [
+      {
+        speaker: 'Chronicle',
+        title: 'Act III · Kingdom of Greed',
+        text: 'Beneath vaulted caverns of black marble and molten bullion lies Malthor’s subterranean empire. Every pillar bears a debt-seal bought with the ashes of broken kingdoms.',
+        tone: 'narrator',
+        accent: '#e6b84e',
+        sceneImage: ASSETS.kingMalthor,
+        sceneEpitaph: 'The Gold Catacombs',
+      },
+      {
+        speaker: 'Grand Vizier Malveris',
+        title: 'Keeper of Seals',
+        text: 'Malthor the Gilded financed every siege forge in the Crimson Marches and bribed half our border captains. His Vaults of the Blood Ledger hold enough crownite to arm a hundred legions.',
+        tone: 'retainer',
+        accent: '#e6b84e',
+      },
+      {
+        speaker: 'Chaein',
+        title: 'King of Sorrow and Destruction',
+        text: 'Gold bought their silence while my throne burned. How shall we settle Malthor’s debt?',
+        tone: 'sovereign',
+        accent: '#f0d28d',
+        choices: [
+          {
+            id: 'kg_intro_seize',
+            label: '“Seize every ounce of bullion to rebuild our Bastion.”',
+            hint: 'Tyranny · Claims the gilded treasury',
+            alignment: 'tyranny',
+            rewardEssence: 180,
+            responseLines: [
+              {
+                speaker: 'Grand Vizier Malveris',
+                speakerKey: 'grand_vizier',
+                title: 'Keeper of Seals',
+                text: 'Our war coffers shall overflow before dawn, Chaein.',
+                tone: 'retainer',
+                accent: '#e6b84e',
+              },
+            ],
+          },
+          {
+            id: 'kg_intro_melt',
+            label: '“Melt his golden idols into blades for the oppressed.”',
+            hint: 'Mercy · Returns stolen wealth',
+            alignment: 'mercy',
+            rewardMaterial: 'gilded_bullion',
+            responseLines: [
+              {
+                speaker: 'First Knight Veydran',
+                speakerKey: 'first_knight',
+                title: 'Vanguard Commander',
+                text: 'His mercenaries will break ranks the moment they hear their coins melt!',
+                tone: 'retainer',
+                accent: '#68b88a',
+              },
+            ],
+          },
+          {
+            id: 'kg_intro_burn',
+            label: '“Leave nothing standing—let greed choke on its own ash.”',
+            hint: 'Ruin · Scorches the vaults',
+            alignment: 'ruin',
+            rewardMaterial: 'ashen_ember_core',
+            responseLines: [
+              {
+                speaker: 'Royal Magister Serepha',
+                speakerKey: 'royal_magister',
+                title: 'Weaver of Dual Authority',
+                text: 'Destruction hungers for gilded monuments, Sire. Lead the way.',
+                tone: 'retainer',
+                accent: '#e6294b',
+              },
+            ],
+          },
+        ],
       },
     ],
   },
@@ -451,7 +593,7 @@ export const REGION_INTROS: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'The Pact of Marble and Salt',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'The Forsaken',
         text: 'Borrowed scripture cannot cleanse the rot hiding beneath these arches. We cut down the Inquisitor’s crusade, then walk across her bridge to silence Ruin itself.',
         tone: 'sovereign',
@@ -502,7 +644,7 @@ export const REGION_INTROS: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Over the Chasm',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'The Forsaken',
         text: 'If the Emperor buried my birthright inside obsidian glass, then let the mirror crack open tonight. No throne built on fear can hide beneath the earth forever.',
         tone: 'sovereign',
@@ -553,7 +695,7 @@ export const REGION_INTROS: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Four Ascensions of Dusk',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'The King Unbound',
         text: 'No more vassals. No more conspirators hiding behind stolen ink. Tonight the Infernal Empire answers to one blade—and eternity learns whether Hell survives the silence.',
         tone: 'sovereign',
@@ -601,7 +743,7 @@ export const BOSS_DIALOGUES: Record<RegionId, StorySequence> = {
         accent: '#c8a86b',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'I trusted you with the keys to my house, Vaelor. Keep that crooked crown warm for ten more heartbeats—it will look better shattered beside your ribs.',
         tone: 'sovereign',
@@ -651,7 +793,7 @@ export const BOSS_DIALOGUES: Record<RegionId, StorySequence> = {
         accent: '#5ec2d4',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Blind zealots always make the sharpest cages for themselves. Raise your notched stake, hunter—we will snuff out your lamps and walk straight through to Vyra’s cistern.',
         tone: 'sovereign',
@@ -694,7 +836,7 @@ export const BOSS_DIALOGUES: Record<RegionId, StorySequence> = {
         accent: '#f0d28d',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Destruction',
         text: 'You mistook restraint for weakness and quietness for mercy. Stand your ground, King of Wrath—I am going to break your maul, then break your crown.',
         tone: 'sovereign',
@@ -737,11 +879,133 @@ export const BOSS_DIALOGUES: Record<RegionId, StorySequence> = {
         accent: '#b47bff',
       },
       {
-        speaker: 'The Forsaken Sovereign',
-        title: 'Demon King of Sorrow',
+        speaker: 'Chaein',
+        title: 'King of Sorrow and Destruction',
         text: 'Ink washes off in blood, and brass shackles snap when struck by ash. Keep your vassal seal, Aurex—tonight you kneel inside the chains you cast for me.',
         tone: 'sovereign',
         accent: '#b47bff',
+        choices: [
+          {
+            id: 'aurex_choice_mercy',
+            label: '“Surrender the Emperor’s seals and I will spare your court.”',
+            hint: 'Mercy · Offers conditional surrender',
+            alignment: 'mercy',
+            rewardEssence: 100,
+            responseLines: [
+              {
+                speaker: 'Aurex',
+                title: 'Sovereign of Chains',
+                text: 'Mercy from a king we exiled? Come and tear the seal from my armor yourself!',
+                tone: 'boss',
+                accent: '#c8a86b',
+              },
+            ],
+          },
+          {
+            id: 'aurex_choice_ruin',
+            label: '“I didn’t come to negotiate. Draw your scepter and die.”',
+            hint: 'Ruin · Pure wrath',
+            alignment: 'ruin',
+            rewardMaterial: 'blood_slag',
+            responseLines: [
+              {
+                speaker: 'Aurex',
+                title: 'Sovereign of Chains',
+                text: 'Then drown beneath a thousand iron links, Chaein!',
+                tone: 'boss',
+                accent: '#c8a86b',
+              },
+            ],
+          },
+          {
+            id: 'aurex_choice_tyranny',
+            label: '“Your locks will soon bind the Imperial Citadel itself.”',
+            hint: 'Tyranny · Reverses his decrees',
+            alignment: 'tyranny',
+            rewardMaterial: 'gilded_bullion',
+            responseLines: [
+              {
+                speaker: 'Aurex',
+                title: 'Sovereign of Chains',
+                text: 'Arrogant fool—the Emperor’s wrath makes mine look gentle!',
+                tone: 'boss',
+                accent: '#c8a86b',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  kingdom_of_greed: {
+    id: 'boss_kingdom_of_greed',
+    heading: 'Malthor the Gilded · Vaults of the Blood Ledger',
+    lines: [
+      {
+        speaker: 'Malthor the Gilded',
+        title: 'Demon King of Greed',
+        text: 'Welcome to my ledger, Chaein! Every sword raised against your walls was priced in my vault—and I still have coin enough to buy the head of every captain behind you!',
+        tone: 'boss',
+        accent: '#e6b84e',
+        sceneImage: ASSETS.kingMalthor,
+        sceneEpitaph: 'Vaults of the Blood Ledger',
+      },
+      {
+        speaker: 'Chaein',
+        title: 'King of Sorrow and Destruction',
+        text: 'Your ledger ends tonight, Malthor.',
+        tone: 'sovereign',
+        accent: '#f0d28d',
+        choices: [
+          {
+            id: 'malthor_refuse',
+            label: '“No amount of gold buys back a crown of ash.”',
+            hint: 'Ruin · Rejects Malthor’s bribe',
+            alignment: 'ruin',
+            rewardMaterial: 'gilded_bullion',
+            responseLines: [
+              {
+                speaker: 'Malthor the Gilded',
+                title: 'Demon King of Greed',
+                text: 'Then pay your toll in molten iron and crimson blood!',
+                tone: 'boss',
+                accent: '#e6b84e',
+              },
+            ],
+          },
+          {
+            id: 'malthor_claim',
+            label: '“Keep talking. Your vault already belongs to my throne.”',
+            hint: 'Tyranny · Demands total tribute',
+            alignment: 'tyranny',
+            rewardEssence: 150,
+            responseLines: [
+              {
+                speaker: 'Malthor the Gilded',
+                title: 'Demon King of Greed',
+                text: 'Try prying a single coin from my gilded fist, usurper!',
+                tone: 'boss',
+                accent: '#e6b84e',
+              },
+            ],
+          },
+          {
+            id: 'malthor_liberate',
+            label: '“Tell me who ordered the siege and your debtors go free.”',
+            hint: 'Mercy · Seeks truth first',
+            alignment: 'mercy',
+            rewardMaterial: 'imperial_crownite',
+            responseLines: [
+              {
+                speaker: 'Malthor the Gilded',
+                title: 'Demon King of Greed',
+                text: 'The Imperial Citadel always paid in advance! Kneel and survive!',
+                tone: 'boss',
+                accent: '#e6b84e',
+              },
+            ],
+          },
+        ],
       },
     ],
   },
@@ -780,7 +1044,7 @@ export const BOSS_DIALOGUES: Record<RegionId, StorySequence> = {
         accent: '#e6d39c',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Prayers written in salt crumble the moment ash touches the altar. Raise your silver censer, Seraphine—when you fall, Morvath’s door swings wide.',
         tone: 'sovereign',
@@ -830,7 +1094,7 @@ export const BOSS_DIALOGUES: Record<RegionId, StorySequence> = {
         accent: '#8f6bff',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Primordial Sovereign',
         text: 'If the First Sovereign fears what wakes in my blood, then let this mirror show him his doom. Ready your glass blades, Nyxara.',
         tone: 'sovereign',
@@ -866,7 +1130,7 @@ export const BOSS_DIALOGUES: Record<RegionId, StorySequence> = {
         accent: '#f0d28d',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'The King Unbound',
         text: 'Your terror wrote my sentence, your gold bought my gatekeeper, and your paranoia turned seven kingdoms into a pyre. Draw your dawn-forged blade, First Sovereign.',
         tone: 'sovereign',
@@ -920,7 +1184,7 @@ export const BOSS_KEY_DIALOGUES: Partial<Record<ZoneBossKey, StorySequence>> = {
         accent: '#9bdbe6',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'You brewed plagues for mortals and hid under dead roots while Vaelor did your dirty work. Tonight, let your sunken cisterns drink the venom of their own queen.',
         tone: 'sovereign',
@@ -964,7 +1228,7 @@ export const BOSS_KEY_DIALOGUES: Partial<Record<ZoneBossKey, StorySequence>> = {
         accent: '#e8c982',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Destruction',
         text: 'Entropy obeys only one law—it never survives a blade sharper than time. Stand up from your salt throne, Morvath, and hear Destruction’s bell toll for Ruin.',
         tone: 'sovereign',
@@ -1007,7 +1271,7 @@ export const BOSS_KEY_DEFEAT_DIALOGUES: Partial<Record<ZoneBossKey, StorySequenc
         sceneEpitaph: 'Next Sanctum · Sunken Plague Cistern',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Let his silver stake rest beside his extinguished lamp. Unseal the northern stairs—we collect the real poisoner below.',
         tone: 'sovereign',
@@ -1049,7 +1313,7 @@ export const BOSS_KEY_DEFEAT_DIALOGUES: Partial<Record<ZoneBossKey, StorySequenc
         sceneEpitaph: 'Next Sanctum · Cathedral of Entropy',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Destruction',
         text: 'Then let him ring every bell in his crumbling nave. Cross the bridge and bury the King of Ruin beneath his own marble.',
         tone: 'sovereign',
@@ -1094,7 +1358,7 @@ export const VICTORY_DIALOGUES: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Capital Restored',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         speakerKey: 'sovereign',
         title: 'Judgment Over the Fallen Garrison',
         text: 'Nail our black eclipse banner above the central spire once more. What shall be done with Vaelor’s surviving garrison kneeling along the courtyard walls?',
@@ -1174,7 +1438,7 @@ export const VICTORY_DIALOGUES: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Echoes From the Crimson Marches',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Then let Malakor keep his furnace stoked. We leave the drowned forest behind and march straight into the Kingdom of Wrath.',
         tone: 'sovereign',
@@ -1207,7 +1471,7 @@ export const VICTORY_DIALOGUES: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Embers Fading',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Destruction',
         text: 'Leave his broken war-maul planted in the basalt. Every legion in Hell now knows the price of burning our borders.',
         tone: 'sovereign',
@@ -1240,13 +1504,37 @@ export const VICTORY_DIALOGUES: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Scepter Cloven',
       },
       {
-        speaker: 'The Forsaken Sovereign',
-        title: 'Demon King of Sorrow',
+        speaker: 'Chaein',
+        title: 'King of Sorrow and Destruction',
         text: 'Gather every signed decree into your satchel, Malveris. Let Seraphine and Morvath choke on the truth before we storm the Pale Kingdom.',
         tone: 'sovereign',
         accent: '#b47bff',
         sceneImage: ASSETS.defeatHollowDominion,
         sceneEpitaph: 'Chains of the Dominion Broken',
+      },
+    ],
+  },
+  kingdom_of_greed: {
+    id: 'vic_kingdom_of_greed',
+    heading: 'The Blood Ledger Closed',
+    lines: [
+      {
+        speaker: 'Malthor the Gilded',
+        title: 'Fallen King of Greed',
+        text: 'My coins... scattered across the cold stone... Even a mountain of gold couldn’t purchase one more heartbeat against Sorrow and Destruction...',
+        tone: 'boss',
+        accent: '#e6b84e',
+        sceneImage: ASSETS.kingMalthor,
+        sceneEpitaph: 'Malthor the Gilded · Unmade',
+      },
+      {
+        speaker: 'Chaein',
+        title: 'King of Sorrow and Destruction',
+        text: 'Seal the vaults and haul the crownite home to the Bastion. Every traitor who took Malthor’s gold answers next.',
+        tone: 'sovereign',
+        accent: '#f0d28d',
+        sceneImage: ASSETS.kingMalthor,
+        sceneEpitaph: 'Vaults Claimed',
       },
     ],
   },
@@ -1282,7 +1570,7 @@ export const VICTORY_DIALOGUES: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Descent to the Abyss Opens',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Let the salt settle over Morvath’s empty cathedral. Tonight we descend beneath Hell’s floor and break open the Primordial Mirror.',
         tone: 'sovereign',
@@ -1315,7 +1603,7 @@ export const VICTORY_DIALOGUES: Record<RegionId, StorySequence> = {
         sceneEpitaph: 'Mirror Cracked Open',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Primordial Sovereign',
         text: 'All six pieces fit at last. I was never the weakest of the seven crowns. I was the only crown strong enough to unmake them all. Ready the Vanguard for the Imperial Citadel.',
         tone: 'sovereign',
@@ -1436,7 +1724,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         sceneEpitaph: 'Zone V · Sunken Plague Cistern',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Keep clear of the poisoned basins and advance toward the far dais. Let Vyra the Blighted step out of her own mist.',
         tone: 'sovereign',
@@ -1484,7 +1772,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         sceneEpitaph: 'Zone VI · Cathedral of Entropy',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Destruction',
         text: 'No more borrowed crusade shields stand in front of him now. Walk up the salt-strewn nave and end the Demon King of Ruin.',
         tone: 'sovereign',
@@ -1508,7 +1796,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         accent: '#e65a4f',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Then herd them back together with Wailing Chains and shatter the square in a single breath.',
         tone: 'sovereign',
@@ -1528,7 +1816,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         accent: '#f0d28d',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Destruction',
         text: 'Clear every rampart cleanly before kindling the hearth. Let no traitor escape northward to warn Vaelor.',
         tone: 'sovereign',
@@ -1570,7 +1858,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         accent: '#7ad8e8',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Sweep through both banks and silence their horns. Fog shields prey only until steel finds them.',
         tone: 'sovereign',
@@ -1612,7 +1900,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         accent: '#ff7a4f',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Destruction',
         text: 'Keep moving forward across the narrow stone. Let their own fire scorch the bridge behind us.',
         tone: 'sovereign',
@@ -1632,7 +1920,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         accent: '#f0532c',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Destruction',
         text: 'Then tonight the Blood Amphitheater crowns its final survivor.',
         tone: 'sovereign',
@@ -1750,7 +2038,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         accent: '#8f6bff',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'Demon King of Sorrow',
         text: 'Good. Then they have nowhere left to run once the black glass shatters.',
         tone: 'sovereign',
@@ -1785,7 +2073,7 @@ export const ZONE_ENTRY_DIALOGUES: Partial<Record<string, StorySequence>> = {
         accent: '#f0d28d',
       },
       {
-        speaker: 'The Forsaken Sovereign',
+        speaker: 'Chaein',
         title: 'The King Unbound',
         text: 'Every guardian upon this bridge falls before my crown enters the Emperor’s sanctum.',
         tone: 'sovereign',
