@@ -190,13 +190,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
           />
         </>
       ) : (
-        <div
-          className="fixed inset-0 pointer-events-none"
-          style={{
-            background:
-              'linear-gradient(180deg, rgba(4,3,6,0.22) 0%, rgba(4,3,6,0.12) 42%, rgba(4,3,6,0.88) 100%)',
-          }}
-        />
+        <div className="fixed inset-0 bg-black/80 pointer-events-none" />
       )}
 
       {/* Top minimal scene bar */}

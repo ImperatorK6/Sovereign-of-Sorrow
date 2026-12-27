@@ -713,6 +713,9 @@ export interface HudSnapshot {
   chestsOpenedInZone?: number;
   chestsTotalInZone?: number;
   trapsActiveInZone?: number;
+  isExecutionCam?: boolean;
+  isStealthed?: boolean;
+  isSittingOnThrone?: boolean;
 }
 
 export interface BattleResult {

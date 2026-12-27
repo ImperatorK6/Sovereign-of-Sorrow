@@ -163,6 +163,10 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   const ringC = 2 * Math.PI * ringR;
   const ringOffset = ringC * (1 - apocChargeRatio);
 
+  if (hud.isExecutionCam) {
+    return null;
+  }
+
   return (
     <div className="fixed inset-0 pointer-events-none select-none z-10 flex flex-col justify-between overflow-hidden">
       {/* Smooth Black Zone Transition Fade Curtain (Door/Passage traversal) */}
@@ -419,6 +423,13 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 SRW {Math.round(hud.sorrow)}
               </span>
             </div>
+
+            {hud.isStealthed && (
+              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#191128]/92 border border-[#c4b0ff]/65 text-[9.5px] font-mono tracking-wider text-[#dfd3ff]">
+                <EyeOff className="w-3 h-3 text-[#c4b0ff]" />
+                <span>SHADOW VEIL · LMB / [V] 100% EXEC</span>
+              </div>
+            )}
 
             {/* Deployed Allied Units Health Bars directly under the player's vitals */}
             {!hud.isFortress && hud.alliedUnits && hud.alliedUnits.length > 0 && (
@@ -1043,7 +1054,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                     { key: '1', name: 'Drain', sub: 'HEAL', cd: hud.drainCooldown, pct: skill1CdPct, ready: sorrowSkill1Ready, color: '#b47bff', icon: Droplets, onClick: onSkill1 },
                     { key: '2', name: 'Wailing', sub: 'PULL', cd: hud.skill2Cooldown, pct: skill2CdPct, ready: sorrowSkill2Ready, color: '#9c6bff', icon: Link2, onClick: onSkill2 },
                     { key: '3', name: 'Frost', sub: 'SLOW', cd: hud.skill3Cooldown, pct: skill3CdPct, ready: sorrowSkill3Ready, color: '#7fd4ff', icon: Wind, onClick: onSkill3 },
-                    { key: '4', name: 'Veil', sub: 'DASH', cd: hud.skill4Cooldown, pct: skill4CdPct, ready: sorrowSkill4Ready, color: '#c4b0ff', icon: Sparkles, onClick: onSkill4 },
+                    { key: '4', name: 'Veil', sub: hud.isStealthed ? 'HIDDEN' : 'STEALTH', cd: hud.skill4Cooldown, pct: skill4CdPct, ready: sorrowSkill4Ready, color: '#c4b0ff', icon: EyeOff, onClick: onSkill4 },
                   ]
                 : [
                     { key: '1', name: 'Lance', sub: `${ruinCost1}S`, cd: hud.drainCooldown, pct: skill1CdPct, ready: ruinSkill1Ready, color: '#e6294b', icon: Sword, onClick: onSkill1 },

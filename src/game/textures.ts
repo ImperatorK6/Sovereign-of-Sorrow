@@ -527,6 +527,157 @@ export function createParticleGlowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
+export function createKingPortraitTexture(
+  name: string,
+  subtitle: string,
+  cloakHex: string,
+  crownHex: string,
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  const w = 256;
+  const h = 384;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  // Moody dark-oil canvas background
+  const bg = ctx.createRadialGradient(w * 0.5, h * 0.36, 18, w * 0.5, h * 0.45, h * 0.65);
+  bg.addColorStop(0, '#2a1f2c');
+  bg.addColorStop(0.55, '#130e17');
+  bg.addColorStop(1, '#07050a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Faint royal halo behind the king's head
+  ctx.strokeStyle = crownHex;
+  ctx.globalAlpha = 0.28;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(w * 0.5, h * 0.33, 56, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Royal cloak & armored shoulders silhouette
+  const cloakGrad = ctx.createLinearGradient(w * 0.2, h * 0.45, w * 0.8, h * 0.88);
+  cloakGrad.addColorStop(0, cloakHex);
+  cloakGrad.addColorStop(1, '#0a070d');
+  ctx.fillStyle = cloakGrad;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.14, h * 0.86);
+  ctx.quadraticCurveTo(w * 0.18, h * 0.5, w * 0.5, h * 0.47);
+  ctx.quadraticCurveTo(w * 0.82, h * 0.5, w * 0.86, h * 0.86);
+  ctx.closePath();
+  ctx.fill();
+
+  // Gilded shoulder pauldrons & breastplate chest highlight
+  ctx.strokeStyle = crownHex;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.24, h * 0.57);
+  ctx.quadraticCurveTo(w * 0.5, h * 0.66, w * 0.76, h * 0.57);
+  ctx.stroke();
+
+  // Neck & pale/armored sovereign visage
+  ctx.fillStyle = '#221c27';
+  ctx.fillRect(w * 0.44, h * 0.4, w * 0.12, h * 0.1);
+  ctx.fillStyle = '#c8bfb5';
+  ctx.beginPath();
+  ctx.ellipse(w * 0.5, h * 0.34, 24, 31, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Deep shadow over lower face / helm visor
+  ctx.fillStyle = 'rgba(12, 8, 18, 0.55)';
+  ctx.fillRect(w * 0.38, h * 0.33, w * 0.24, 28);
+
+  // Glowing eyes
+  ctx.fillStyle = crownHex;
+  ctx.beginPath();
+  ctx.arc(w * 0.44, h * 0.32, 3, 0, Math.PI * 2);
+  ctx.arc(w * 0.56, h * 0.32, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ornate multi-spired Crown
+  ctx.fillStyle = crownHex;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.36, h * 0.26);
+  ctx.lineTo(w * 0.34, h * 0.16);
+  ctx.lineTo(w * 0.42, h * 0.22);
+  ctx.lineTo(w * 0.5, h * 0.12);
+  ctx.lineTo(w * 0.58, h * 0.22);
+  ctx.lineTo(w * 0.66, h * 0.16);
+  ctx.lineTo(w * 0.64, h * 0.26);
+  ctx.closePath();
+  ctx.fill();
+
+  // Gilded brass nameplate & inscribed title at bottom
+  ctx.fillStyle = 'rgba(16, 12, 20, 0.92)';
+  ctx.fillRect(20, h - 54, w - 40, 36);
+  ctx.strokeStyle = crownHex;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, h - 54, w - 40, 36);
+  ctx.fillStyle = '#f2e6cf';
+  ctx.font = 'bold 15px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(name.toUpperCase(), w * 0.5, h - 35);
+  ctx.fillStyle = crownHex;
+  ctx.font = '11px Georgia, serif';
+  ctx.fillText(subtitle, w * 0.5, h - 22);
+
+  // Outer carved oil-frame vignette bevel
+  ctx.strokeStyle = 'rgba(214, 178, 108, 0.65)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+export function createMirrorTexture(tintHex = '#8ea6c8', maxAnisotropy = 4): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, size, size);
+  g.addColorStop(0, '#1e2736');
+  g.addColorStop(0.32, tintHex);
+  g.addColorStop(0.48, '#dbe8fa');
+  g.addColorStop(0.62, '#41526e');
+  g.addColorStop(1, '#141923');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  // Diagonal reflection sheen bars
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.beginPath();
+  ctx.moveTo(40, 0);
+  ctx.lineTo(95, 0);
+  ctx.lineTo(0, 95);
+  ctx.lineTo(0, 40);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(130, 0);
+  ctx.lineTo(158, 0);
+  ctx.lineTo(0, 158);
+  ctx.lineTo(0, 130);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle frost bevel
+  ctx.strokeStyle = 'rgba(235, 244, 255, 0.45)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, size - 10, size - 10);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 export function createSkyDome(
   zenithColor: number,
   horizonColor: number,

@@ -160,6 +160,7 @@ interface Projectile {
   age?: number;
   spinSpeed?: number;
   hideHand?: boolean;
+  isStealthStrike?: boolean;
 }
 
 interface ActiveExecution {
@@ -371,6 +372,8 @@ export class SovereignEngine {
   private fpWeaponGlowMat: THREE.MeshStandardMaterial;
   private fpSwingRecoil = 0;
   private roomRoofGroups: THREE.Object3D[] = [];
+  private stealthTimer = 0;
+  private isSittingOnThrone = false;
 
   private playerRig: CharacterRig;
   private save: PlayerSave;
@@ -1404,6 +1407,9 @@ export class SovereignEngine {
     this.isFlying = false;
     this.isGrounded = true;
     this.playerVy = 0;
+    this.stealthTimer = 0;
+    this.isSittingOnThrone = false;
+    this.setStealthVisual(false);
     this.bossIntroTimer = 0;
     this.executionCamTimer = 0;
     this.cinematicType = 'none';
@@ -1509,6 +1515,9 @@ export class SovereignEngine {
     this.skill3Cooldown = 0;
     this.skill4Cooldown = 0;
     this.heavyCooldown = 0;
+    this.stealthTimer = 0;
+    this.isSittingOnThrone = false;
+    this.setStealthVisual(false);
     this.waveIndex = 0;
     this.spawnedBossZones.clear();
     this.aggroedBossZones.clear();
@@ -2486,6 +2495,27 @@ export class SovereignEngine {
     }
   }
 
+  private setStealthVisual(active: boolean): void {
+    this.playerRig.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (!m || m === this.playerRig.auraMat || m === this.playerRig.guardWardMat) return;
+        if (m.userData._origOpacity === undefined) {
+          m.userData._origOpacity = m.opacity;
+          m.userData._origTrans = m.transparent;
+        }
+        if (active) {
+          m.transparent = true;
+          m.opacity = Math.min(m.userData._origOpacity, 0.24);
+        } else {
+          m.opacity = m.userData._origOpacity;
+          m.transparent = m.userData._origTrans;
+        }
+      });
+    });
+  }
+
   private showBanner(
     text: string,
     subtext: string,
@@ -2718,7 +2748,14 @@ export class SovereignEngine {
           if (pushForce > 0 && d > 0.25) {
             e.vel.addScaledVector(new THREE.Vector3(dx / d, 0, dz / d), e.kind === 'boss' ? pushForce * 0.35 : pushForce);
           }
-          this.damageEnemy(e, this.stats.baseDamage * dmgMult * apocMult, stagger, true, tone);
+          if (this.stealthTimer > 0 && hits === 0) {
+            this.stealthTimer = 0;
+            this.setStealthVisual(false);
+            this.damageEnemy(e, Math.max(e.maxHp, e.hp), 999, true, 'execute');
+            this.pushNotification('SHADOW EXECUTION', `${e.name} · 100% Max HP`, 'execute', 3.4);
+          } else {
+            this.damageEnemy(e, this.stats.baseDamage * dmgMult * apocMult, stagger, true, tone);
+          }
           hits++;
         }
       }
@@ -3822,6 +3859,15 @@ export class SovereignEngine {
 
   public triggerJump(): void {
     if (this.mode !== 'playing' || this.battleEnded || this.dialogueOpen || this.guardBreakTimer > 0) return;
+    if (this.isSittingOnThrone) {
+      this.isSittingOnThrone = false;
+      this.playerPos.set(0, 0, -26.8);
+      this.playerVy = 0;
+      this.isGrounded = true;
+      this.audio.playFootstep(false);
+      this.combatLogEvent = 'Stood from Sovereign Throne';
+      return;
+    }
     if (this.dodgeTimer > 0.06) return;
     this.audio.unlock();
     const now = performance.now();
@@ -4155,35 +4201,25 @@ export class SovereignEngine {
     this.audio.unlock();
 
     if (this.form === 'sorrow') {
-      // SORROW [4] · DASH · HEAL: Veil Step (invulnerable blink + 18% HP heal + chilling echo)
+      // SORROW [4] · STEALTH: Shadow Veil (hidden from foes yet STILL vulnerable to damage; next strike/execute deals 100% HP!)
       this.skill4Cooldown = this.skill4MaxCd;
-      this.invulnTimer = 0.72;
+      this.stealthTimer = 8.0;
       this.attackKind = 'veil_step';
-      this.attackDuration = 0.42;
-      this.attackTimer = 0.42;
+      this.attackDuration = 0.34;
+      this.attackTimer = 0.34;
       this.attackHitApplied = true;
-      this.audio.playWailingChains();
-      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0x80d4ff, 26, 6.8);
-      this.playerPos.x += Math.sin(this.playerYaw) * 10.2;
-      this.playerPos.z += Math.cos(this.playerYaw) * 10.2;
-      this.clampToJourney(this.playerPos, 1.4);
-      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x7fd4ff, 0.6, 9.2, 0.56);
-      this.spawnVfxObject('ring', this.playerPos.x, 1.3, this.playerPos.z, 0x7fd4ff, 0.58, 2.0);
-      this.spawnBurst(this.playerPos.x, 1.3, this.playerPos.z, 0xb47bff, 30, 8.8);
-      const heal = Math.round(this.stats.maxHp * 0.26);
-      this.hp = Math.min(this.stats.maxHp, this.hp + heal);
-      this.guardBreakTimer = 0;
-      this.spawnVfxObject('sigil', this.playerPos.x, 0.08, this.playerPos.z, 0x7fd4ff, 1.0, 4.2);
-      this.spawnDamageNumber(this.playerPos, `+${heal}`, 'sorrow');
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const e = this.enemies[i];
-        if (e.pos.distanceTo(this.playerPos) <= 9.6 + e.radius) {
-          e.slowTimer = Math.max(e.slowTimer ?? 0, 3.8);
-          e.freezeTimer = Math.max(e.freezeTimer ?? 0, e.kind === 'boss' ? 0.8 : 1.6);
-          this.damageEnemy(e, this.stats.baseDamage * 1.45 * this.stats.sorrowBonus, 44, false, 'ice');
+      this.setStealthVisual(true);
+      this.audio.playAbilitySfx('sorrow', 4);
+      this.spawnShockwave(this.playerPos.x, this.playerPos.z, 0x9f74ff, 0.5, 6.4, 0.45);
+      this.spawnVfxObject('ring', this.playerPos.x, 1.25, this.playerPos.z, 0xc4b0ff, 0.48, 1.8);
+      this.spawnBurst(this.playerPos.x, 1.2, this.playerPos.z, 0x45287a, 32, 7.6);
+      for (const e of this.enemies) {
+        if (e.kind !== 'boss' && e.state !== 'windup' && e.state !== 'attack') {
+          e.aggro = false;
         }
       }
-      this.combatLogEvent = `Veil Step · +${heal} HP & Sanctuary Ward`;
+      this.pushNotification('SHADOW VEIL', 'Stealthed · Next strike/execute deals 100% HP', 'execute', 3.4);
+      this.combatLogEvent = 'Shadow Veil · Stealthed (Still vulnerable · LMB/[V] 100% Exec)';
     } else {
       // RUIN [4] · TARGETABLE AOE · APOCALYPTIC JUDGMENT: 7-pillar crimson-gold storm!
       const cost = this.apocalypseActive ? 0 : 26;
@@ -4240,8 +4276,13 @@ export class SovereignEngine {
     if (this.mode !== 'playing' || this.battleEnded) return;
     this.audio.unlock();
 
-    // Cinder Bastion interactive doors, Court members, War Room, Throne Room, Armory, & Library
+    // Cinder Bastion interactive doors, Throne sitting, Court members, War Room, Armory, & Library
     if (this.isFortress) {
+      if (this.isSittingOnThrone) {
+        this.audio.playHarvest();
+        this.callbacks.onFortressInteract?.('throne_room');
+        return;
+      }
       const it = this.getNearbyFortressInteractable(4.2);
       if (it) {
         if (it.kind === 'door' && it.doorId) {
@@ -4258,10 +4299,21 @@ export class SovereignEngine {
           }
           return;
         }
+        if (it.id === 'station_throne') {
+          this.isSittingOnThrone = true;
+          this.playerPos.set(0, 1.38, -29.35);
+          this.playerYaw = 0;
+          this.playerVel.set(0, 0, 0);
+          this.isGrounded = true;
+          this.isFlying = false;
+          this.isBlocking = false;
+          this.audio.playFootstep(false);
+          this.pushNotification('SOVEREIGN THRONE', 'Press [V] for Royal Court · [Space] to Stand', 'gold', 3.4);
+          return;
+        }
         this.audio.playHarvest();
         let targetId = it.id;
         if (it.id === 'station_war_table') targetId = 'war_table';
-        else if (it.id === 'station_throne') targetId = 'throne_room';
         else if (it.id === 'station_forge') targetId = 'armory';
         else if (it.id === 'station_codex' || it.id === 'station_codex_vizier') targetId = 'library';
         else if (it.id === 'station_sanctuary') targetId = 'war_table';
@@ -4347,7 +4399,16 @@ export class SovereignEngine {
       this.comboCount += 4;
       this.comboDisplayTimer = 5.2;
 
-      const execDmg = target.kind === 'boss' ? Math.round(this.stats.baseDamage * 8.5) : target.hp + 9999;
+      const wasStealthed = this.stealthTimer > 0;
+      if (wasStealthed) {
+        this.stealthTimer = 0;
+        this.setStealthVisual(false);
+      }
+      const execDmg = wasStealthed
+        ? Math.max(target.maxHp, target.hp)
+        : target.kind === 'boss'
+        ? Math.round(this.stats.baseDamage * 8.5)
+        : target.hp + 9999;
       const killsTarget = target.hp - execDmg <= 0;
 
       // Remove from active combat AI ONLY while keeping the victim rig VISIBLE in the scene!
@@ -4557,9 +4618,12 @@ export class SovereignEngine {
 
   private findExecutableEnemy(): EnemyEntity | null {
     let best: EnemyEntity | null = null;
-    let bestDist = 7.4;
+    let bestDist = this.stealthTimer > 0 ? 8.8 : 7.4;
     for (const e of this.enemies) {
-      const canExec = e.staggerTimer > 0 || (e.kind !== 'boss' && e.hp / e.maxHp <= 0.34);
+      const canExec =
+        this.stealthTimer > 0 ||
+        e.staggerTimer > 0 ||
+        (e.kind !== 'boss' && e.hp / e.maxHp <= 0.34);
       if (!canExec) continue;
       const d = e.pos.distanceTo(this.playerPos);
       if (d < bestDist) {
@@ -4644,15 +4708,23 @@ export class SovereignEngine {
         this.comboDisplayTimer = 3.8;
         this.hitstop = isFinisher ? 0.062 : this.comboStep === 2 ? 0.044 : 0.03;
         this.shakeStrength = Math.max(this.shakeStrength, isFinisher ? 0.42 : this.comboStep === 2 ? 0.28 : 0.18);
-        for (const e of hits) {
-          const isCrit = Math.random() < this.stats.critChance + (this.getWeaponElementEffect(this.weapon).critBonus ?? 0);
-          const dmg =
-            this.stats.baseDamage *
-            dmgMult *
-            (isCrit ? 1.65 : 1.0) *
-            (has('dest_4') && (e.staggerTimer > 0 || e.kind === 'boss') ? 1.25 : 1.0);
-          const stagger = (isFinisher ? 34 : this.comboStep === 2 ? 22 : 16) * this.weapon.staggerMult * (1 + this.save.retainerRanks.first_knight * 0.1);
-          this.damageEnemy(e, dmg, stagger, isCrit, isCrit ? 'crit' : 'normal');
+        for (let hi = 0; hi < hits.length; hi++) {
+          const e = hits[hi];
+          if (this.stealthTimer > 0 && hi === 0) {
+            this.stealthTimer = 0;
+            this.setStealthVisual(false);
+            this.damageEnemy(e, Math.max(e.maxHp, e.hp), 999, true, 'execute');
+            this.pushNotification('SHADOW EXECUTION', `${e.name} · 100% Max HP`, 'execute', 3.4);
+          } else {
+            const isCrit = Math.random() < this.stats.critChance + (this.getWeaponElementEffect(this.weapon).critBonus ?? 0);
+            const dmg =
+              this.stats.baseDamage *
+              dmgMult *
+              (isCrit ? 1.65 : 1.0) *
+              (has('dest_4') && (e.staggerTimer > 0 || e.kind === 'boss') ? 1.25 : 1.0);
+            const stagger = (isFinisher ? 34 : this.comboStep === 2 ? 22 : 16) * this.weapon.staggerMult * (1 + this.save.retainerRanks.first_knight * 0.1);
+            this.damageEnemy(e, dmg, stagger, isCrit, isCrit ? 'crit' : 'normal');
+          }
           const sorrowGain =
             (this.form === 'sorrow' ? 11 : 7) *
             this.stats.sorrowBonus *
@@ -4709,14 +4781,21 @@ export class SovereignEngine {
             e.staggerTimer = Math.max(e.staggerTimer, 1.8);
             this.spawnDamageNumber(e.pos, 'GUARD BREAK', 'crit');
           }
-          const isCrit = Math.random() < this.stats.critChance + (this.getWeaponElementEffect(this.weapon).critBonus ?? 0) + (isStorm ? 0.25 : 0.12);
-          const dmg =
-            this.stats.baseDamage *
-            dmgMult *
-            (isCrit ? 1.55 : 1.0) *
-            (has('dest_4') && (e.staggerTimer > 0 || e.kind === 'boss') ? 1.25 : 1.0);
-          const stagger = (isSeismic ? 88 : 54) * this.weapon.staggerMult * (has('dest_2') ? 1.35 : 1.0);
-          this.damageEnemy(e, dmg, stagger, isCrit, 'crit');
+          if (this.stealthTimer > 0 && count === 0) {
+            this.stealthTimer = 0;
+            this.setStealthVisual(false);
+            this.damageEnemy(e, Math.max(e.maxHp, e.hp), 999, true, 'execute');
+            this.pushNotification('SHADOW EXECUTION', `${e.name} · 100% Max HP`, 'execute', 3.4);
+          } else {
+            const isCrit = Math.random() < this.stats.critChance + (this.getWeaponElementEffect(this.weapon).critBonus ?? 0) + (isStorm ? 0.25 : 0.12);
+            const dmg =
+              this.stats.baseDamage *
+              dmgMult *
+              (isCrit ? 1.55 : 1.0) *
+              (has('dest_4') && (e.staggerTimer > 0 || e.kind === 'boss') ? 1.25 : 1.0);
+            const stagger = (isSeismic ? 88 : 54) * this.weapon.staggerMult * (has('dest_2') ? 1.35 : 1.0);
+            this.damageEnemy(e, dmg, stagger, isCrit, 'crit');
+          }
           count++;
         }
       }
@@ -5753,6 +5832,13 @@ export class SovereignEngine {
     if (this.skill3Cooldown > 0) this.skill3Cooldown = Math.max(0, this.skill3Cooldown - dt);
     if (this.skill4Cooldown > 0) this.skill4Cooldown = Math.max(0, this.skill4Cooldown - dt);
     if (this.heavyCooldown > 0) this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
+    if (this.stealthTimer > 0) {
+      this.stealthTimer = Math.max(0, this.stealthTimer - dt);
+      if (this.stealthTimer === 0) {
+        this.setStealthVisual(false);
+        this.combatLogEvent = 'Shadow Veil Faded · Visible';
+      }
+    }
     if (this.playerHitFlash > 0) this.playerHitFlash = Math.max(0, this.playerHitFlash - dt);
 
     if (this.doorCooldown > 0) this.doorCooldown = Math.max(0, this.doorCooldown - dt);
@@ -5952,7 +6038,12 @@ export class SovereignEngine {
 
     let moveMag = 0;
     this.isSprinting = false;
-    if (this.sanctuaryRitualTimer > 0) {
+    if (this.isSittingOnThrone) {
+      this.playerVel.set(0, 0, 0);
+      this.playerPos.set(0, 1.38, -29.35);
+      this.playerYaw = 0;
+      moveMag = 0;
+    } else if (this.sanctuaryRitualTimer > 0) {
       this.playerVel.set(0, 0, 0);
       moveMag = 0;
     } else if (this.dodgeTimer > 0) {
@@ -6039,8 +6130,14 @@ export class SovereignEngine {
       this.playerPos.addScaledVector(this.playerVel, dt);
     }
 
-    const groundYHere = this.getGroundY(this.playerPos.x, this.playerPos.z, this.playerPos.y);
-    if (this.isFlying) {
+    const groundYHere = this.isSittingOnThrone
+      ? 1.38
+      : this.getGroundY(this.playerPos.x, this.playerPos.z, this.playerPos.y);
+    if (this.isSittingOnThrone) {
+      this.playerPos.set(0, 1.38, -29.35);
+      this.playerVy = 0;
+      this.isGrounded = true;
+    } else if (this.isFlying) {
       const ascend = this.keys.has('Space');
       const effPitchNow = this.camPitch + this.cursorPitchOffset;
       const diveStrength = effPitchNow > 0.62 ? THREE.MathUtils.clamp((effPitchNow - 0.62) / 0.42, 0, 1) : 0;
@@ -6109,8 +6206,10 @@ export class SovereignEngine {
       this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, groundYHere, 18, dt);
     }
 
-    this.resolveObstacleCollisions(this.playerPos, 0.56, this.playerPos.y, true);
-    this.clampToJourney(this.playerPos, 1.35);
+    if (!this.isSittingOnThrone) {
+      this.resolveObstacleCollisions(this.playerPos, 0.56, this.playerPos.y, true);
+      this.clampToJourney(this.playerPos, 1.35);
+    }
 
     // Tick HUD notifications queue (shown below the Hits box)
     for (let ni = this.notifications.length - 1; ni >= 0; ni--) {
@@ -6201,8 +6300,12 @@ export class SovereignEngine {
     this.updateTraps(dt);
     this.updateAllies(dt);
     if (this.isFortress) {
-      // Smooth hinged Bastion room doors
+      // Smooth hinged Bastion room doors (automatically close once player walks away)
       for (const d of this.fortressDoors) {
+        if (d.isOpen && Math.hypot(this.playerPos.x - d.x, this.playerPos.z - d.z) > 6.2) {
+          d.isOpen = false;
+          this.audio.playDoorCreak(false);
+        }
         const target = d.isOpen ? d.openAngle : d.closedAngle;
         d.currentAngle = THREE.MathUtils.damp(d.currentAngle, target, 7.5, dt);
         d.pivot.rotation.y = d.currentAngle;
@@ -6381,6 +6484,18 @@ export class SovereignEngine {
         cm.color.setHex(wardHex);
         cm.opacity = this.parryFlash > 0.08 ? 0.35 : 0.14;
       }
+    }
+
+    // Sitting regally upon the Sovereign Throne
+    if (this.isSittingOnThrone) {
+      r.bodyPivot.position.y = -0.36 + Math.sin(this.elapsed * 1.5) * 0.015;
+      r.bodyPivot.rotation.set(0.04, 0, 0);
+      r.leftLeg.rotation.set(-1.45, 0.08, -0.06);
+      r.rightLeg.rotation.set(-1.45, -0.08, 0.06);
+      r.leftArm.rotation.set(-0.92, 0.14, -0.18);
+      r.rightArm.rotation.set(-0.92, -0.14, 0.18);
+      r.auraRing.rotation.z += dt * 0.9;
+      return;
     }
 
     // Sanctuary Sit/Kneel -> Rest -> Rise Up Animation
@@ -7089,14 +7204,19 @@ export class SovereignEngine {
       _v2.subVectors(this.playerPos, e.pos).setY(0);
       const dist = _v2.length();
 
-      // Proximity aggro: enemies breathe/hover organically while holding garrison
+      // Proximity aggro: enemies breathe/hover organically while holding garrison (stealthed Sovereign stays hidden)
+      if (this.stealthTimer > 0 && e.aggro && e.kind !== 'boss' && e.state !== 'windup' && e.state !== 'attack') {
+        e.aggro = false;
+      }
       if (!e.aggro) {
         const wakeDist =
-          e.kind === 'archer' ||
-          e.kind === 'exorcist' ||
-          e.kind === 'wraith' ||
-          e.kind === 'necromancer' ||
-          e.kind === 'pyromancer'
+          this.stealthTimer > 0
+            ? 0
+            : e.kind === 'archer' ||
+              e.kind === 'exorcist' ||
+              e.kind === 'wraith' ||
+              e.kind === 'necromancer' ||
+              e.kind === 'pyromancer'
             ? 27
             : e.kind === 'boss'
             ? 32
@@ -8450,6 +8570,11 @@ export class SovereignEngine {
       this.thrownWeaponTimer = Math.max(this.thrownWeaponTimer, 0.72);
       this.playerRig.weaponMount.visible = false;
     }
+    const isStealthShot = this.stealthTimer > 0;
+    if (isStealthShot) {
+      this.stealthTimer = 0;
+      this.setStealthVisual(false);
+    }
     this.projectiles.push({
       mesh,
       pos: mesh.position,
@@ -8470,6 +8595,7 @@ export class SovereignEngine {
       age: 0,
       spinSpeed: isBoomerang ? 24.0 : style === 'cards' ? 28.0 : style === 'harp' || style === 'organ' ? 12.0 : 0,
       hideHand: isBoomerang,
+      isStealthStrike: isStealthShot,
     });
   }
 
@@ -8553,7 +8679,13 @@ export class SovereignEngine {
             if (p.slowDuration && p.slowDuration > 0) {
               e.slowTimer = Math.max(e.slowTimer ?? 0, p.slowDuration);
             }
-            this.damageEnemy(e, p.damage, p.stagger ?? 16, !!p.crit, p.tone ?? 'normal');
+            if (p.isStealthStrike) {
+              p.isStealthStrike = false;
+              this.damageEnemy(e, Math.max(e.maxHp, e.hp), 999, true, 'execute');
+              this.pushNotification('SHADOW EXECUTION', `${e.name} · 100% Max HP`, 'execute', 3.4);
+            } else {
+              this.damageEnemy(e, p.damage, p.stagger ?? 16, !!p.crit, p.tone ?? 'normal');
+            }
             this.spawnBurst(p.pos.x, Math.max(0.5, ey), p.pos.z, p.color, 6, 4.2);
             this.comboCount += 1;
             this.comboDisplayTimer = 3.8;
@@ -8858,7 +8990,7 @@ export class SovereignEngine {
     const effPitch = THREE.MathUtils.clamp(this.camPitch + this.cursorPitchOffset, -0.55, 1.38);
     const isFirstPerson = this.camDist < 1.35 && this.mode === 'playing';
     this.playerRig.root.visible = !isFirstPerson;
-    this.fpWeaponGroup.visible = isFirstPerson;
+    this.fpWeaponGroup.visible = false;
 
     // Auto-hide vaulted room roofs when camera pans high overhead so nothing blocks visibility
     const showRoofs = !(effPitch > 0.85 || this.camDist > 16.5);
@@ -9053,9 +9185,13 @@ export class SovereignEngine {
     const canHarvestCount = this.remnants.filter((r) => r.pos.distanceTo(this.playerPos) < 13).length;
     const interactable = this.isFortress ? null : this.getNearbyInteractable();
     const nearbyChest = this.isFortress ? null : this.getNearbyChest(3.9);
-    const nearbyFortress = this.isFortress ? this.getNearbyFortressInteractable(4.2) : null;
-    const interactPrompt = nearbyFortress
-      ? `Press V · ${nearbyFortress.label} (${nearbyFortress.subtitle})`
+    const nearbyFortress = this.isFortress && !this.isSittingOnThrone ? this.getNearbyFortressInteractable(4.2) : null;
+    const interactPrompt = this.isSittingOnThrone
+      ? 'Seated on Throne · Press V for Royal Court · Space to Stand'
+      : nearbyFortress
+      ? nearbyFortress.id === 'station_throne'
+        ? 'Press V · Sit on Sovereign Throne'
+        : `Press V · ${nearbyFortress.label} (${nearbyFortress.subtitle})`
       : nearbyChest
       ? `Press V · Open ${nearbyChest.spec.name}`
       : interactable
@@ -9285,6 +9421,9 @@ export class SovereignEngine {
       chestsOpenedInZone: this.chests.filter((c) => c.opened).length,
       chestsTotalInZone: this.chests.length,
       trapsActiveInZone: this.traps.filter((t) => !t.destroyed).length,
+      isExecutionCam: this.cinematicType === 'execution',
+      isStealthed: this.stealthTimer > 0,
+      isSittingOnThrone: this.isSittingOnThrone,
     });
   }
 
