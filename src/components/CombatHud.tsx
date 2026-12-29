@@ -55,6 +55,7 @@ interface CombatHudProps {
   onCycleTarget: () => void;
   onCycleTactic?: () => void;
   onEnterFortress?: () => void;
+  onOverlayToggle?: (open: boolean) => void;
 }
 
 export const CombatHud: React.FC<CombatHudProps> = ({
@@ -84,8 +85,16 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onCycleTarget,
   onCycleTactic,
   onEnterFortress,
+  onOverlayToggle,
 }) => {
   const [mapOpen, setMapOpen] = useState(false);
+
+  useEffect(() => {
+    onOverlayToggle?.(mapOpen);
+    return () => {
+      if (mapOpen) onOverlayToggle?.(false);
+    };
+  }, [mapOpen, onOverlayToggle]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

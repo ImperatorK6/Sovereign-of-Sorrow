@@ -624,7 +624,9 @@ export default function App() {
       dialogueOpenRef.current = false;
       setActiveDialogue(null);
       engineRef.current?.setDialogueOpen(false);
-      engineRef.current?.setMode(battleInProgress ? 'paused' : 'title');
+      engineRef.current?.setMode(
+        battleInProgress || engineRef.current?.isInFortress() ? 'paused' : 'title',
+      );
       setCourtSection(section);
       setMode('court');
     },
@@ -792,6 +794,7 @@ export default function App() {
           onCycleTarget={() => engineRef.current?.cycleRangedTarget()}
           onCycleTactic={handleCycleTactic}
           onEnterFortress={enterFortress}
+          onOverlayToggle={(open) => engineRef.current?.setOverlayOpen(open)}
         />
       )}
 

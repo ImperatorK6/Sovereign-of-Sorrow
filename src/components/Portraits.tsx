@@ -1316,7 +1316,7 @@ export const ChapterPortrait: React.FC<{ chapterId: string; title: string; unloc
 /* -------------------------------------------------------------------------- */
 function resolveSpeakerPortraitSrc(speaker: string): string {
   const s = speaker.toLowerCase();
-  if (s.includes('forsaken') || s.includes('sovereign of sorrow')) {
+  if (s.includes('chaein') || s.includes('forsaken') || s.includes('sovereign of sorrow')) {
     return ASSETS.portraitForsakenSovereign;
   }
   if (s.includes('veydran') || s.includes('first knight')) {
@@ -1381,7 +1381,7 @@ function resolveSpeakerPortraitSrc(speaker: string): string {
 
 function resolveSpeakerSpriteSrc(speaker: string): { src: string; isChroma: boolean } {
   const s = speaker.toLowerCase();
-  if (s.includes('forsaken') || s.includes('sovereign of sorrow')) {
+  if (s.includes('chaein') || s.includes('forsaken') || s.includes('sovereign of sorrow')) {
     return { src: ASSETS.spriteSovereign, isChroma: true };
   }
   if (s.includes('veydran') || s.includes('first knight')) {

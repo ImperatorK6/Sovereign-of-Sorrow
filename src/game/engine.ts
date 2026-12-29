@@ -594,6 +594,8 @@ export class SovereignEngine {
   private cursorNormY = 0;
   private cursorActive = false;
   private cursorHidden = false;
+  private overlayOpen = false;
+  private cursorHiddenBeforeOverlay: boolean | null = null;
   private cursorYawOffset = 0;
   private cursorPitchOffset = 0;
 
@@ -1339,16 +1341,53 @@ export class SovereignEngine {
     }
   }
 
-  public setDialogueOpen(open: boolean): void {
-    this.dialogueOpen = open;
-    if (open) {
+  private syncCursorForUiState(): void {
+    const el = this.renderer.domElement;
+    const blocked = this.mode !== 'playing' || this.dialogueOpen || this.overlayOpen;
+    if (blocked) {
+      if (this.cursorHiddenBeforeOverlay === null) {
+        this.cursorHiddenBeforeOverlay = this.cursorHidden;
+      }
+      el.style.cursor = '';
+      if (document.pointerLockElement === el && document.exitPointerLock) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore pointer lock exit errors
+        }
+      }
       this.keys.clear();
       this.draggingCamera = false;
       this.blockHeld = false;
       this.isBlocking = false;
       this.sprintHeld = false;
       this.isSprinting = false;
+      return;
     }
+    if (this.cursorHiddenBeforeOverlay !== null) {
+      this.cursorHidden = this.cursorHiddenBeforeOverlay;
+      this.cursorHiddenBeforeOverlay = null;
+    }
+    el.style.cursor = this.cursorHidden ? 'none' : '';
+    this.lastPointerX = -1;
+    this.lastPointerY = -1;
+    if (this.cursorHidden && el.requestPointerLock) {
+      try {
+        el.requestPointerLock();
+      } catch {
+        // Integrated delta mouse-look handles camera seamlessly even when pointer lock is unavailable
+      }
+    }
+  }
+
+  public setOverlayOpen(open: boolean): void {
+    this.overlayOpen = open;
+    this.syncCursorForUiState();
+  }
+
+  public setDialogueOpen(open: boolean): void {
+    this.dialogueOpen = open;
+    this.syncCursorForUiState();
   }
 
   public playDialogueTick(): void {
@@ -1383,14 +1422,7 @@ export class SovereignEngine {
 
   public setMode(mode: 'title' | 'playing' | 'paused'): void {
     this.mode = mode;
-    if (mode !== 'playing') {
-      this.keys.clear();
-      this.draggingCamera = false;
-      this.blockHeld = false;
-      this.isBlocking = false;
-      this.sprintHeld = false;
-      this.isSprinting = false;
-    }
+    this.syncCursorForUiState();
     if (mode === 'title') {
       this.audio.setMusicMode('title');
       this.clearEntities();
@@ -4629,11 +4661,11 @@ export class SovereignEngine {
       }
       const execDmg =
         target.kind === 'boss'
-          ? Math.round(target.maxHp * 0.2)
+          ? Math.max(Math.round(target.maxHp * 0.2), target.hp + 1)
           : wasStealthed
           ? Math.max(target.maxHp, target.hp)
           : target.hp + 9999;
-      const killsTarget = target.kind !== 'boss' && target.hp - execDmg <= 0;
+      const killsTarget = target.hp - execDmg <= 0;
 
       // Remove from active combat AI ONLY while keeping the victim rig VISIBLE in the scene!
       const ei = this.enemies.indexOf(target);
@@ -4835,9 +4867,9 @@ export class SovereignEngine {
     let bestDist = this.stealthTimer > 0 ? 8.8 : 7.4;
     for (const e of this.enemies) {
       const canExec =
-        this.stealthTimer > 0 ||
-        e.staggerTimer > 0 ||
-        (e.kind !== 'boss' && e.hp / e.maxHp <= 0.34);
+        e.kind === 'boss'
+          ? e.hp / e.maxHp <= 0.2
+          : this.stealthTimer > 0 || e.staggerTimer > 0 || e.hp / e.maxHp <= 0.34;
       if (!canExec) continue;
       const d = e.pos.distanceTo(this.playerPos);
       if (d < bestDist) {
@@ -9747,7 +9779,7 @@ export class SovereignEngine {
   };
 
   private onPointerDown = (e: PointerEvent) => {
-    if (this.mode !== 'playing' || this.dialogueOpen || this.sanctuaryRitualTimer > 0) return;
+    if (this.mode !== 'playing' || this.dialogueOpen || this.overlayOpen || this.sanctuaryRitualTimer > 0) return;
     if (e.button === 0) {
       this.draggingCamera = true;
       this.lastPointerX = e.clientX;
@@ -9759,7 +9791,7 @@ export class SovereignEngine {
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (this.mode !== 'playing' || this.dialogueOpen) return;
+    if (this.mode !== 'playing' || this.dialogueOpen || this.overlayOpen) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       this.cursorNormX = THREE.MathUtils.clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);

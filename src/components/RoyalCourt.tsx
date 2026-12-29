@@ -436,7 +436,7 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                                 ))}
                               </div>
                               <span className="text-[9.5px] text-[#9e968d] truncate">
-                                {t.bosses.length > 1 ? `2 Bosses · ${t.rulerName}` : t.rulerName}
+                                {t.rulerName}
                               </span>
                             </div>
                           </button>
@@ -455,7 +455,7 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
                             {activeTerritoryRegion ? activeTerritoryRegion.actLabel : activeTerritory.kingdomName}
                           </span>
                           <span className="text-[#9e968d]">
-                            {territoryBosses.length > 1 ? 'Twin Boss Realm' : 'Sovereign Front'}
+                            {activeTerritory.kingdomName}
                           </span>
                         </div>
                         <h2 className="font-display text-2xl font-semibold text-[#ece6dc] tracking-wide leading-tight">
@@ -532,7 +532,7 @@ export const RoyalCourt: React.FC<RoyalCourtProps> = ({
 
                           <div className="pt-3 border-t border-white/10 space-y-2 text-sm">
                             <div className="flex justify-between gap-4">
-                              <span className="text-[#9e968d]">Sovereign Seat</span>
+                              <span className="text-[#9e968d]">Kingdom</span>
                               <span className="text-[#ece6dc]">{activeTerritoryRegion.kingdom}</span>
                             </div>
                             <div className="flex justify-between gap-4">

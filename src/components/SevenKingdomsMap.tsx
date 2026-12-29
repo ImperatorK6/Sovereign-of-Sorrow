@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Compass, Crown, Lock, MapPin, Swords } from 'lucide-react';
+import { Check, Compass, Lock, MapPin, Swords } from 'lucide-react';
 import { ASSETS, DEMON_KING_LORE, REGIONS } from '../game/data';
 import { PlayerSave, RegionId } from '../game/types';
 
@@ -124,7 +124,7 @@ export const WORLD_TERRITORIES: TerritoryMeta[] = [
     kingdomName: 'Kingdom of Sorrow',
     territoryTitle: 'The Ashen Throne',
     demonKingId: 'vaelor_betrayer',
-    rulerName: 'Vaelor · Sorrow Seat',
+    rulerName: 'Vaelor',
     rulerTitle: 'Betrayed Heartland',
     accent: '#b47bff',
     x: 444,
@@ -152,7 +152,7 @@ export const WORLD_TERRITORIES: TerritoryMeta[] = [
     territoryTitle: 'The Pale Kingdom',
     demonKingId: 'morvath_ruin',
     rulerName: 'Seraphine & Morvath',
-    rulerTitle: 'Twin Boss Realm · Ruin',
+    rulerTitle: 'Ruin Front',
     accent: '#dcd2b4',
     x: 174,
     y: 368,
@@ -186,7 +186,7 @@ export const WORLD_TERRITORIES: TerritoryMeta[] = [
     territoryTitle: 'The Weeping Forest',
     demonKingId: 'vyra_pestilence',
     rulerName: 'Korrath & Vyra',
-    rulerTitle: 'Twin Boss Realm · Blight',
+    rulerTitle: 'Blight Front',
     accent: '#5ec2d4',
     x: 716,
     y: 312,
@@ -754,10 +754,6 @@ export const SevenKingdomsMap: React.FC<SevenKingdomsMapProps> = ({
           <span className="flex items-center gap-1.5 text-[#c8382b]">
             <Swords className="w-3 h-3" />
             <span>Open Front</span>
-          </span>
-          <span className="flex items-center gap-1.5 text-[#e6b84e]">
-            <Crown className="w-3 h-3" />
-            <span>Twin/Sovereign Seat</span>
           </span>
           <span className="flex items-center gap-1.5 text-[#8d847c]">
             <Lock className="w-3 h-3" />
