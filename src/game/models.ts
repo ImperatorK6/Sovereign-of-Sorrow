@@ -5194,11 +5194,13 @@ export function buildSingleZoneEnvironment(
     floorTex.map.repeat.set(repX, repZ);
     floorTex.bumpMap.repeat.set(repX, repZ);
     floorTex.roughnessMap.repeat.set(repX, repZ);
+    floorTex.normalMap?.repeat.set(repX, repZ);
   } else {
     const rep = zone.kind === 'sanctum' ? 14 : 12;
     floorTex.map.repeat.set(rep, rep);
     floorTex.bumpMap.repeat.set(rep, rep);
     floorTex.roughnessMap.repeat.set(rep, rep);
+    floorTex.normalMap?.repeat.set(rep, rep);
   }
   const rid = region.id;
   const isBareEarth = rid === 'ashen_throne' || rid === 'weeping_forest' || rid === 'crimson_marches';
@@ -5207,6 +5209,8 @@ export function buildSingleZoneEnvironment(
   const isGildedHall = rid === 'hollow_dominion' || rid === 'imperial_citadel' || rid === 'kingdom_of_greed';
   const floorMat = new THREE.MeshStandardMaterial({
     map: floorTex.map,
+    normalMap: floorTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(isBareEarth ? 1.1 : isMirrorGlass ? 0.25 : 0.85, isBareEarth ? 1.1 : isMirrorGlass ? 0.25 : 0.85),
     bumpMap: floorTex.bumpMap,
     bumpScale: isBareEarth ? 0.28 : isMirrorGlass ? 0.06 : 0.18,
     roughnessMap: floorTex.roughnessMap,
@@ -5221,6 +5225,8 @@ export function buildSingleZoneEnvironment(
   const stoneMat = new THREE.MeshStandardMaterial({
     color: 0x453e4e,
     map: wallTex.map,
+    normalMap: wallTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     bumpMap: wallTex.bumpMap,
     bumpScale: 0.16,
     roughnessMap: wallTex.roughnessMap,
@@ -11221,8 +11227,11 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
   floorTex.map.repeat.set(18, 16);
   floorTex.bumpMap.repeat.set(18, 16);
   floorTex.roughnessMap.repeat.set(18, 16);
+  floorTex.normalMap?.repeat.set(18, 16);
   const floorMat = new THREE.MeshStandardMaterial({
     map: floorTex.map,
+    normalMap: floorTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.75, 0.75),
     bumpMap: floorTex.bumpMap,
     bumpScale: 0.14,
     roughnessMap: floorTex.roughnessMap,
@@ -11233,9 +11242,12 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
   const wallTex = createGothicStoneWallTexture(maxAnisotropy);
   wallTex.map.repeat.set(2, 1);
   wallTex.bumpMap.repeat.set(2, 1);
+  wallTex.normalMap?.repeat.set(2, 1);
   const stoneMat = new THREE.MeshStandardMaterial({
     color: 0x626775,
     map: wallTex.map,
+    normalMap: wallTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     bumpMap: wallTex.bumpMap,
     bumpScale: 0.18,
     roughnessMap: wallTex.roughnessMap,

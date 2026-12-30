@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowUp,
-  BookOpen,
   Crosshair,
   Crown,
   DoorOpen,
@@ -167,14 +166,33 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   const ruinSkill3Ready = !isSorrow && hud.skill3Cooldown <= 0 && hud.sorrow >= ruinCost3;
   const ruinSkill4Ready = !isSorrow && hud.skill4Cooldown <= 0 && hud.sorrow >= ruinCost4;
 
-  // Circular SVG ring math for BIG Ultimate centerpiece
-  const ringR = 38;
-  const ringC = 2 * Math.PI * ringR;
-  const ringOffset = ringC * (1 - apocChargeRatio);
+  // Smaller circular SVG ring math for compact Ultimate icon
+  const compactRingR = 23;
+  const compactRingC = 2 * Math.PI * compactRingR;
+  const compactRingOffset = compactRingC * (1 - apocChargeRatio);
 
   if (hud.isExecutionCam) {
     return null;
   }
+
+  // Silence unused-prop lint warnings for callbacks preserved for API compatibility
+  void onOpenCourt;
+  void onOpenChronicle;
+  void onEnterFortress;
+
+  const activeSkills = isSorrow
+    ? [
+        { key: '1', label: 'Soul Drain — Restore vitality & sorrow', cd: hud.drainCooldown, pct: skill1CdPct, ready: sorrowSkill1Ready, color: '#b47bff', icon: Droplets, onClick: onSkill1 },
+        { key: '2', label: 'Wailing Pull — Drag enemies inward', cd: hud.skill2Cooldown, pct: skill2CdPct, ready: sorrowSkill2Ready, color: '#9c6bff', icon: Link2, onClick: onSkill2 },
+        { key: '3', label: 'Frost Veil — Chill & slow nearby foes', cd: hud.skill3Cooldown, pct: skill3CdPct, ready: sorrowSkill3Ready, color: '#7fd4ff', icon: Wind, onClick: onSkill3 },
+        { key: '4', label: hud.isStealthed ? 'Shadow Veil (Active) — Strike or [V] to execute' : 'Shadow Veil — Stealth & execute', cd: hud.skill4Cooldown, pct: skill4CdPct, ready: sorrowSkill4Ready, color: '#c4b0ff', icon: EyeOff, onClick: onSkill4 },
+      ]
+    : [
+        { key: '1', label: `Ruin Lance (${ruinCost1} Sorrow)`, cd: hud.drainCooldown, pct: skill1CdPct, ready: ruinSkill1Ready, color: '#e6294b', icon: Sword, onClick: onSkill1 },
+        { key: '2', label: `Shatter Slam (${ruinCost2} Sorrow)`, cd: hud.skill2Cooldown, pct: skill2CdPct, ready: ruinSkill2Ready, color: '#ff5d38', icon: Flame, onClick: onSkill2 },
+        { key: '3', label: `Meteor Fall (${ruinCost3} Sorrow)`, cd: hud.skill3Cooldown, pct: skill3CdPct, ready: ruinSkill3Ready, color: '#ff8833', icon: Zap, onClick: onSkill3 },
+        { key: '4', label: `Crown of Wrath (${ruinCost4} Sorrow)`, cd: hud.skill4Cooldown, pct: skill4CdPct, ready: ruinSkill4Ready, color: '#f5be58', icon: Crown, onClick: onSkill4 },
+      ];
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none z-10 flex flex-col justify-between overflow-hidden">
@@ -336,192 +354,66 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         </>
       )}
 
-      {/* Top Row: Symmetrical Ornate Soulsborne Vitals (Left) + Dead-Center Zone Plaque + Right Actions & Map */}
-      <div className="relative z-20 flex items-start justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-4 px-4 pt-3.5 sm:px-6 sm:pt-4">
-        {/* Top-Left: Form Crest + Vital / Sorrow / Stamina Bars (hidden inside unarmed Bastion) */}
-        <div className={`flex items-start gap-3 justify-self-start ${mapOpen || hud.isFortress ? 'invisible pointer-events-none' : ''}`}>
-          <div
-            className="relative w-11 h-11 mt-0.5 flex items-center justify-center bg-[#09070c]/92 border border-[#c8a86b]/45 shrink-0 rotate-45"
-            style={{
-              boxShadow: `inset 0 0 14px ${formColor}38`,
-            }}
-          >
-            <div className="-rotate-45">
-              {hud.apocalypseActive ? (
-                <Sparkles className="w-4 h-4 text-[#f5be58]" />
-              ) : hud.isBlocking ? (
-                <Shield className="w-4 h-4" style={{ color: formColor }} />
-              ) : (
-                <Flame className="w-4 h-4" style={{ color: formColor }} />
-              )}
-            </div>
-          </div>
+      {/* TOP ROW: Spacer (Left) | Boss Health Bar (Top-Center) | Controls + Map + Zone Name Under Map (Right) */}
+      <div className="relative z-20 flex items-start justify-end md:grid md:grid-cols-[1fr_minmax(0,560px)_1fr] gap-4 px-4 pt-3.5 sm:px-6 sm:pt-4">
+        {/* Top-Left spacer to keep boss bar strictly centered */}
+        <div className="hidden md:block" />
 
-          <div className="w-52 sm:w-76 space-y-1.5 pt-0.5">
-            {/* Vitality Bar */}
-            <div className="relative h-3 bg-[#0a080c]/92 border border-[#c8a86b]/35 shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
-              <div
-                className="absolute inset-y-0 left-0 bg-[#e8cfa0]/75 transition-[width] duration-75"
-                style={{ width: `${hpGhostPct}%` }}
-              />
-              <div
-                className="relative h-full transition-[width] duration-75"
-                style={{
-                  width: `${hpPct}%`,
-                  background: 'linear-gradient(180deg, #a62b24 0%, #7d1915 65%, #4f0e0d 100%)',
-                }}
-              />
-              <span className="absolute -left-px -top-px w-1.5 h-1.5 border-t border-l border-[#d8bc82]" />
-              <span className="absolute -right-px -bottom-px w-1.5 h-1.5 border-b border-r border-[#d8bc82]" />
-            </div>
-
-            {/* Sorrow / Ascension Bar */}
-            <div className="relative h-2 w-[88%] bg-[#0a080c]/92 border border-[#c8a86b]/28 shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
-              <div
-                className="h-full transition-[width] duration-75"
-                style={{
-                  width: `${
-                    hud.apocalypseActive
-                      ? (hud.apocalypseTimeLeft / Math.max(1, hud.apocalypseMaxTime)) * 100
-                      : sorrowPct
-                  }%`,
-                  background: hud.apocalypseActive
-                    ? 'linear-gradient(180deg, #f52855 0%, #8f1030 100%)'
-                    : isSorrow
-                    ? 'linear-gradient(180deg, #b47bff 0%, #5b2d96 100%)'
-                    : 'linear-gradient(180deg, #e6294b 0%, #7d1128 100%)',
-                }}
-              />
-            </div>
-
-            {/* Stamina Bar */}
-            <div className="relative h-2 w-[78%] bg-[#0a080c]/92 border border-[#c8a86b]/25 shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
-              <div
-                className="absolute inset-y-0 left-0 bg-[#d8d0b8]/60 transition-[width] duration-75"
-                style={{ width: `${stamGhostPct}%` }}
-              />
-              <div
-                className="relative h-full transition-[width] duration-75"
-                style={{
-                  width: `${stamPct}%`,
-                  background: hud.guardBroken
-                    ? 'linear-gradient(180deg, #c8382b 0%, #6b1410 100%)'
-                    : 'linear-gradient(180deg, #759962 0%, #3d5733 100%)',
-                }}
-              />
-            </div>
-
-            <div className="flex items-center gap-2.5 pt-0.5 text-[10px] font-mono tabular-nums tracking-wider text-[#b8afa2]">
-              <span style={{ color: formColor }}>
-                {hud.guardBroken
-                  ? 'GUARD BROKEN'
-                  : hud.isBlocking
-                  ? 'GUARDING'
-                  : hud.apocalypseActive
-                  ? `APOCALYPSE ${hud.apocalypseTimeLeft.toFixed(1)}S`
-                  : isSorrow
-                  ? 'SORROW'
-                  : 'DESTRUCTION'}
-              </span>
-              <span className="text-[#6d655e]">·</span>
-              <span>
-                HP {hud.hp}/{hud.maxHp}
-              </span>
-              <span className="text-[#6d655e] hidden sm:inline">·</span>
-              <span className="hidden sm:inline" style={{ color: formColor }}>
-                SRW {Math.round(hud.sorrow)}
-              </span>
-            </div>
-
-            {hud.isStealthed && (
-              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#191128]/92 border border-[#c4b0ff]/65 text-[9.5px] font-mono tracking-wider text-[#dfd3ff]">
-                <EyeOff className="w-3 h-3 text-[#c4b0ff]" />
-                <span>SHADOW VEIL · LMB / [V] 100% EXEC</span>
+        {/* TOP-CENTER: Enemy Boss Health Bar */}
+        <div className={`w-full max-w-[560px] justify-self-center flex flex-col items-center ${mapOpen ? 'invisible pointer-events-none' : ''}`}>
+          {hud.bossActive && (
+            <div className="w-full px-1">
+              <div className="flex items-baseline justify-between gap-3 mb-1 px-0.5">
+                <div className="flex items-baseline gap-2.5 truncate">
+                  <span
+                    className="font-display text-sm sm:text-base font-semibold tracking-[0.14em] text-[#f2ece1] uppercase"
+                    style={{ textShadow: '0 2px 12px rgba(0,0,0,0.95)' }}
+                  >
+                    {hud.bossName}
+                  </span>
+                  {hud.bossPhaseLabel && (
+                    <span className="text-[10px] font-display tracking-[0.12em] text-[#b8afa2] truncate hidden sm:inline">
+                      {hud.bossPhaseLabel}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10.5px] font-mono tabular-nums tracking-wider text-[#d8bc82] shrink-0">
+                  {hud.bossStaggered ? 'STAGGERED · V' : `${hud.bossHp} / ${hud.bossMaxHp}`}
+                </span>
               </div>
-            )}
-
-            {/* Deployed Allied Units Health Bars directly under the player's vitals */}
-            {!hud.isFortress && hud.alliedUnits && hud.alliedUnits.length > 0 && (
-              <div className="pt-2 space-y-1 w-full">
-                {hud.alliedUnits.slice(0, 6).map((unit) => {
-                  const pct = Math.max(
-                    0,
-                    Math.min(100, (unit.hp / Math.max(1, unit.maxHp)) * 100),
-                  );
-                  const roleColor =
-                    unit.role === 'veydran'
-                      ? '#d8b566'
-                      : unit.role === 'commander'
-                      ? '#e68a3e'
-                      : unit.role === 'mage'
-                      ? '#5ec2d4'
-                      : '#68b88a';
-                  return (
-                    <div
-                      key={unit.id}
-                      className={`w-full bg-[#09070c]/86 border border-white/10 px-2 py-0.5 ${
-                        unit.alive ? '' : 'opacity-45'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[9px] font-mono leading-tight">
-                        <span
-                          className="truncate uppercase tracking-[0.08em]"
-                          style={{ color: unit.alive ? roleColor : '#7a726a' }}
-                        >
-                          {unit.name}
-                        </span>
-                        <span className="tabular-nums text-[#b8afa2] shrink-0">
-                          {unit.alive ? `${Math.round(pct)}%` : 'FALLEN'}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 h-1 w-full bg-[#17121c] overflow-hidden">
-                        <div
-                          className="h-full"
-                          style={{
-                            width: `${unit.alive ? pct : 0}%`,
-                            backgroundColor: roleColor,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-                {hud.alliedUnits.length > 6 && (
-                  <div className="text-[9px] font-mono text-[#9e968d] pl-0.5">
-                    +{hud.alliedUnits.length - 6} Guard Units Deployed
-                  </div>
+              <div className="relative h-3 bg-[#09070b]/95 border border-[#c8a86b]/60 shadow-[0_4px_18px_rgba(0,0,0,0.95)]">
+                <div
+                  className="absolute inset-y-0 left-0 bg-[#f0d8a8]/75 transition-[width] duration-75"
+                  style={{ width: `${bossGhostPct}%` }}
+                />
+                <div
+                  className="relative h-full transition-[width] duration-75"
+                  style={{
+                    width: `${bossPct}%`,
+                    background:
+                      hud.bossPhaseIndex === 3
+                        ? 'linear-gradient(180deg, #db492b 0%, #8f1611 65%, #4a0a09 100%)'
+                        : 'linear-gradient(180deg, #b52d25 0%, #7f1713 65%, #470a09 100%)',
+                  }}
+                />
+                {hud.bossIsFinal && (
+                  <>
+                    <span className="absolute top-0 bottom-0 left-1/4 w-px bg-[#060408]/95" />
+                    <span className="absolute top-0 bottom-0 left-2/4 w-px bg-[#060408]/95" />
+                    <span className="absolute top-0 bottom-0 left-3/4 w-px bg-[#060408]/95" />
+                  </>
                 )}
+                <span className="absolute -left-1 -top-1 w-2 h-2 border-t border-l border-[#f0d28d]" />
+                <span className="absolute -right-1 -top-1 w-2 h-2 border-t border-r border-[#f0d28d]" />
+                <span className="absolute -left-1 -bottom-1 w-2 h-2 border-b border-l border-[#f0d28d]" />
+                <span className="absolute -right-1 -bottom-1 w-2 h-2 border-b border-r border-[#f0d28d]" />
               </div>
-            )}
-          </div>
-        </div>
-
-        {/* Top-Center: Borderless Atmospheric Soulsborne Zone Plaque (strictly centered) */}
-        <div className={`hidden md:flex justify-self-center flex-col items-center ${mapOpen ? 'md:hidden' : ''}`}>
-          {!hud.bossActive && (
-            <div className="flex flex-col items-center px-8 py-1.5 bg-gradient-to-r from-transparent via-[#060508]/80 to-transparent">
-              <div className="h-px w-52 bg-gradient-to-r from-transparent via-[#c8a86b]/50 to-transparent mb-1" />
-              <div className="flex items-center gap-2.5 text-[11px] tracking-[0.14em] text-[#d5cdc2] whitespace-nowrap">
-                <span className="font-mono text-[#c8a86b]">
-                  ZONE {STAGE_NUMERALS[hud.stageIndex] ?? hud.stageIndex + 1}/
-                  {STAGE_NUMERALS[hud.totalStages - 1] ?? hud.totalStages}
-                </span>
-                <span className="text-[#6d655e]">·</span>
-                <span className="font-display font-medium text-[#ece6dc]">
-                  {hud.stageName || region.name}
-                </span>
-                <span className="text-[#6d655e]">·</span>
-                <span className="font-mono tabular-nums text-[#b8afa2]">
-                  {progressPct}%
-                </span>
-              </div>
-              <div className="h-px w-52 bg-gradient-to-r from-transparent via-[#c8a86b]/32 to-transparent mt-1" />
             </div>
           )}
         </div>
 
-        {/* Top-Right: Audio, Cursor Toggle & Expandable Journey Minimap (Court & Chronicles via ESC / Codex) */}
-        <div className="flex flex-col items-end gap-2 justify-self-end">
+        {/* Top-Right: Audio, Cursor Toggle, Minimap & Zone Name Directly Under Map */}
+        <div className="flex flex-col items-end gap-1.5 justify-self-end">
           {!mapOpen && (
             <div className="flex items-center gap-2 pointer-events-auto">
               <button
@@ -545,6 +437,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               </button>
             </div>
           )}
+
           {!hud.isFortress && (
             <div className={mapOpen ? 'block' : 'hidden sm:block'}>
               <JourneyMap
@@ -558,31 +451,6 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             </div>
           )}
 
-          {/* Army & Tactic Status Readout tucked cleanly above Hit Counter */}
-          {!mapOpen && !hud.isFortress && (hud.alliesAlive ?? 0) > 0 && (
-            <button
-              onClick={onCycleTactic}
-              title="Cycle Ash Guard Tactic [B]"
-              className="pointer-events-auto w-[164px] bg-[#08060c]/88 border border-[#c8a86b]/32 hover:border-[#c8a86b]/75 px-2.5 py-1.5 text-left transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-[9px] font-mono text-[#c8a86b]">
-                <span>ASH GUARD · {hud.alliesAlive}</span>
-                <span>[B]</span>
-              </div>
-              <div className="text-[10.5px] font-display text-[#ece6dc] truncate leading-tight mt-0.5">
-                {hud.tacticLabel || 'Crimson Vanguard'}
-              </div>
-              {hud.allyVeydranHpPct !== undefined && (
-                <div className="mt-1 h-1 w-full bg-[#1a1520] overflow-hidden">
-                  <div
-                    className="h-full bg-[#c8a86b] transition-[width] duration-150"
-                    style={{ width: `${Math.max(0, Math.min(100, hud.allyVeydranHpPct))}%` }}
-                  />
-                </div>
-              )}
-            </button>
-          )}
-
           {hud.isFortress && (
             <BastionMap
               hud={hud}
@@ -592,7 +460,26 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             />
           )}
 
-          {/* Hit Counter tucked directly underneath the Zone Map */}
+          {/* Zone Name directly under the map */}
+          {!mapOpen && (
+            <div className="pointer-events-none w-[164px] bg-[#08060c]/88 border border-[#c8a86b]/32 px-2.5 py-1.5 text-right shadow-[0_6px_18px_rgba(0,0,0,0.88)]">
+              <div className="text-[10.5px] font-display font-medium tracking-[0.06em] text-[#ece6dc] truncate leading-tight">
+                {hud.stageName || region.name}
+              </div>
+              {!hud.isFortress && (
+                <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[8.5px] font-mono tracking-[0.1em] text-[#c8a86b]">
+                  <span>
+                    ZONE {STAGE_NUMERALS[hud.stageIndex] ?? hud.stageIndex + 1}/
+                    {STAGE_NUMERALS[hud.totalStages - 1] ?? hud.totalStages}
+                  </span>
+                  <span className="text-[#6d655e]">·</span>
+                  <span className="tabular-nums text-[#b8afa2]">{progressPct}%</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Hit Counter tucked directly underneath the Zone Name */}
           {!mapOpen && hud.comboCount >= 2 && (
             <div className="pointer-events-none w-[164px] bg-[#08060c]/88 border border-[#c8a86b]/38 px-3 py-1.5 flex items-baseline justify-between shadow-[0_6px_18px_rgba(0,0,0,0.88)]">
               <span className="font-display text-[10px] tracking-[0.22em] text-[#c8a86b]">
@@ -610,7 +497,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             </div>
           )}
 
-          {/* Stacked Combat, Execution, Loot & Tactic Notifications directly beneath the Hits Box */}
+          {/* Stacked Combat, Execution, Loot & Tactic Notifications */}
           {!mapOpen && hud.notifications && hud.notifications.length > 0 && (
             <div className="pointer-events-none flex flex-col items-end gap-1.5 w-[220px]">
               {hud.notifications.slice(0, 5).map((n) => {
@@ -655,64 +542,201 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         </div>
       </div>
 
-      {/* Subtle First-Person / Fortress indicator (center completely unobstructed — no big intro/ultimate/execution words) */}
+      {/* VANGUARD & ASH GUARD [B] PANEL — ONLY visible when M / Map is open */}
+      {mapOpen && !hud.isFortress && (
+        <div className="fixed top-4 left-4 z-50 w-[264px] max-h-[calc(100vh-2rem)] flex flex-col gap-2 pointer-events-auto">
+          <button
+            onClick={onCycleTactic}
+            title="Cycle Ash Guard Tactic [B]"
+            className="w-full bg-[#09070d]/95 border border-[#c8a86b]/55 hover:border-[#f0d28d] px-3 py-2.5 text-left transition-colors cursor-pointer shadow-[0_12px_32px_rgba(0,0,0,0.92)]"
+          >
+            <div className="flex items-center justify-between text-[9.5px] font-mono tracking-[0.14em] text-[#c8a86b]">
+              <span>ASH GUARD · {hud.alliesAlive ?? 0}</span>
+              <span className="px-1.5 py-0.5 border border-[#c8a86b]/45 text-[#f0d28d]">[B]</span>
+            </div>
+            <div className="text-sm font-display text-[#f2ece1] truncate leading-tight mt-1">
+              {hud.tacticLabel || 'Crimson Vanguard'}
+            </div>
+            {hud.allyVeydranHpPct !== undefined && (
+              <div className="mt-2 space-y-0.5">
+                <div className="flex items-center justify-between text-[9px] font-mono text-[#d8b566]">
+                  <span>VEYDRAN</span>
+                  <span className="tabular-nums">{Math.round(hud.allyVeydranHpPct)}%</span>
+                </div>
+                <div className="h-1.5 w-full bg-[#1a1520] border border-[#c8a86b]/25 overflow-hidden">
+                  <div
+                    className="h-full bg-[#c8a86b] transition-[width] duration-150"
+                    style={{ width: `${Math.max(0, Math.min(100, hud.allyVeydranHpPct))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </button>
+
+          {hud.alliedUnits && hud.alliedUnits.length > 0 && (
+            <div className="bg-[#09070d]/94 border border-[#c8a86b]/35 p-2.5 space-y-1.5 overflow-y-auto shadow-[0_12px_32px_rgba(0,0,0,0.92)]">
+              <div className="text-[9px] font-mono tracking-[0.18em] uppercase text-[#c8a86b] pb-1 border-b border-[#c8a86b]/20">
+                Deployed Units ({hud.alliedUnits.filter((u) => u.alive).length}/{hud.alliedUnits.length})
+              </div>
+              {hud.alliedUnits.map((unit) => {
+                const pct = Math.max(0, Math.min(100, (unit.hp / Math.max(1, unit.maxHp)) * 100));
+                const roleColor =
+                  unit.role === 'veydran'
+                    ? '#d8b566'
+                    : unit.role === 'commander'
+                    ? '#e68a3e'
+                    : unit.role === 'mage'
+                    ? '#5ec2d4'
+                    : '#68b88a';
+                return (
+                  <div
+                    key={unit.id}
+                    className={`w-full bg-[#0e0b14] border border-white/10 px-2 py-1 ${
+                      unit.alive ? '' : 'opacity-45'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono leading-tight">
+                      <span
+                        className="truncate uppercase tracking-[0.06em]"
+                        style={{ color: unit.alive ? roleColor : '#7a726a' }}
+                      >
+                        {unit.name}
+                      </span>
+                      <span className="tabular-nums text-[#c8beb0] shrink-0">
+                        {unit.alive ? `${unit.hp}/${unit.maxHp}` : 'FALLEN'}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full bg-[#17121c] overflow-hidden">
+                      <div
+                        className="h-full transition-[width] duration-150"
+                        style={{
+                          width: `${unit.alive ? pct : 0}%`,
+                          backgroundColor: roleColor,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Subtle First-Person / Fortress indicator */}
       {!mapOpen && (hud.isFirstPerson || (hud.bannerAlpha > 0.05 && hud.bannerTone === 'neutral' && hud.isFortress)) && (
         <div className="fixed top-[14%] left-1/2 -translate-x-1/2 pointer-events-none z-20 flex items-center gap-2 text-[10px] font-mono tracking-[0.18em] text-[#d5cdc2] px-3 py-1 bg-[#060508]/75 border border-[#c8a86b]/25">
           <span>{hud.isFirstPerson ? 'FIRST PERSON · SCROLL OUT' : hud.bannerText}</span>
         </div>
       )}
 
-      {/* BOTTOM REGION: Boss Bar + Contextual Prompts + 3 SEPARATED UNCOMPRESSED COMBAT CLUSTERS */}
-      <div className={`relative z-20 flex flex-col items-center gap-2 px-3 pb-3 sm:px-5 sm:pb-4 ${mapOpen ? 'hidden' : ''}`}>
-        {/* Authentic Dark Souls Boss Health Bar */}
-        {hud.bossActive && (
-          <div className="w-full max-w-3xl mb-1 px-2">
-            <div className="flex items-baseline justify-between gap-4 mb-1.5 px-1">
-              <div className="flex items-baseline gap-3 truncate">
-                <span
-                  className="font-display text-base sm:text-lg font-medium tracking-[0.14em] text-[#f2ece1]"
-                  style={{ textShadow: '0 2px 12px rgba(0,0,0,0.95)' }}
-                >
-                  {hud.bossName}
-                </span>
-                <span className="text-[11px] font-display tracking-[0.12em] text-[#b8afa2] truncate hidden sm:inline">
-                  {hud.bossPhaseLabel}
-                </span>
-              </div>
-              <span className="text-[11px] font-mono tabular-nums tracking-wider text-[#d8bc82] shrink-0">
-                {hud.bossStaggered ? 'STAGGERED · V' : `${hud.bossHp} / ${hud.bossMaxHp}`}
-              </span>
+      {/* LOWER-LEFT: Form Crest + Health, Sorrow & Stamina Bars (hidden when map open or inside unarmed Bastion) */}
+      {!mapOpen && !hud.isFortress && (
+        <div className="fixed bottom-4 left-4 z-20 flex items-end gap-3 pointer-events-none">
+          <div
+            className="relative w-10 h-10 mb-1 flex items-center justify-center bg-[#09070c]/92 border border-[#c8a86b]/50 shrink-0 rotate-45 shadow-[0_6px_18px_rgba(0,0,0,0.88)]"
+            style={{
+              boxShadow: `inset 0 0 14px ${formColor}42, 0 6px 18px rgba(0,0,0,0.85)`,
+            }}
+          >
+            <div className="-rotate-45">
+              {hud.apocalypseActive ? (
+                <Sparkles className="w-4 h-4 text-[#f5be58]" />
+              ) : hud.isBlocking ? (
+                <Shield className="w-4 h-4" style={{ color: formColor }} />
+              ) : (
+                <Flame className="w-4 h-4" style={{ color: formColor }} />
+              )}
             </div>
-            <div className="relative h-3.5 bg-[#09070b]/95 border border-[#c8a86b]/55 shadow-[0_4px_18px_rgba(0,0,0,0.95)]">
+          </div>
+
+          <div className="w-48 sm:w-64 space-y-1.5">
+            {hud.isStealthed && (
+              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#191128]/92 border border-[#c4b0ff]/65 text-[9px] font-mono tracking-wider text-[#dfd3ff]">
+                <EyeOff className="w-3 h-3 text-[#c4b0ff]" />
+                <span>HIDDEN · [V] EXEC</span>
+              </div>
+            )}
+
+            {/* Status / numeric readout */}
+            <div className="flex items-center gap-2 text-[9.5px] font-mono tabular-nums tracking-wider text-[#b8afa2]">
+              <span style={{ color: formColor }}>
+                {hud.guardBroken
+                  ? 'GUARD BROKEN'
+                  : hud.isBlocking
+                  ? 'GUARDING'
+                  : hud.apocalypseActive
+                  ? `APOC ${hud.apocalypseTimeLeft.toFixed(1)}S`
+                  : isSorrow
+                  ? 'SORROW'
+                  : 'RUIN'}
+              </span>
+              <span className="text-[#6d655e]">·</span>
+              <span>
+                {hud.hp}/{hud.maxHp}
+              </span>
+              <span className="text-[#6d655e]">·</span>
+              <span style={{ color: formColor }}>{Math.round(hud.sorrow)}</span>
+            </div>
+
+            {/* Health Bar */}
+            <div className="relative h-3 bg-[#0a080c]/92 border border-[#c8a86b]/40 shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
               <div
-                className="absolute inset-y-0 left-0 bg-[#f0d8a8]/75 transition-[width] duration-75"
-                style={{ width: `${bossGhostPct}%` }}
+                className="absolute inset-y-0 left-0 bg-[#e8cfa0]/75 transition-[width] duration-75"
+                style={{ width: `${hpGhostPct}%` }}
               />
               <div
                 className="relative h-full transition-[width] duration-75"
                 style={{
-                  width: `${bossPct}%`,
-                  background:
-                    hud.bossPhaseIndex === 3
-                      ? 'linear-gradient(180deg, #db492b 0%, #8f1611 65%, #4a0a09 100%)'
-                      : 'linear-gradient(180deg, #b52d25 0%, #7f1713 65%, #470a09 100%)',
+                  width: `${hpPct}%`,
+                  background: 'linear-gradient(180deg, #a62b24 0%, #7d1915 65%, #4f0e0d 100%)',
                 }}
               />
-              {hud.bossIsFinal && (
-                <>
-                  <span className="absolute top-0 bottom-0 left-1/4 w-px bg-[#060408]/95" />
-                  <span className="absolute top-0 bottom-0 left-2/4 w-px bg-[#060408]/95" />
-                  <span className="absolute top-0 bottom-0 left-3/4 w-px bg-[#060408]/95" />
-                </>
-              )}
-              <span className="absolute -left-1 -top-1 w-2 h-2 border-t border-l border-[#f0d28d]" />
-              <span className="absolute -right-1 -top-1 w-2 h-2 border-t border-r border-[#f0d28d]" />
-              <span className="absolute -left-1 -bottom-1 w-2 h-2 border-b border-l border-[#f0d28d]" />
-              <span className="absolute -right-1 -bottom-1 w-2 h-2 border-b border-r border-[#f0d28d]" />
+              <span className="absolute -left-px -top-px w-1.5 h-1.5 border-t border-l border-[#d8bc82]" />
+              <span className="absolute -right-px -bottom-px w-1.5 h-1.5 border-b border-r border-[#d8bc82]" />
+            </div>
+
+            {/* Sorrow Bar */}
+            <div className="relative h-2 w-[90%] bg-[#0a080c]/92 border border-[#c8a86b]/30 shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+              <div
+                className="h-full transition-[width] duration-75"
+                style={{
+                  width: `${
+                    hud.apocalypseActive
+                      ? (hud.apocalypseTimeLeft / Math.max(1, hud.apocalypseMaxTime)) * 100
+                      : sorrowPct
+                  }%`,
+                  background: hud.apocalypseActive
+                    ? 'linear-gradient(180deg, #f52855 0%, #8f1030 100%)'
+                    : isSorrow
+                    ? 'linear-gradient(180deg, #b47bff 0%, #5b2d96 100%)'
+                    : 'linear-gradient(180deg, #e6294b 0%, #7d1128 100%)',
+                }}
+              />
+            </div>
+
+            {/* Stamina Bar */}
+            <div className="relative h-2 w-[80%] bg-[#0a080c]/92 border border-[#c8a86b]/25 shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+              <div
+                className="absolute inset-y-0 left-0 bg-[#d8d0b8]/60 transition-[width] duration-75"
+                style={{ width: `${stamGhostPct}%` }}
+              />
+              <div
+                className="relative h-full transition-[width] duration-75"
+                style={{
+                  width: `${stamPct}%`,
+                  background: hud.guardBroken
+                    ? 'linear-gradient(180deg, #c8382b 0%, #6b1410 100%)'
+                    : 'linear-gradient(180deg, #759962 0%, #3d5733 100%)',
+                }}
+              />
             </div>
           </div>
-        )}
+        </div>
+      )}
 
+      {/* BOTTOM CENTER: Contextual Prompts + Compact Icon-Only Abilities Bar */}
+      <div className={`relative z-20 flex flex-col items-center gap-2 px-3 pb-3.5 sm:px-5 sm:pb-4 ${mapOpen ? 'hidden' : ''}`}>
         {/* Contextual Sanctuary / Relic / Door / Execute / Harvest Prompt */}
         {hud.interactPrompt && !hud.canExecute && (
           <button
@@ -755,173 +779,117 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </div>
         )}
 
-        {/* SYMMETRICAL 3-COLUMN GOTHIC COMBAT DECK (hidden inside unarmed Bastion) */}
+        {/* COMPACT ICON-ONLY ABILITIES DOCK (icons + key mapping only, NO names) */}
         {!hud.isFortress && (
-        <div className="w-full max-w-[1380px] grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] items-end gap-3 lg:gap-5 pointer-events-none">
-          {/* LEFT WING (6 Uniform Slots): WEAPON & MOVEMENT */}
-          <div className="relative w-full max-w-[468px] justify-self-center lg:justify-self-end pointer-events-auto bg-[#08060c]/92 border border-[#c8a86b]/42 px-3 pt-2 pb-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.92)]">
-            <span className="absolute -left-px -top-px w-2.5 h-2.5 border-t border-l border-[#f0d28d]" />
-            <span className="absolute -right-px -top-px w-2.5 h-2.5 border-t border-r border-[#f0d28d]" />
-            <span className="absolute -left-px -bottom-px w-2.5 h-2.5 border-b border-l border-[#f0d28d]" />
-            <span className="absolute -right-px -bottom-px w-2.5 h-2.5 border-b border-r border-[#f0d28d]" />
+          <div className="relative pointer-events-auto flex items-center gap-1 sm:gap-1.5 bg-[#08060c]/92 border border-[#c8a86b]/42 px-2 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.92)]">
+            <span className="absolute -left-px -top-px w-2 h-2 border-t border-l border-[#f0d28d]" />
+            <span className="absolute -right-px -top-px w-2 h-2 border-t border-r border-[#f0d28d]" />
+            <span className="absolute -left-px -bottom-px w-2 h-2 border-b border-l border-[#f0d28d]" />
+            <span className="absolute -right-px -bottom-px w-2 h-2 border-b border-r border-[#f0d28d]" />
 
-            <div className="h-[34px] flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[#c8a86b]/18">
-              <div className="flex flex-col leading-tight min-w-0">
-                <div
-                  className="flex items-center gap-1 text-[9px] font-mono tracking-[0.2em] uppercase"
-                  style={{ color: hud.activeWeaponIsRanged ? '#5ec2d4' : '#c8a86b' }}
-                >
-                  {hud.activeWeaponIsRanged ? (
-                    <Crosshair className="w-2.5 h-2.5 shrink-0" />
-                  ) : (
-                    <Sword className="w-2.5 h-2.5 shrink-0" />
-                  )}
-                  <span>{hud.activeWeaponIsRanged ? 'Ranged' : 'Melee'}</span>
-                  {hud.isFlying && (
-                    <span className="ml-1.5 text-[#d7b5ff]">· FLYING [AIM DOWN DIVE]</span>
-                  )}
-                </div>
-                <span className="text-[11px] font-display font-medium tracking-[0.06em] text-[#ece6dc] truncate max-w-[240px]">
-                  {hud.activeWeaponName}
-                </span>
-              </div>
-              {hud.activeWeaponIsRanged && (
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    onClick={onToggleAutoAim}
-                    title="Toggle Ranged Auto-Aim [N]"
-                    className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer transition-colors whitespace-nowrap ${
-                      hud.autoAimEnabled
-                        ? 'bg-[#112830] border-[#5ec2d4] text-[#c7f2fa]'
-                        : 'bg-[#16111a] border-white/20 text-[#9e968d] hover:border-[#c8a86b]/60'
-                    }`}
-                  >
-                    {hud.autoAimEnabled ? 'AUTO [N]' : 'MAN [N]'}
-                  </button>
-                  <button
-                    onClick={onCycleTarget}
-                    title="Switch Auto-Aim Target [Tab]"
-                    className="px-1.5 py-0.5 text-[9px] font-mono border bg-[#1c1610] border-[#c8a86b]/45 text-[#f0d28d] hover:border-[#f0d28d] cursor-pointer transition-colors whitespace-nowrap"
-                  >
-                    [TAB]
-                  </button>
-                </div>
+            {/* Light Attack [LMB] */}
+            <button
+              onClick={onLightAttack}
+              title={hud.activeWeaponIsRanged ? `Shoot — ${hud.activeWeaponName} [LMB]` : `Slash — ${hud.activeWeaponName} [LMB]`}
+              className="relative w-9 h-10 flex flex-col items-center justify-center gap-0.5 bg-[#14101a] border border-white/15 hover:border-[#c8a86b]/75 text-[#ece6dc] transition-colors cursor-pointer"
+            >
+              {hud.activeWeaponIsRanged ? (
+                <Crosshair className="w-4 h-4 text-[#5ec2d4]" />
+              ) : (
+                <Swords className="w-4 h-4 text-[#e8d5b0]" />
               )}
-            </div>
+              <span className="text-[7.5px] font-mono text-[#a89f96] leading-none">LMB</span>
+            </button>
 
-            <div className="grid grid-cols-6 gap-1.5">
-              {/* Slash / Shoot */}
-              <button
-                onClick={onLightAttack}
-                className="relative h-[58px] flex flex-col items-center justify-center gap-1 px-1 bg-[#14101a] border border-white/15 hover:border-[#c8a86b]/75 text-[#ece6dc] transition-colors cursor-pointer"
-              >
-                {hud.activeWeaponIsRanged ? (
-                  <Crosshair className="w-4 h-4 text-[#5ec2d4] shrink-0" />
-                ) : (
-                  <Swords className="w-4 h-4 text-[#e8d5b0] shrink-0" />
-                )}
-                <span className="text-[9.5px] font-display leading-none truncate max-w-full">
-                  {hud.activeWeaponIsRanged ? 'Shoot' : 'Slash'}
-                </span>
-                <span className="text-[8px] font-mono text-[#948a80] leading-none">LMB</span>
-              </button>
+            {/* Weapon Art [RMB] */}
+            <button
+              onClick={onHeavyAttack}
+              disabled={hud.heavyCooldown > 0}
+              title={`${hud.activeWeaponRmbName || (hud.activeWeaponIsRanged ? 'Volley' : 'Cleave')} [RMB]`}
+              className="relative overflow-hidden w-9 h-10 flex flex-col items-center justify-center gap-0.5 bg-[#1a0f14] border border-[#c8382b]/65 hover:border-[#f06e48] text-[#ece6dc] disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {heavyCdPct > 0 && (
+                <span
+                  className="absolute inset-x-0 bottom-0 bg-[#c8382b]/45"
+                  style={{ height: `${heavyCdPct}%` }}
+                />
+              )}
+              <Flame className="relative w-4 h-4 text-[#e85d38]" />
+              <span className="relative text-[7.5px] font-mono tabular-nums text-[#d8cfc2] leading-none">
+                {hud.heavyCooldown > 0 ? `${hud.heavyCooldown.toFixed(0)}s` : 'RMB'}
+              </span>
+            </button>
 
-              {/* Unique Weapon RMB Ability */}
-              <button
-                onClick={onHeavyAttack}
-                disabled={hud.heavyCooldown > 0}
-                title={`Weapon Art: ${hud.activeWeaponRmbName || (hud.activeWeaponIsRanged ? 'Volley' : 'Cleave')} [RMB]`}
-                className="relative overflow-hidden h-[58px] flex flex-col items-center justify-center gap-1 px-1 bg-[#1a0f14] border border-[#c8382b]/60 hover:border-[#f06e48] text-[#ece6dc] disabled:opacity-60 transition-colors cursor-pointer"
-              >
-                {heavyCdPct > 0 && (
-                  <span
-                    className="absolute inset-x-0 bottom-0 bg-[#c8382b]/45"
-                    style={{ height: `${heavyCdPct}%` }}
-                  />
-                )}
-                <Flame className="relative w-4 h-4 text-[#e85d38] shrink-0" />
-                <span className="relative text-[9px] font-display leading-none truncate max-w-full">
-                  {hud.activeWeaponRmbName || (hud.activeWeaponIsRanged ? 'Volley' : 'Cleave')}
-                </span>
-                <span className="relative text-[8px] font-mono tabular-nums text-[#b8aaa0] leading-none">
-                  {hud.heavyCooldown > 0 ? `${hud.heavyCooldown.toFixed(1)}s` : 'RMB'}
-                </span>
-              </button>
+            {/* Block / Parry [C] */}
+            <button
+              onPointerDown={onBlockStart}
+              onPointerUp={onBlockEnd}
+              onPointerLeave={onBlockEnd}
+              title="Block / Parry [C]"
+              className={`w-9 h-10 flex flex-col items-center justify-center gap-0.5 border transition-colors cursor-pointer ${
+                hud.isBlocking
+                  ? 'bg-[#1c2f36] border-[#5ec2d4] text-[#e6f7fa]'
+                  : 'bg-[#14101a] border-[#c8a86b]/40 hover:border-[#c8a86b]/85 text-[#ece6dc]'
+              }`}
+            >
+              <Shield className="w-4 h-4 text-[#d8bc82]" />
+              <span className="text-[7.5px] font-mono text-[#a89f96] leading-none">C</span>
+            </button>
 
-              {/* Block / Parry */}
-              <button
-                onPointerDown={onBlockStart}
-                onPointerUp={onBlockEnd}
-                onPointerLeave={onBlockEnd}
-                className={`h-[58px] flex flex-col items-center justify-center gap-1 px-1 border transition-colors cursor-pointer ${
-                  hud.isBlocking
-                    ? 'bg-[#1c2f36] border-[#5ec2d4] text-[#e6f7fa]'
-                    : 'bg-[#14101a] border-[#c8a86b]/40 hover:border-[#c8a86b]/85 text-[#ece6dc]'
-                }`}
-              >
-                <Shield className="w-4 h-4 text-[#d8bc82] shrink-0" />
-                <span className="text-[9.5px] font-display leading-none">Block</span>
-                <span className="text-[8px] font-mono text-[#948a80] leading-none">C</span>
-              </button>
+            {/* Jump / Fly [SPC] */}
+            <button
+              onClick={onJump}
+              title="Jump / Double-Tap Fly [Space]"
+              className={`w-9 h-10 flex flex-col items-center justify-center gap-0.5 border transition-colors cursor-pointer ${
+                hud.isAirborne || hud.isFlying
+                  ? 'bg-[#1c2f36] border-[#5ec2d4] text-[#e6f7fa]'
+                  : 'bg-[#14101a] border-white/15 hover:border-[#c8a86b]/65 text-[#ece6dc]'
+              }`}
+            >
+              <ArrowUp className="w-4 h-4 text-[#d8bc82]" />
+              <span className="text-[7.5px] font-mono text-[#a89f96] leading-none">SPC</span>
+            </button>
 
-              {/* Jump */}
-              <button
-                onClick={onJump}
-                className={`h-[58px] flex flex-col items-center justify-center gap-1 px-1 border transition-colors cursor-pointer ${
-                  hud.isAirborne
-                    ? 'bg-[#1c2f36] border-[#5ec2d4] text-[#e6f7fa]'
-                    : 'bg-[#14101a] border-white/15 hover:border-[#c8a86b]/65 text-[#ece6dc]'
-                }`}
-              >
-                <ArrowUp className="w-4 h-4 text-[#d8bc82] shrink-0" />
-                <span className="text-[9.5px] font-display leading-none">Jump</span>
-                <span className="text-[8px] font-mono text-[#948a80] leading-none">SPC</span>
-              </button>
+            {/* Roll [Z] */}
+            <button
+              onClick={onRoll}
+              title="Dodge Roll [Z]"
+              className={`w-9 h-10 flex flex-col items-center justify-center gap-0.5 border transition-colors cursor-pointer ${
+                hud.isRolling
+                  ? 'bg-[#2a2315] border-[#f5be58] text-[#fae7bd]'
+                  : 'bg-[#14101a] border-white/15 hover:border-[#c8a86b]/65 text-[#ece6dc]'
+              }`}
+            >
+              <Footprints className="w-4 h-4 text-[#c8beb0]" />
+              <span className="text-[7.5px] font-mono text-[#a89f96] leading-none">Z</span>
+            </button>
 
-              {/* Roll */}
-              <button
-                onClick={onRoll}
-                className={`h-[58px] flex flex-col items-center justify-center gap-1 px-1 border transition-colors cursor-pointer ${
-                  hud.isRolling
-                    ? 'bg-[#2a2315] border-[#f5be58] text-[#fae7bd]'
-                    : 'bg-[#14101a] border-white/15 hover:border-[#c8a86b]/65 text-[#ece6dc]'
-                }`}
-              >
-                <Footprints className="w-4 h-4 text-[#c8beb0] shrink-0" />
-                <span className="text-[9.5px] font-display leading-none">Roll</span>
-                <span className="text-[8px] font-mono text-[#948a80] leading-none">Z</span>
-              </button>
+            {/* Sprint [SHF] */}
+            <button
+              onPointerDown={() => onSprintChange(true)}
+              onPointerUp={() => onSprintChange(false)}
+              onPointerLeave={() => onSprintChange(false)}
+              onPointerCancel={() => onSprintChange(false)}
+              title="Sprint [Shift]"
+              className={`hidden sm:flex w-9 h-10 flex-col items-center justify-center gap-0.5 border transition-colors cursor-pointer ${
+                hud.isSprinting
+                  ? 'bg-[#1c2f36] border-[#5ec2d4] text-[#e6f7fa]'
+                  : 'bg-[#14101a] border-white/15 hover:border-[#c8a86b]/65 text-[#ece6dc]'
+              }`}
+            >
+              <Wind className="w-4 h-4 text-[#9cb8be]" />
+              <span className="text-[7.5px] font-mono text-[#a89f96] leading-none">SHF</span>
+            </button>
 
-              {/* Sprint */}
-              <button
-                onPointerDown={() => onSprintChange(true)}
-                onPointerUp={() => onSprintChange(false)}
-                onPointerLeave={() => onSprintChange(false)}
-                onPointerCancel={() => onSprintChange(false)}
-                className={`h-[58px] flex flex-col items-center justify-center gap-1 px-1 border transition-colors cursor-pointer ${
-                  hud.isSprinting
-                    ? 'bg-[#1c2f36] border-[#5ec2d4] text-[#e6f7fa]'
-                    : 'bg-[#14101a] border-white/15 hover:border-[#c8a86b]/65 text-[#ece6dc]'
-                }`}
-              >
-                <Wind className="w-4 h-4 text-[#9cb8be] shrink-0" />
-                <span className="text-[9.5px] font-display leading-none">Sprint</span>
-                <span className="text-[8px] font-mono text-[#948a80] leading-none">SHF</span>
-              </button>
-            </div>
-          </div>
-
-          {/* CENTER: DEAD-CENTER ULTIMATE MEDALLION (The Mourning Apocalypse) */}
-          <div className="pointer-events-auto justify-self-center flex flex-col items-center -mb-0.5 order-first lg:order-none px-1">
+            {/* Compact Circular Ultimate Medallion [G] */}
             <button
               onClick={onApocalypse}
               disabled={!apocReady}
               title="The Mourning Apocalypse [G]"
-              className="group relative w-[98px] h-[98px] flex items-center justify-center cursor-pointer disabled:cursor-default focus:outline-none"
+              className="relative mx-1 w-12 h-12 flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-default focus:outline-none"
             >
-              {/* Outer double-ring obsidian & antique-gold halo */}
               <div
-                className="absolute inset-0 rounded-full border-2 transition-all duration-200"
+                className="absolute inset-0 rounded-full border transition-all duration-200"
                 style={{
                   background: hud.apocalypseActive
                     ? 'radial-gradient(circle, #4a0c1e 0%, #17050c 72%, #080408 100%)'
@@ -934,279 +902,131 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                     ? '#f5be58'
                     : 'rgba(200,168,107,0.45)',
                   boxShadow: hud.apocalypseActive
-                    ? '0 0 32px rgba(245,40,85,0.58), inset 0 0 20px rgba(245,40,85,0.42)'
+                    ? '0 0 22px rgba(245,40,85,0.58)'
                     : apocReady
-                    ? '0 0 28px rgba(245,190,88,0.5), inset 0 0 18px rgba(245,190,88,0.32)'
-                    : '0 10px 30px rgba(0,0,0,0.95)',
+                    ? '0 0 20px rgba(245,190,88,0.5)'
+                    : 'none',
                 }}
               />
-              <div className="absolute -inset-1.5 rounded-full border border-[#c8a86b]/22 pointer-events-none" />
-
-              {/* Circular SVG charge / countdown ring */}
-              <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 92 92">
+              <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 56 56">
                 <circle
-                  cx="46"
-                  cy="46"
-                  r={ringR}
+                  cx="28"
+                  cy="28"
+                  r={compactRingR}
                   fill="none"
-                  stroke="rgba(255,255,255,0.08)"
-                  strokeWidth="4"
+                  stroke="rgba(255,255,255,0.1)"
+                  strokeWidth="3.5"
                 />
                 <circle
-                  cx="46"
-                  cy="46"
-                  r={ringR}
+                  cx="28"
+                  cy="28"
+                  r={compactRingR}
                   fill="none"
                   stroke={hud.apocalypseActive ? '#f52855' : apocReady ? '#f5be58' : formColor}
-                  strokeWidth="4.5"
+                  strokeWidth="3.5"
                   strokeLinecap="round"
-                  strokeDasharray={ringC}
-                  strokeDashoffset={ringOffset}
+                  strokeDasharray={compactRingC}
+                  strokeDashoffset={compactRingOffset}
                   className="transition-[stroke-dashoffset] duration-100"
                 />
               </svg>
-
-              {/* Center Icon & Readout */}
-              <div className="relative flex flex-col items-center justify-center gap-0.5">
-                {hud.apocalypseActive ? (
-                  <Crown className="w-7 h-7 text-[#ffccd5]" />
-                ) : (
-                  <Sparkles
-                    className="w-7 h-7"
-                    style={{ color: apocReady ? '#f5be58' : formColor }}
-                  />
-                )}
-                <span
-                  className="text-[9.5px] font-display tabular-nums tracking-[0.14em] uppercase leading-none"
-                  style={{
-                    color: hud.apocalypseActive
-                      ? '#ffd4dc'
-                      : apocReady
-                      ? '#fae7bd'
-                      : '#b8afa2',
-                  }}
-                >
-                  {hud.apocalypseActive
-                    ? `${hud.apocalypseTimeLeft.toFixed(0)}S`
-                    : apocReady
-                    ? 'READY'
-                    : `${Math.round(apocChargeRatio * 100)}%`}
-                </span>
-              </div>
-
-              {/* Key anchor on bottom rim */}
+              {hud.apocalypseActive ? (
+                <Crown className="relative w-4 h-4 text-[#ffccd5]" />
+              ) : (
+                <Sparkles
+                  className="relative w-4 h-4"
+                  style={{ color: apocReady ? '#f5be58' : formColor }}
+                />
+              )}
               <span
-                className="absolute -bottom-1.5 px-2.5 py-0.5 text-[9px] font-mono font-semibold border bg-[#09070c]"
+                className="absolute -bottom-1.5 px-1.5 py-px text-[7.5px] font-mono font-semibold border bg-[#09070c] leading-none"
                 style={{
                   borderColor: apocReady || hud.apocalypseActive ? '#f5be58' : '#736652',
                   color: apocReady || hud.apocalypseActive ? '#f5be58' : '#d8cfc2',
                 }}
               >
-                G
+                {hud.apocalypseActive ? `${hud.apocalypseTimeLeft.toFixed(0)}s` : 'G'}
               </span>
             </button>
 
-            <div className="mt-2.5 text-[9.5px] font-display tracking-[0.22em] uppercase text-[#e8d5b0] text-center whitespace-nowrap">
-              Mourning Apocalypse
-            </div>
-          </div>
+            {/* Switch Form [R] */}
+            <button
+              onClick={onSwitchForm}
+              title={`Switch Form (${isSorrow ? 'Sorrow' : 'Ruin'}) [R]`}
+              className="w-9 h-10 flex flex-col items-center justify-center gap-0.5 bg-[#14101a] border hover:border-[#f0d28d] transition-colors cursor-pointer"
+              style={{ borderColor: `${formColor}90` }}
+            >
+              <Repeat className="w-4 h-4" style={{ color: formColor }} />
+              <span className="text-[7.5px] font-mono text-[#c8a86b] leading-none">R</span>
+            </button>
 
-          {/* RIGHT WING (6 Uniform Slots Mirroring Left): STANCE, 4 SKILLS & BLOOD FLASK */}
-          <div
-            className="relative w-full max-w-[468px] justify-self-center lg:justify-self-start pointer-events-auto bg-[#08060c]/92 border px-3 pt-2 pb-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.92)]"
-            style={{ borderColor: `${formColor}70` }}
-          >
-            <span className="absolute -left-px -top-px w-2.5 h-2.5 border-t border-l border-[#f0d28d]" />
-            <span className="absolute -right-px -top-px w-2.5 h-2.5 border-t border-r border-[#f0d28d]" />
-            <span className="absolute -left-px -bottom-px w-2.5 h-2.5 border-b border-l border-[#f0d28d]" />
-            <span className="absolute -right-px -bottom-px w-2.5 h-2.5 border-b border-r border-[#f0d28d]" />
-
-            <div className="h-[34px] flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[#c8a86b]/18">
-              <div className="flex flex-col leading-tight min-w-0">
-                <span className="text-[9px] font-mono tracking-[0.2em] uppercase text-[#9e968d]">
-                  Stance Arts · [R]
-                </span>
-                <div
-                  className="flex items-center gap-1.5 text-[11px] font-display font-medium tracking-[0.08em] uppercase"
-                  style={{ color: formColor }}
+            {/* 4 Active Stance Skills [1-4] */}
+            {activeSkills.map((sk) => {
+              const Icon = sk.icon;
+              return (
+                <button
+                  key={sk.key}
+                  onClick={sk.onClick}
+                  disabled={!sk.ready}
+                  title={`${sk.label} [${sk.key}]`}
+                  className="relative overflow-hidden w-9 h-10 flex flex-col items-center justify-center gap-0.5 bg-[#140e1a] border transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-default"
+                  style={{ borderColor: `${sk.color}88` }}
                 >
-                  <Zap className="w-3 h-3 shrink-0" />
-                  <span>{isSorrow ? 'Sorrow Form' : 'Ruin Form'}</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#ece6dc] shrink-0">
-                <span className="w-1.5 h-1.5 rotate-45 bg-[#c8a86b] border border-[#f5dfa3]" />
-                <span>{hud.sessionEssence.toLocaleString()}</span>
-                <span className="text-[8.5px] font-display tracking-[0.16em] text-[#9e968d]">
-                  ESS
-                </span>
-              </div>
-            </div>
+                  {sk.pct > 0 && (
+                    <span
+                      className="absolute inset-x-0 bottom-0 opacity-38"
+                      style={{ height: `${sk.pct}%`, backgroundColor: sk.color }}
+                    />
+                  )}
+                  <Icon className="relative w-4 h-4" style={{ color: sk.color }} />
+                  <span className="relative text-[7.5px] font-mono tabular-nums text-[#d8cfc2] leading-none">
+                    {sk.cd > 0 ? `${sk.cd.toFixed(0)}s` : sk.key}
+                  </span>
+                </button>
+              );
+            })}
 
-            <div className="grid grid-cols-6 gap-1.5">
-              {/* Switch Form Button [R] */}
-              <button
-                onClick={onSwitchForm}
-                title="Switch between Sorrow & Destruction Forms [R]"
-                className="h-[58px] flex flex-col items-center justify-center gap-1 px-1 bg-[#14101a] border hover:border-[#f0d28d] transition-colors cursor-pointer"
-                style={{ borderColor: `${formColor}90` }}
-              >
-                <Repeat className="w-3.5 h-3.5 shrink-0" style={{ color: formColor }} />
-                <span className="text-[9.5px] font-display leading-none text-[#ece6dc]">
-                  {isSorrow ? 'Sorrow' : 'Ruin'}
-                </span>
-                <span className="text-[8px] font-mono text-[#c8a86b] leading-none">R</span>
-              </button>
+            {/* Blood Flask [X] */}
+            <button
+              onClick={onFlask}
+              disabled={hud.flasks <= 0}
+              title={`Blood Flask (${hud.flasks}/${hud.maxFlasks}) [X]`}
+              className="relative w-9 h-10 flex flex-col items-center justify-center gap-0.5 bg-[#160d12] border border-[#c8382b]/65 hover:border-[#f06e58] disabled:opacity-45 transition-colors cursor-pointer"
+            >
+              <span className="absolute -top-1 -right-1 px-1 text-[7.5px] font-mono tabular-nums bg-[#09070c] border border-[#c8382b]/70 text-[#f5d5b8] leading-tight">
+                {hud.flasks}
+              </span>
+              <Droplets className="w-4 h-4 text-[#d84336]" />
+              <span className="text-[7.5px] font-mono text-[#a89f96] leading-none">X</span>
+            </button>
 
-              {/* Active Stance 4 Skills */}
-              {(isSorrow
-                ? [
-                    { key: '1', name: 'Drain', sub: 'HEAL', cd: hud.drainCooldown, pct: skill1CdPct, ready: sorrowSkill1Ready, color: '#b47bff', icon: Droplets, onClick: onSkill1 },
-                    { key: '2', name: 'Wailing', sub: 'PULL', cd: hud.skill2Cooldown, pct: skill2CdPct, ready: sorrowSkill2Ready, color: '#9c6bff', icon: Link2, onClick: onSkill2 },
-                    { key: '3', name: 'Frost', sub: 'SLOW', cd: hud.skill3Cooldown, pct: skill3CdPct, ready: sorrowSkill3Ready, color: '#7fd4ff', icon: Wind, onClick: onSkill3 },
-                    { key: '4', name: 'Veil', sub: hud.isStealthed ? 'HIDDEN' : 'STEALTH', cd: hud.skill4Cooldown, pct: skill4CdPct, ready: sorrowSkill4Ready, color: '#c4b0ff', icon: EyeOff, onClick: onSkill4 },
-                  ]
-                : [
-                    { key: '1', name: 'Lance', sub: `${ruinCost1}S`, cd: hud.drainCooldown, pct: skill1CdPct, ready: ruinSkill1Ready, color: '#e6294b', icon: Sword, onClick: onSkill1 },
-                    { key: '2', name: 'Shatter', sub: `${ruinCost2}S`, cd: hud.skill2Cooldown, pct: skill2CdPct, ready: ruinSkill2Ready, color: '#ff5d38', icon: Flame, onClick: onSkill2 },
-                    { key: '3', name: 'Meteor', sub: `${ruinCost3}S`, cd: hud.skill3Cooldown, pct: skill3CdPct, ready: ruinSkill3Ready, color: '#ff8833', icon: Zap, onClick: onSkill3 },
-                    { key: '4', name: 'Wrath', sub: `${ruinCost4}S`, cd: hud.skill4Cooldown, pct: skill4CdPct, ready: ruinSkill4Ready, color: '#f5be58', icon: Crown, onClick: onSkill4 },
-                  ]
-              ).map((sk) => {
-                const Icon = sk.icon;
-                return (
-                  <button
-                    key={sk.key}
-                    onClick={sk.onClick}
-                    disabled={!sk.ready}
-                    title={`${sk.name} — ${sk.sub} [${sk.key}]`}
-                    className="relative overflow-hidden h-[58px] flex flex-col items-center justify-center gap-0.5 px-1 bg-[#140e1a] border transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-default"
-                    style={{ borderColor: `${sk.color}88` }}
-                  >
-                    {sk.pct > 0 && (
-                      <span
-                        className="absolute inset-x-0 bottom-0 opacity-38"
-                        style={{ height: `${sk.pct}%`, backgroundColor: sk.color }}
-                      />
-                    )}
-                    <span className="absolute top-0.5 right-1 text-[8px] font-mono tabular-nums text-[#d8cfc2]/85">
-                      {sk.cd > 0 ? `${sk.cd.toFixed(0)}s` : sk.key}
-                    </span>
-                    <Icon className="relative w-3.5 h-3.5 shrink-0" style={{ color: sk.color }} />
-                    <span className="relative text-[9px] font-display text-[#f2ece1] leading-none truncate max-w-full">
-                      {sk.name}
-                    </span>
-                    <span className="relative text-[7.5px] font-mono tabular-nums text-[#a89f96] leading-none">
-                      {sk.sub}
-                    </span>
-                  </button>
-                );
-              })}
-
-              {/* Blood Flask [X] */}
-              <button
-                onClick={onFlask}
-                disabled={hud.flasks <= 0}
-                title="Blood Flask [X]"
-                className="h-[58px] flex flex-col items-center justify-center gap-1 px-1 bg-[#160d12] border border-[#c8382b]/60 hover:border-[#f06e58] disabled:opacity-45 transition-colors cursor-pointer"
-              >
-                <Droplets className="w-3.5 h-3.5 text-[#d84336] shrink-0" />
-                <span className="text-[9.5px] font-mono tabular-nums text-[#f2ece1] leading-none">
-                  {hud.flasks}/{hud.maxFlasks}
-                </span>
-                <span className="text-[8px] font-mono text-[#948a80] leading-none">X</span>
-              </button>
-            </div>
+            {/* Ranged Auto-Aim [N] & Target Cycle [TAB] icons */}
+            {hud.activeWeaponIsRanged && (
+              <>
+                <span className="w-px h-7 bg-[#c8a86b]/25 mx-0.5" />
+                <button
+                  onClick={onToggleAutoAim}
+                  title={`Ranged Auto-Aim: ${hud.autoAimEnabled ? 'ON' : 'OFF'} [N]`}
+                  className={`w-9 h-10 flex flex-col items-center justify-center gap-0.5 border cursor-pointer transition-colors ${
+                    hud.autoAimEnabled
+                      ? 'bg-[#112830] border-[#5ec2d4] text-[#c7f2fa]'
+                      : 'bg-[#16111a] border-white/20 text-[#9e968d] hover:border-[#c8a86b]/60'
+                  }`}
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                  <span className="text-[7.5px] font-mono leading-none">N</span>
+                </button>
+                <button
+                  onClick={onCycleTarget}
+                  title="Cycle Target [Tab]"
+                  className="w-9 h-10 flex flex-col items-center justify-center gap-0.5 border bg-[#1c1610] border-[#c8a86b]/45 text-[#f0d28d] hover:border-[#f0d28d] cursor-pointer transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span className="text-[7px] font-mono leading-none">TAB</span>
+                </button>
+              </>
+            )}
           </div>
-        </div>
-        )}
-
-        {/* Always-Visible Compact Movement & Utility Controls Strip (hidden inside Bastion) */}
-        {!hud.isFortress && (
-        <div className="hidden md:flex items-center justify-center gap-x-3 gap-y-0.5 px-4 py-0.5 bg-[#060508]/78 border border-white/8 text-[10px] font-mono tracking-wide text-[#a8a095]">
-          <span>
-            <strong className="text-[#d8bc82] font-normal">WASD</strong> Move
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">Space</strong> Jump / <strong className="text-[#d8bc82] font-normal">×2</strong> Fly
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">Look Down</strong> Dive
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">Z</strong> Roll
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">C</strong> Block
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">Shift</strong> Sprint
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">Cursor / Q,E</strong> Camera
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">V</strong> Execute / Rest / Relic
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">R</strong> Switch Form
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">1-4</strong> Skills
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">G</strong> Ultimate
-          </span>
-          {hud.activeWeaponIsRanged && (
-            <>
-              <span className="text-[#4f4944]">·</span>
-              <span>
-                <strong className="text-[#5ec2d4] font-normal">N</strong> Auto-Aim
-              </span>
-              <span className="text-[#4f4944]">·</span>
-              <span>
-                <strong className="text-[#5ec2d4] font-normal">Tab</strong> Target
-              </span>
-            </>
-          )}
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">Scroll</strong> Zoom / 1P
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">B</strong> Tactics
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">M</strong> Map
-          </span>
-          <span className="text-[#4f4944]">·</span>
-          <span>
-            <strong className="text-[#d8bc82] font-normal">Esc</strong> Court
-          </span>
-          {onEnterFortress && !hud.isFortress && (
-            <>
-              <span className="text-[#4f4944]">·</span>
-              <button
-                onClick={onEnterFortress}
-                className="pointer-events-auto text-[#c8a86b] hover:text-[#f0d28d] cursor-pointer"
-              >
-                Bastion
-              </button>
-            </>
-          )}
-        </div>
         )}
       </div>
     </div>

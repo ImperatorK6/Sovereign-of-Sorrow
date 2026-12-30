@@ -4,6 +4,67 @@ export interface StoneFloorTextureSet {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  normalMap?: THREE.CanvasTexture;
+}
+
+/**
+ * Generates a linear tangent-space normal map from a height/bump canvas using Sobel gradients.
+ */
+export function bumpCanvasToNormalTexture(
+  bumpCanvas: HTMLCanvasElement,
+  strength: number,
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number,
+): THREE.CanvasTexture {
+  const w = bumpCanvas.width;
+  const h = bumpCanvas.height;
+  const srcCtx = bumpCanvas.getContext('2d')!;
+  const srcData = srcCtx.getImageData(0, 0, w, h).data;
+
+  const nCanvas = document.createElement('canvas');
+  nCanvas.width = w;
+  nCanvas.height = h;
+  const nCtx = nCanvas.getContext('2d')!;
+  const out = nCtx.createImageData(w, h);
+  const dst = out.data;
+
+  const sample = (x: number, y: number): number => {
+    const sx = (x + w) % w;
+    const sy = (y + h) % h;
+    return srcData[(sy * w + sx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const i = (y * w + x) * 4;
+      dst[i] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
+      dst[i + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
+      dst[i + 2] = Math.round(((dz / len) * 0.5 + 0.5) * 255);
+      dst[i + 3] = 255;
+    }
+  }
+  nCtx.putImageData(out, 0, 0);
+
+  const tex = new THREE.CanvasTexture(nCanvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = maxAnisotropy;
+  return tex;
 }
 
 export function createStoneFloorTexture(
@@ -165,6 +226,7 @@ export function createStoneFloorTexture(
     map: configure(canvas, true),
     bumpMap: configure(bCanvas, false),
     roughnessMap: configure(rCanvas, false),
+    normalMap: bumpCanvasToNormalTexture(bCanvas, 2.6, 18, 18, maxAnisotropy),
   };
 }
 
@@ -784,6 +846,7 @@ function finalizePbrSet(
     map: cfg(albedo, true),
     bumpMap: cfg(bump, false),
     roughnessMap: cfg(rough, false),
+    normalMap: bumpCanvasToNormalTexture(bump, 2.2, repeatX, repeatY, maxAnisotropy),
   };
 }
 
@@ -1728,5 +1791,238 @@ export function createFurPeltTexture(maxAnisotropy: number): StoneFloorTextureSe
 
   return finalizePbrSet(c, b, r, 2, 1, maxAnisotropy);
 }
+
+/**
+ * Generates a baked radial ambient/warmth lightmap texture for arena & Bastion floors.
+ */
+export function createLightmapBakeTexture(): THREE.CanvasTexture {
+  const s = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const ctx = c.getContext('2d')!;
+
+  // Cool ambient bounce in corners / outer edges
+  ctx.fillStyle = '#484a5e';
+  ctx.fillRect(0, 0, s, s);
+
+  // Warm central hearth/oculus glow pool
+  const gCenter = ctx.createRadialGradient(s * 0.5, s * 0.5, s * 0.04, s * 0.5, s * 0.5, s * 0.48);
+  gCenter.addColorStop(0, '#fff2dc');
+  gCenter.addColorStop(0.32, '#c8b498');
+  gCenter.addColorStop(0.68, '#726c78');
+  gCenter.addColorStop(1, '#323244');
+  ctx.fillStyle = gCenter;
+  ctx.fillRect(0, 0, s, s);
+
+  // Secondary brazier/sconce light pools around cardinal perimeter
+  const poolCoords = [
+    [0.2, 0.2],
+    [0.8, 0.2],
+    [0.2, 0.8],
+    [0.8, 0.8],
+    [0.5, 0.16],
+    [0.5, 0.84],
+  ];
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [px, py] of poolCoords) {
+    const pg = ctx.createRadialGradient(s * px, s * py, 4, s * px, s * py, s * 0.18);
+    pg.addColorStop(0, 'rgba(255, 196, 118, 0.42)');
+    pg.addColorStop(0.5, 'rgba(180, 110, 68, 0.16)');
+    pg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = pg;
+    ctx.fillRect(0, 0, s, s);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Generates a 4x4 (16-frame) animated painterly flame sprite sheet for Sprite animation.
+ */
+export function createAnimatedFlameSpriteTexture(): THREE.CanvasTexture {
+  const cols = 4;
+  const rows = 4;
+  const cell = 128;
+  const w = cols * cell;
+  const h = rows * cell;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  for (let f = 0; f < cols * rows; f++) {
+    const col = f % cols;
+    const row = Math.floor(f / cols);
+    const ox = col * cell;
+    const oy = row * cell;
+    const phase = (f / (cols * rows)) * Math.PI * 2;
+    const cx = ox + cell * 0.5;
+    const baseY = oy + cell * 0.9;
+
+    // Outer ember halo
+    const halo = ctx.createRadialGradient(cx, baseY - 34, 4, cx, baseY - 38, 52);
+    halo.addColorStop(0, 'rgba(255, 165, 64, 0.55)');
+    halo.addColorStop(0.55, 'rgba(220, 68, 28, 0.22)');
+    halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, baseY - 38, 52, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Animated swirling flame tongues
+    for (let t = 0; t < 4; t++) {
+      const tp = phase + t * 1.55;
+      const sway = Math.sin(tp) * (10 + t * 3);
+      const height = 64 + Math.cos(tp * 1.3) * 14 - t * 6;
+      const width = 22 - t * 3.5;
+
+      const fg = ctx.createLinearGradient(cx, baseY, cx + sway, baseY - height);
+      if (t === 3) {
+        fg.addColorStop(0, 'rgba(255, 252, 224, 0.96)');
+        fg.addColorStop(0.5, 'rgba(255, 214, 108, 0.85)');
+        fg.addColorStop(1, 'rgba(255, 120, 32, 0)');
+      } else {
+        fg.addColorStop(0, 'rgba(255, 148, 38, 0.92)');
+        fg.addColorStop(0.45, 'rgba(232, 72, 24, 0.72)');
+        fg.addColorStop(1, 'rgba(110, 18, 12, 0)');
+      }
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.moveTo(cx - width, baseY);
+      ctx.quadraticCurveTo(cx - width * 0.9 + sway * 0.4, baseY - height * 0.55, cx + sway, baseY - height);
+      ctx.quadraticCurveTo(cx + width * 0.9 + sway * 0.4, baseY - height * 0.5, cx + width, baseY);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Floating sparks
+    for (let sp = 0; sp < 5; sp++) {
+      const sProg = ((f / 16) + sp * 0.21) % 1;
+      const sx = cx + Math.sin(phase * 2 + sp * 2.1) * (16 + sProg * 14);
+      const sy = baseY - 18 - sProg * 88;
+      const alpha = (1 - sProg) * 0.9;
+      ctx.fillStyle = `rgba(255, 232, 160, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.2 * (1 - sProg * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(1 / cols, 1 / rows);
+  return tex;
+}
+
+/**
+ * Generates an alpha-cutout Gothic fern/grass/ash-reed clump texture for InstancedMesh foliage.
+ */
+export function createFoliageAlphaCutoutTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, s, s);
+
+  const bladeCount = 15;
+  for (let i = 0; i < bladeCount; i++) {
+    const t = i / (bladeCount - 1) - 0.5;
+    const baseX = s * 0.5 + t * s * 0.44;
+    const h = s * (0.48 + (1 - Math.abs(t) * 1.4) * 0.36 + (Math.sin(i * 4.3) * 0.08));
+    const lean = t * s * 0.46 + Math.sin(i * 2.7) * 18;
+    const w = 10 + (1 - Math.abs(t)) * 12;
+
+    const grad = ctx.createLinearGradient(baseX, s, baseX + lean, s - h);
+    grad.addColorStop(0, '#2a332a');
+    grad.addColorStop(0.55, '#4e634c');
+    grad.addColorStop(1, '#849a74');
+    ctx.fillStyle = grad;
+
+    ctx.beginPath();
+    ctx.moveTo(baseX - w * 0.5, s);
+    ctx.quadraticCurveTo(baseX - w * 0.1 + lean * 0.45, s - h * 0.58, baseX + lean, s - h);
+    ctx.quadraticCurveTo(baseX + w * 0.4 + lean * 0.45, s - h * 0.52, baseX + w * 0.5, s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Central vein accent
+    ctx.strokeStyle = 'rgba(190, 210, 165, 0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(baseX, s - 2);
+    ctx.quadraticCurveTo(baseX + lean * 0.45, s - h * 0.55, baseX + lean * 0.9, s - h + 6);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/**
+ * Generates a tileable Gothic mountain & spire silhouette band with alpha for horizon parallax rings.
+ */
+export function createParallaxHorizonTexture(
+  ridgeColor: string,
+  spireTint: string,
+  maxAnisotropy: number,
+): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Back mountain ridge layer
+  ctx.fillStyle = ridgeColor;
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  for (let x = 0; x <= w; x += 8) {
+    const a = (x / w) * Math.PI * 2;
+    const ridge =
+      h * 0.52 +
+      Math.sin(a * 4) * 32 +
+      Math.sin(a * 9 + 1.2) * 20 +
+      Math.cos(a * 17 + 0.5) * 10;
+    ctx.lineTo(x, ridge);
+  }
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Gothic cathedral spires along the ridge silhouette
+  ctx.fillStyle = spireTint;
+  const spireCount = 14;
+  for (let i = 0; i < spireCount; i++) {
+    const sx = ((i + 0.5) / spireCount) * w + Math.sin(i * 3.1) * 18;
+    const sw = 10 + (i % 3) * 5;
+    const sh = 68 + ((i * 29) % 72);
+    ctx.fillRect(sx - sw * 0.5, h - sh, sw, sh);
+    ctx.beginPath();
+    ctx.moveTo(sx - sw * 0.65, h - sh);
+    ctx.lineTo(sx, h - sh - 38 - (i % 2) * 22);
+    ctx.lineTo(sx + sw * 0.65, h - sh);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(3, 1);
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 
 

@@ -3,6 +3,23 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import {
+  AnimatedSpriteFlame,
+  GothicColorGradeShader,
+  SkinnedCloakHandle,
+  VolumetricShaftHandle,
+  buildAnimatedFlameSprites,
+  buildBakedLightmapOverlay,
+  buildInstancedCutoutFoliage,
+  buildParallaxHorizonRing,
+  buildPlanarReflectionFloor,
+  buildSkinnedRoyalCloak,
+  buildVolumetricLightShafts,
+  getBiomeGradePreset,
+} from './graphics';
 import { DarkAudioEngine } from './audio';
 import {
   ARMY_TACTICS,
@@ -63,6 +80,7 @@ import {
   MinimapShrineDot,
   PlayerSave,
   RegionDef,
+  RegionId,
   WeaponDef,
   WeaponForm,
   WeaponId,
@@ -303,6 +321,8 @@ export class SovereignEngine {
   private renderer: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private bokehPass: BokehPass | null = null;
+  private colorGradePass: ShaderPass | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private isSoftwareGl: boolean;
@@ -311,6 +331,11 @@ export class SovereignEngine {
   private callbacks: EngineCallbacks;
 
   private arenaGroup: THREE.Group | null = null;
+  private gfxDecorGroup: THREE.Group | null = null;
+  private volumetricShafts: VolumetricShaftHandle | null = null;
+  private flameSprites: AnimatedSpriteFlame[] = [];
+  private parallaxRing: THREE.Mesh | null = null;
+  private royalCloak: SkinnedCloakHandle | null = null;
   private skyDome: THREE.Mesh | null = null;
   private brazierLights: THREE.PointLight[] = [];
   private flames: THREE.Mesh[] = [];
@@ -667,17 +692,26 @@ export class SovereignEngine {
     this.camera.add(this.fpWeaponGroup);
     this.rebuildFpWeapon(initialSave.weapon);
 
-    // Post-processing Bloom on GPU only — subtle glow on bright highlights/flames only
+    // Post-processing Stack on GPU only: Emissive Bloom + Depth of Field + Color Grading + OutputPass
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, w / 2), Math.max(1, h / 2)),
-        0.22,
-        0.18,
-        0.92,
+        0.28,
+        0.24,
+        0.86,
       );
       this.composer.addPass(this.bloomPass);
+      this.bokehPass = new BokehPass(this.scene, this.camera, {
+        focus: 10.0,
+        aperture: 0.00018,
+        maxblur: 0.0032,
+      });
+      this.composer.addPass(this.bokehPass);
+      this.colorGradePass = new ShaderPass(GothicColorGradeShader);
+      this.composer.addPass(this.colorGradePass);
+      this.composer.addPass(new OutputPass());
     }
 
     // Bright readable warm/cool 3-point lighting with crisp shadows and highlights
@@ -708,6 +742,9 @@ export class SovereignEngine {
 
     // Detailed Sovereign Rig + subtle aura lantern light for PBR armor & stone depth
     this.playerRig = buildSovereignRig(this.save.weapon, this.maxAnisotropy);
+    // Attach genuine GPU-skinned Skeletal Animation royal cloak
+    this.royalCloak = buildSkinnedRoyalCloak(0x23122b, 0xb47bff);
+    this.playerRig.bodyPivot.add(this.royalCloak.mesh);
     this.playerLight = new THREE.PointLight(0xb47bff, 2.6, 13, 1.9);
     this.playerLight.position.set(0, 2.2, 0.9);
     this.playerRig.root.add(this.playerLight);
@@ -942,6 +979,7 @@ export class SovereignEngine {
     this.audio.setRegion(this.region.id);
     this.scene.add(this.arenaGroup);
     this.collectRoomRoofs(this.arenaGroup);
+    this.attachZoneGraphicsEnhancements(this.region.id, zone.halfWidth, zone.kind === 'sanctum');
 
     // Mount unique climbable buildings, interactive traps, and loot chests for this room
     const buildings = this.layout.buildingsByZone[zone.id] ?? [];
@@ -1658,6 +1696,7 @@ export class SovereignEngine {
     this.rimLight.intensity = 0.62;
     this.scene.add(this.arenaGroup);
     this.collectRoomRoofs(this.arenaGroup);
+    this.attachZoneGraphicsEnhancements('fortress', 38, false);
 
     this.currentZoneId = 'fortress';
     if (!forceResetPos && this.savedFortressState) {
@@ -5728,9 +5767,45 @@ export class SovereignEngine {
       dv.light.intensity = (dv.door.isBossGate || isSealedNorth ? 4.2 : 3.2) + pulse * 1.6;
     }
 
-    // Center atmospheric sky/ash/embers around the player inside the active zone
+    // Center atmospheric sky/parallax ring around the player & animate sprite flames/shafts/cloak
     if (this.skyDome) {
       this.skyDome.position.set(this.playerPos.x, 0, this.playerPos.z);
+    }
+    if (this.parallaxRing) {
+      this.parallaxRing.position.set(this.playerPos.x, 14, this.playerPos.z);
+      // Subtle horizon parallax drift opposite camera yaw
+      this.parallaxRing.rotation.y = this.camYaw * 0.14;
+    }
+    if (this.volumetricShafts) {
+      for (const m of this.volumetricShafts.materials) {
+        m.uniforms.uTime.value = this.elapsed;
+      }
+    }
+    if (this.flameSprites.length > 0) {
+      for (const fs of this.flameSprites) {
+        const frame = Math.floor((this.elapsed * fs.speed + fs.phase) % 16);
+        const col = frame % 4;
+        const row = Math.floor(frame / 4);
+        fs.tex.offset.set(col / 4, 1 - (row + 1) / 4);
+      }
+    }
+    if (this.royalCloak) {
+      const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      const speedWave = Math.min(1, horizSpeed / 9.5);
+      for (let b = 1; b < this.royalCloak.bones.length; b++) {
+        const bone = this.royalCloak.bones[b];
+        const amp = 0.08 + speedWave * 0.16 + b * 0.015;
+        bone.rotation.x =
+          0.06 + speedWave * 0.22 + Math.sin(this.elapsed * (3.2 + speedWave * 5.0) - b * 0.72) * amp;
+        bone.rotation.z = Math.cos(this.elapsed * 2.1 - b * 0.55) * (0.04 + speedWave * 0.05);
+      }
+    }
+    if (this.bokehPass && !this.isSoftwareGl) {
+      const targetFocus = THREE.MathUtils.clamp(this.camDist + 1.4, 2.5, 42.0);
+      const uniforms = this.bokehPass.uniforms as Record<string, { value: number }>;
+      if (uniforms.focus) {
+        uniforms.focus.value = THREE.MathUtils.damp(uniforms.focus.value, targetFocus, 5.0, dt);
+      }
     }
     if (this.ashPoints) {
       this.ashPoints.position.set(this.playerPos.x, 0, this.playerPos.z);
@@ -9851,6 +9926,80 @@ export class SovereignEngine {
     if (this.composer) this.composer.setSize(w, h);
     if (this.bloomPass) this.bloomPass.resolution.set(Math.max(1, w / 2), Math.max(1, h / 2));
   };
+
+  private attachZoneGraphicsEnhancements(
+    biomeId: RegionId | 'fortress',
+    arenaRadius: number,
+    isSanctum: boolean,
+  ): void {
+    if (this.gfxDecorGroup) {
+      this.scene.remove(this.gfxDecorGroup);
+      this.gfxDecorGroup = null;
+    }
+    this.volumetricShafts = null;
+    this.flameSprites = [];
+    this.parallaxRing = null;
+
+    const grp = new THREE.Group();
+    grp.name = 'zone_graphics_enhancements';
+    const preset = getBiomeGradePreset(biomeId);
+
+    // Update Color Grading ShaderPass uniforms for biome identity
+    if (this.colorGradePass) {
+      const u = this.colorGradePass.uniforms;
+      (u.uTint.value as THREE.Vector3).set(...preset.tint);
+      (u.uShadowTint.value as THREE.Vector3).set(...preset.shadow);
+      (u.uHighlightTint.value as THREE.Vector3).set(...preset.highlight);
+    }
+
+    // 1. Baked radial lightmap overlay (via uv2)
+    grp.add(buildBakedLightmapOverlay(Math.max(18, arenaRadius * 0.92), 0.032));
+
+    // 2. Parallax horizon silhouette ring inside sky dome
+    this.parallaxRing = buildParallaxHorizonRing(biomeId, this.maxAnisotropy, 128);
+    grp.add(this.parallaxRing);
+
+    // 3. Procedural InstancedMesh alpha-cutout foliage tufts
+    if (biomeId !== 'fortress') {
+      grp.add(buildInstancedCutoutFoliage(biomeId, this.maxAnisotropy, Math.max(16, arenaRadius * 0.85), 32));
+    }
+
+    // 4. Volumetric light shafts (additive GLSL ray cones)
+    const shaftPositions = isSanctum
+      ? [
+          { x: 0, y: 12, z: 0, radiusTop: 3.2, radiusBot: 9.5, height: 26 },
+          { x: -12, y: 11, z: -10, radiusTop: 2.0, radiusBot: 6.2, height: 22, rotZ: 0.16 },
+          { x: 12, y: 11, z: -10, radiusTop: 2.0, radiusBot: 6.2, height: 22, rotZ: -0.16 },
+        ]
+      : [
+          { x: 0, y: 11, z: -18, radiusTop: 2.6, radiusBot: 7.4, height: 24, rotX: 0.12 },
+          { x: -16, y: 11, z: 2, radiusTop: 1.8, radiusBot: 5.5, height: 22, rotZ: 0.18 },
+          { x: 16, y: 11, z: 2, radiusTop: 1.8, radiusBot: 5.5, height: 22, rotZ: -0.18 },
+        ];
+    this.volumetricShafts = buildVolumetricLightShafts(preset.shaftColor, shaftPositions);
+    grp.add(this.volumetricShafts.group);
+
+    // 5. Animated 4x4 flame sprite-sheet billboards over braziers/torches
+    if (this.flames.length > 0) {
+      this.arenaGroup?.updateMatrixWorld(true);
+      this.flameSprites = buildAnimatedFlameSprites(this.flames, 14);
+      for (const fs of this.flameSprites) {
+        grp.add(fs.sprite);
+      }
+    }
+
+    // 6. Real-time hardware-GPU planar reflection mirror on wet/marble/gilded floors
+    if (!this.isSoftwareGl) {
+      const span = Math.min(48, Math.max(24, arenaRadius * 1.1));
+      const refl = buildPlanarReflectionFloor(biomeId, span, span, 0.014);
+      if (refl) {
+        grp.add(refl);
+      }
+    }
+
+    this.gfxDecorGroup = grp;
+    this.scene.add(grp);
+  }
 
   private bindEvents(): void {
     window.addEventListener('keydown', this.onKeyDown);

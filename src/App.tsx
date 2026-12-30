@@ -12,6 +12,7 @@ import {
   ENDINGS,
   evaluateRecommendedEnding,
   getRegionById,
+  getWeaponById,
   loadSave,
   persistSave,
   REGIONS,
@@ -798,21 +799,125 @@ export default function App() {
         />
       )}
 
-      {/* PAUSE OVERLAY — low-opacity live canvas with ONLY Return button */}
-      {mode === 'paused' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#06050c]/42 pointer-events-auto">
-          <button
-            onClick={() => {
-              engineRef.current?.playPauseSfx(false);
-              engineRef.current?.setMode('playing');
-              setMode('playing');
-            }}
-            className="px-14 py-4 font-display text-lg font-semibold tracking-[0.26em] uppercase bg-[#0e0b16]/88 text-[#f2e7cf] border border-[#c8a86b]/75 hover:border-[#f5d58c] hover:bg-[#1a1428] shadow-[0_14px_44px_rgba(0,0,0,0.85)] transition-colors cursor-pointer"
-          >
-            Return
-          </button>
-        </div>
-      )}
+      {/* PAUSE OVERLAY — low-opacity live canvas with Return button and Skills & Abilities guide */}
+      {mode === 'paused' && (() => {
+        const equippedWeapon = getWeaponById(save.weapon);
+        const sorrowArts = [
+          { key: '1', name: 'Soul Drain', desc: 'Siphons spirit from nearby enemies to restore vitality and build Sorrow.' },
+          { key: '2', name: 'Wailing Pull', desc: 'Lashes enemies inward with violet chains, staggering and grouping them for cleaves.' },
+          { key: '3', name: 'Frost Veil', desc: 'Unleashes a chilling shroud that slows enemy movement and attack tempo.' },
+          { key: '4', name: 'Shadow Veil', desc: 'Cloaks His Majesty in darkness. Still vulnerable to damage; enables an instant execution with [LMB] or [V] (100% HP on foes, 20% on bosses), then reveals.' },
+        ];
+        const ruinArts = [
+          { key: '1', name: 'Ruin Lance', desc: 'Hurls a piercing crimson spear of destruction downrange (18 Sorrow).' },
+          { key: '2', name: 'Shatter Slam', desc: 'Slams the ground to erupt a shockwave that breaks enemy poise and guard (16 Sorrow).' },
+          { key: '3', name: 'Meteor Fall', desc: 'Calls down blazing ruin strikes upon the target area for heavy burst damage (22 Sorrow).' },
+          { key: '4', name: 'Crown of Wrath', desc: 'Ignites a sovereign aura that amplifies attack ferocity and strikes surrounding foes (28 Sorrow).' },
+        ];
+        const coreControls = [
+          { key: 'LMB', label: equippedWeapon.isRanged ? 'Shoot' : 'Slash', desc: 'Primary weapon attack combo.' },
+          { key: 'RMB', label: equippedWeapon.rmbName || 'Weapon Art', desc: equippedWeapon.rmbDescription || 'Unique signature strike.' },
+          { key: 'C', label: 'Block / Parry', desc: 'Mitigate strikes; timed guard triggers a golden parry.' },
+          { key: 'Space', label: 'Jump / ×2 Fly', desc: 'Leap, double-tap to soar; look down to dive.' },
+          { key: 'Z', label: 'Dodge Roll', desc: 'Quick evasive tumble with brief invulnerability.' },
+          { key: 'Shift', label: 'Sprint', desc: 'Consume stamina to rush across the battlefield.' },
+          { key: 'R', label: 'Switch Form', desc: 'Toggle between Sorrow and Ruin stances.' },
+          { key: 'G', label: 'Mourning Apocalypse', desc: 'At 75% Sorrow, ascend into supreme destruction form.' },
+          { key: 'V', label: 'Execute / Interact', desc: 'Execute staggered/stealthed foes (bosses at ≤20% HP), rest, or sit.' },
+          { key: 'X', label: 'Blood Flask', desc: 'Restore health from your remaining blood charges.' },
+          { key: 'B', label: 'Ash Guard Tactic', desc: 'Cycle battlefield doctrine for allied vanguard units.' },
+          { key: 'M', label: 'Map & Vanguard', desc: 'Open realm map, Ash Guard doctrine, and unit health bars.' },
+        ];
+        return (
+          <div className="fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6 bg-[#06050c]/48 pointer-events-auto overflow-y-auto">
+            <div className="w-full max-w-4xl flex flex-col items-center gap-4 my-auto">
+              <button
+                onClick={() => {
+                  engineRef.current?.playPauseSfx(false);
+                  engineRef.current?.setMode('playing');
+                  setMode('playing');
+                }}
+                className="px-14 py-3.5 font-display text-lg font-semibold tracking-[0.26em] uppercase bg-[#0e0b16]/92 text-[#f2e7cf] border border-[#c8a86b]/80 hover:border-[#f5d58c] hover:bg-[#1a1428] shadow-[0_14px_44px_rgba(0,0,0,0.85)] transition-colors cursor-pointer"
+              >
+                Return
+              </button>
+
+              <div className="w-full bg-[#09070e]/92 border border-[#c8a86b]/45 shadow-[0_18px_52px_rgba(0,0,0,0.9)] p-4 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 border-b border-[#c8a86b]/22">
+                  <h2 className="font-display text-base sm:text-lg font-semibold tracking-[0.2em] uppercase text-[#f0d28d]">
+                    Skills &amp; Abilities
+                  </h2>
+                  <span className="text-[11px] font-mono text-[#c8beb0]">
+                    Equipped: <strong className="text-[#f2e7cf] font-normal">{equippedWeapon.name}</strong>
+                    {equippedWeapon.rmbName ? ` · ${equippedWeapon.rmbName}` : ''}
+                  </span>
+                </div>
+
+                {/* Sorrow & Ruin Stance Arts */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <div className="text-[10.5px] font-display tracking-[0.2em] uppercase text-[#b47bff]">
+                      Sorrow Form Arts [R]
+                    </div>
+                    <div className="space-y-1.5">
+                      {sorrowArts.map((a) => (
+                        <div key={`sorrow-${a.key}`} className="bg-[#120d1a]/90 border border-[#b47bff]/28 px-3 py-2">
+                          <div className="flex items-center gap-2 text-xs font-display text-[#f2ece1]">
+                            <span className="px-1.5 py-0.5 text-[9.5px] font-mono bg-[#1f1630] border border-[#b47bff]/55 text-[#dfd0ff]">
+                              {a.key}
+                            </span>
+                            <span>{a.name}</span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-[#c2b8aa]">{a.desc}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-[10.5px] font-display tracking-[0.2em] uppercase text-[#e6485e]">
+                      Ruin Form Arts [R]
+                    </div>
+                    <div className="space-y-1.5">
+                      {ruinArts.map((a) => (
+                        <div key={`ruin-${a.key}`} className="bg-[#160d12]/90 border border-[#e6294b]/28 px-3 py-2">
+                          <div className="flex items-center gap-2 text-xs font-display text-[#f2ece1]">
+                            <span className="px-1.5 py-0.5 text-[9.5px] font-mono bg-[#291018] border border-[#e6294b]/55 text-[#ffd1d8]">
+                              {a.key}
+                            </span>
+                            <span>{a.name}</span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-[#c2b8aa]">{a.desc}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Core Combat & Controls */}
+                <div className="pt-2 border-t border-[#c8a86b]/20 space-y-2">
+                  <div className="text-[10.5px] font-display tracking-[0.2em] uppercase text-[#c8a86b]">
+                    Combat &amp; Movement
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                    {coreControls.map((c) => (
+                      <div key={c.key} className="bg-[#0f0c16]/90 border border-white/10 px-2.5 py-1.5">
+                        <div className="flex items-center gap-2 text-[11px] font-display text-[#f2ece1]">
+                          <span className="px-1.5 py-px text-[9px] font-mono bg-[#1a1522] border border-[#c8a86b]/45 text-[#f0d28d]">
+                            {c.key}
+                          </span>
+                          <span className="truncate">{c.label}</span>
+                        </div>
+                        <p className="mt-0.5 text-[10px] leading-snug text-[#b5aba0]">{c.desc}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ROYAL COURT OVERLAY */}
       {mode === 'court' && (
