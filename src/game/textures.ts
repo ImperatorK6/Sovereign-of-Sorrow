@@ -388,14 +388,23 @@ export function createMistTexture(): THREE.CanvasTexture {
 export function createForgedMetalTexture(maxAnisotropy: number): {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
 } {
-  const size = 256;
+  const size = 512;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#25222b';
   ctx.fillRect(0, 0, size, size);
+
+  const b = document.createElement('canvas');
+  b.width = size;
+  b.height = size;
+  const bCtx = b.getContext('2d')!;
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
 
   const r = document.createElement('canvas');
   r.width = size;
@@ -405,40 +414,62 @@ export function createForgedMetalTexture(maxAnisotropy: number): {
   rCtx.fillRect(0, 0, size, size);
 
   // Folded Damascus steel ripples & hammer-peen patina
-  for (let i = 0; i < 42; i++) {
-    const y = (i / 42) * size;
-    ctx.strokeStyle = i % 2 === 0 ? 'rgba(195,190,210,0.05)' : 'rgba(10,8,14,0.16)';
-    ctx.lineWidth = 1.6;
+  for (let i = 0; i < 64; i++) {
+    const y = (i / 64) * size;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(205,200,224,0.065)' : 'rgba(10,8,14,0.2)';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.moveTo(0, y);
-    ctx.bezierCurveTo(size * 0.33, y + Math.sin(i) * 9, size * 0.66, y - Math.cos(i) * 9, size, y);
+    ctx.bezierCurveTo(size * 0.33, y + Math.sin(i * 0.8) * 16, size * 0.66, y - Math.cos(i * 0.9) * 16, size, y);
     ctx.stroke();
+
+    bCtx.strokeStyle = i % 2 === 0 ? 'rgba(210,210,210,0.12)' : 'rgba(48,48,48,0.14)';
+    bCtx.lineWidth = 2.2;
+    bCtx.beginPath();
+    bCtx.moveTo(0, y);
+    bCtx.bezierCurveTo(size * 0.33, y + Math.sin(i * 0.8) * 16, size * 0.66, y - Math.cos(i * 0.9) * 16, size, y);
+    bCtx.stroke();
   }
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 340; i++) {
     const hx = Math.random() * size;
     const hy = Math.random() * size;
-    const hr = 2 + Math.random() * 5;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(210,205,222,0.045)' : 'rgba(6,5,10,0.12)';
+    const hr = 3 + Math.random() * 10;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(220,215,235,0.045)' : 'rgba(6,5,10,0.12)';
     ctx.beginPath();
     ctx.arc(hx, hy, hr, 0, Math.PI * 2);
     ctx.fill();
+
+    const grad = bCtx.createRadialGradient(hx, hy, 0, hx, hy, hr);
+    grad.addColorStop(0, i % 2 === 0 ? 'rgba(185,185,185,0.14)' : 'rgba(60,60,60,0.16)');
+    grad.addColorStop(1, 'rgba(128,128,128,0)');
+    bCtx.fillStyle = grad;
+    bCtx.beginPath();
+    bCtx.arc(hx, hy, hr, 0, Math.PI * 2);
+    bCtx.fill();
   }
 
-  // Brushed scratches & battle wear
-  for (let i = 0; i < 820; i++) {
+  // Brushed anisotropic micro-grain & battle edge scratches
+  for (let i = 0; i < 1200; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const len = 8 + Math.random() * 38;
-    const ang = (Math.random() - 0.5) * 0.6;
-    ctx.strokeStyle =
-      Math.random() > 0.62 ? 'rgba(205,200,218,0.11)' : 'rgba(8,6,10,0.22)';
-    ctx.lineWidth = Math.random() > 0.85 ? 1.6 : 0.75;
+    const len = 10 + Math.random() * 58;
+    const ang = (Math.random() - 0.5) * 0.55;
+    const bright = Math.random() > 0.6;
+    ctx.strokeStyle = bright ? 'rgba(220,215,236,0.12)' : 'rgba(8,6,10,0.22)';
+    ctx.lineWidth = Math.random() > 0.88 ? 1.6 : 0.7;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
     ctx.stroke();
 
-    rCtx.strokeStyle = Math.random() > 0.48 ? 'rgba(215,215,215,0.18)' : 'rgba(32,32,32,0.24)';
+    bCtx.strokeStyle = bright ? 'rgba(170,170,170,0.14)' : 'rgba(32,32,32,0.22)';
+    bCtx.lineWidth = Math.random() > 0.88 ? 1.8 : 0.8;
+    bCtx.beginPath();
+    bCtx.moveTo(x, y);
+    bCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    bCtx.stroke();
+
+    rCtx.strokeStyle = bright ? 'rgba(218,218,218,0.18)' : 'rgba(28,28,28,0.28)';
     rCtx.beginPath();
     rCtx.moveTo(x, y);
     rCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
@@ -454,7 +485,13 @@ export function createForgedMetalTexture(maxAnisotropy: number): {
   roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
   roughnessMap.anisotropy = maxAnisotropy;
 
-  return { map, roughnessMap };
+  const bumpMap = new THREE.CanvasTexture(b);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = maxAnisotropy;
+
+  const normalMap = bumpCanvasToNormalTexture(b, 2.0, 1, 1, maxAnisotropy);
+
+  return { map, roughnessMap, bumpMap, normalMap };
 }
 
 export function createBloodDecalTexture(): THREE.CanvasTexture {
@@ -1358,24 +1395,31 @@ export function createSkinFaceTexture(
   browHex: string,
   maxAnisotropy: number,
   options?: { stubble?: boolean; scar?: boolean; weathered?: boolean },
-): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
   const s = 512;
   const c = document.createElement('canvas'); c.width = c.height = s;
+  const b = document.createElement('canvas'); b.width = b.height = s;
   const r = document.createElement('canvas'); r.width = r.height = s;
   const ctx = c.getContext('2d')!;
+  const bCtx = b.getContext('2d')!;
   const rCtx = r.getContext('2d')!;
 
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, s, s);
   rCtx.fillStyle = options?.weathered ? '#b8b8b8' : '#8f8f8f';
   rCtx.fillRect(0, 0, s, s);
 
-  // Subtle organic skin pores & tonal variation
-  for (let i = 0; i < 650; i++) {
+  // Subtle organic skin pores & tonal variation (+ bump micro-pores for normalMap)
+  for (let i = 0; i < 1400; i++) {
     const px = Math.random() * s;
     const py = Math.random() * s;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,245,250,0.035)' : 'rgba(60,35,48,0.04)';
-    ctx.fillRect(px, py, 2 + Math.random() * 4, 2 + Math.random() * 4);
+    const pr = 1 + Math.random() * 2.5;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,245,250,0.032)' : 'rgba(60,35,48,0.038)';
+    ctx.fillRect(px, py, pr, pr);
+    bCtx.fillStyle = i % 2 === 0 ? 'rgba(155,155,155,0.2)' : 'rgba(102,102,102,0.22)';
+    bCtx.fillRect(px, py, pr, pr);
   }
 
   // Face center UV on SphereGeometry faces +X/-Z; we orient face UV cleanly at u=0.5, v=0.5
@@ -1484,7 +1528,8 @@ export function createSkinFaceTexture(
   map.anisotropy = maxAnisotropy;
   const roughnessMap = new THREE.CanvasTexture(r);
   roughnessMap.anisotropy = maxAnisotropy;
-  return { map, roughnessMap };
+  const normalMap = bumpCanvasToNormalTexture(b, 1.35, 1, 1, maxAnisotropy);
+  return { map, roughnessMap, normalMap };
 }
 
 export function createHairStrandTexture(
@@ -1584,18 +1629,38 @@ export function createEngravedArmorTexture(
     bCtx.beginPath(); bCtx.moveTo(sx, sy); bCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len); bCtx.stroke();
   }
 
-  // Embossed gothic plate seams & ornamental filigree scrolls
-  ctx.strokeStyle = trimHex;
+  // Embossed gothic plate seams, crevice AO shadowing & ornamental filigree scrolls
   ctx.lineWidth = 4.5;
-  ctx.globalAlpha = 0.44;
   for (let row = 0; row < 4; row++) {
     const y = (row + 0.5) * (s / 4);
+    // Dark recessed crease AO shadow beside seam
+    ctx.strokeStyle = 'rgba(0,0,0,0.52)';
+    ctx.lineWidth = 9;
+    ctx.globalAlpha = 0.6;
+    ctx.beginPath(); ctx.moveTo(0, y + 2); ctx.lineTo(s, y + 2); ctx.stroke();
+
+    ctx.strokeStyle = trimHex;
+    ctx.lineWidth = 4.0;
+    ctx.globalAlpha = 0.58;
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
-    bCtx.strokeStyle = '#e6e6e6'; bCtx.lineWidth = 5.5;
+    bCtx.strokeStyle = '#383838'; bCtx.lineWidth = 9;
+    bCtx.beginPath(); bCtx.moveTo(0, y + 2); bCtx.lineTo(s, y + 2); bCtx.stroke();
+    bCtx.strokeStyle = '#f2f2f2'; bCtx.lineWidth = 4.5;
     bCtx.beginPath(); bCtx.moveTo(0, y); bCtx.lineTo(s, y); bCtx.stroke();
+    rCtx.strokeStyle = '#242424'; rCtx.lineWidth = 4.5;
+    rCtx.beginPath(); rCtx.moveTo(0, y); rCtx.lineTo(s, y); rCtx.stroke();
+
     for (let col = 0; col < 4; col++) {
       const x = (col + 0.5) * (s / 4);
-      // Pointed gothic filigree diamond emblem + inner quatrefoil
+      // Pointed gothic filigree diamond emblem + inner quatrefoil & acanthus curls
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 34);
+      ctx.quadraticCurveTo(x + 28, y, x, y + 34);
+      ctx.quadraticCurveTo(x - 28, y, x, y - 34);
+      ctx.stroke();
+
+      ctx.strokeStyle = trimHex; ctx.lineWidth = 2.8;
       ctx.beginPath();
       ctx.moveTo(x, y - 34);
       ctx.quadraticCurveTo(x + 28, y, x, y + 34);
@@ -1604,18 +1669,40 @@ export function createEngravedArmorTexture(
       ctx.beginPath();
       ctx.arc(x, y, 8.5, 0, Math.PI * 2);
       ctx.stroke();
-      bCtx.strokeStyle = '#f5f5f5'; bCtx.lineWidth = 3.2;
+      // Diagonal inner tracery cross-ribs
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x - 16, y); ctx.lineTo(x + 16, y);
+      ctx.moveTo(x, y - 20); ctx.lineTo(x, y + 20);
+      ctx.stroke();
+
+      bCtx.strokeStyle = '#f8f8f8'; bCtx.lineWidth = 3.6;
       bCtx.beginPath();
       bCtx.moveTo(x, y - 34);
       bCtx.quadraticCurveTo(x + 28, y, x, y + 34);
       bCtx.quadraticCurveTo(x - 28, y, x, y - 34);
       bCtx.stroke();
-      // Forged iron rivets
+      bCtx.beginPath();
+      bCtx.arc(x, y, 8.5, 0, Math.PI * 2);
+      bCtx.stroke();
+
+      rCtx.strokeStyle = '#202020'; rCtx.lineWidth = 3.0;
+      rCtx.beginPath();
+      rCtx.moveTo(x, y - 34);
+      rCtx.quadraticCurveTo(x + 28, y, x, y + 34);
+      rCtx.quadraticCurveTo(x - 28, y, x, y - 34);
+      rCtx.stroke();
+
+      // Forged iron rivets with AO halo
       [x - 42, x + 42].forEach((rx) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.beginPath(); ctx.arc(rx, y + 10, 6.8, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = trimHex;
-        ctx.beginPath(); ctx.arc(rx, y + 10, 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(rx, y + 10, 4.4, 0, Math.PI * 2); ctx.fill();
         bCtx.fillStyle = '#ffffff';
         bCtx.beginPath(); bCtx.arc(rx, y + 10, 4.8, 0, Math.PI * 2); bCtx.fill();
+        rCtx.fillStyle = '#181818';
+        rCtx.beginPath(); rCtx.arc(rx, y + 10, 4.4, 0, Math.PI * 2); rCtx.fill();
       });
     }
   }

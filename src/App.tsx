@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, Box } from 'lucide-react';
+import { AssetInspectorModal } from './components/AssetInspectorModal';
 import { ChronicleModal } from './components/ChronicleModal';
 import { CombatHud } from './components/CombatHud';
 import { DialogueOverlay } from './components/DialogueOverlay';
@@ -158,6 +159,7 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [lastResult, setLastResult] = useState<BattleResult | null>(null);
   const [selectedEnding, setSelectedEnding] = useState<EndingId>('absolute_sovereign');
+  const [studioOpen, setStudioOpen] = useState(false);
   const [battleInProgress, setBattleInProgress] = useState(false);
   const [courtSection, setCourtSection] = useState<
     'all' | 'war_table' | 'throne_room' | 'armory' | 'library'
@@ -726,12 +728,19 @@ export default function App() {
                 “They mistook his silence for weakness. They will remember it as the silence before
                 extinction.”
               </p>
-              <div className="pt-4">
+              <div className="pt-4 flex flex-wrap items-center gap-3">
                 <button
                   onClick={handleLoginPlay}
                   className="px-12 py-4 text-base font-display font-semibold tracking-[0.22em] uppercase bg-[#c8382b] text-[#f5efe6] hover:bg-[#da4839] border border-[#f5be58]/35 transition-colors cursor-pointer"
                 >
                   PLAY
+                </button>
+                <button
+                  onClick={() => setStudioOpen(true)}
+                  className="flex items-center gap-2 px-6 py-4 text-sm font-display tracking-[0.18em] uppercase bg-[#0e0b16]/90 text-[#f0d28d] border border-[#c8a86b]/55 hover:border-[#f5d58c] hover:bg-[#1a1428] transition-colors cursor-pointer"
+                >
+                  <Box className="w-4 h-4" />
+                  Inspect 3D Model
                 </button>
               </div>
             </div>
@@ -831,16 +840,25 @@ export default function App() {
         return (
           <div className="fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6 bg-[#06050c]/48 pointer-events-auto overflow-y-auto">
             <div className="w-full max-w-4xl flex flex-col items-center gap-4 my-auto">
-              <button
-                onClick={() => {
-                  engineRef.current?.playPauseSfx(false);
-                  engineRef.current?.setMode('playing');
-                  setMode('playing');
-                }}
-                className="px-14 py-3.5 font-display text-lg font-semibold tracking-[0.26em] uppercase bg-[#0e0b16]/92 text-[#f2e7cf] border border-[#c8a86b]/80 hover:border-[#f5d58c] hover:bg-[#1a1428] shadow-[0_14px_44px_rgba(0,0,0,0.85)] transition-colors cursor-pointer"
-              >
-                Return
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  onClick={() => {
+                    engineRef.current?.playPauseSfx(false);
+                    engineRef.current?.setMode('playing');
+                    setMode('playing');
+                  }}
+                  className="px-14 py-3.5 font-display text-lg font-semibold tracking-[0.26em] uppercase bg-[#0e0b16]/92 text-[#f2e7cf] border border-[#c8a86b]/80 hover:border-[#f5d58c] hover:bg-[#1a1428] shadow-[0_14px_44px_rgba(0,0,0,0.85)] transition-colors cursor-pointer"
+                >
+                  Return
+                </button>
+                <button
+                  onClick={() => setStudioOpen(true)}
+                  className="flex items-center gap-2 px-6 py-3.5 font-display text-sm font-semibold tracking-[0.18em] uppercase bg-[#0e0b16]/92 text-[#f0d28d] border border-[#c8a86b]/55 hover:border-[#f5d58c] hover:bg-[#1a1428] shadow-[0_14px_44px_rgba(0,0,0,0.85)] transition-colors cursor-pointer"
+                >
+                  <Box className="w-4 h-4" />
+                  Inspect 3D Model
+                </button>
+              </div>
 
               <div className="w-full bg-[#09070e]/92 border border-[#c8a86b]/45 shadow-[0_18px_52px_rgba(0,0,0,0.9)] p-4 sm:p-6 space-y-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 border-b border-[#c8a86b]/22">
@@ -1158,6 +1176,14 @@ export default function App() {
 
       {/* CHRONICLE & LORE MODAL */}
       {chronicleOpen && <ChronicleModal save={save} onClose={closeChronicle} />}
+
+      {/* 3D ASSET TURNTABLE STUDIO (Front / Side / Rear / 3/4 / Close-Up) */}
+      {studioOpen && (
+        <AssetInspectorModal
+          initialWeapon={save.weapon}
+          onClose={() => setStudioOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -42,24 +42,47 @@ import {
 import {
   buildAnatomicalLimbGeo,
   buildAnatomicalTorsoGeo,
+  buildSculptedArmorCollar,
+  buildSculptedArmorSkirtGeo,
+  buildSculptedBannerClothGeo,
+  buildSculptedBarrelGeo,
+  buildSculptedBeastHeadGeo,
+  buildSculptedBeastJawGeo,
+  buildSculptedBezelGem,
+  buildSculptedBoulderGeo,
+  buildSculptedBrazier,
+  buildSculptedChest,
   buildSculptedCloakGeo,
+  buildSculptedContinuousMantleGeo,
   buildSculptedCouter,
   buildSculptedCrossguard,
+  buildSculptedCrown,
+  buildSculptedCuirassLayers,
   buildSculptedEarGeo,
   buildSculptedFlagGeo,
   buildSculptedGauntlet,
+  buildSculptedGorget,
+  buildSculptedGriefbringer,
+  buildSculptedHairLockGeo,
   buildSculptedHalberdAxeGeo,
   buildSculptedHeadGeo,
   buildSculptedHeaterShield,
   buildSculptedHelmGeo,
   buildSculptedHornMesh,
+  buildSculptedInquisitorHat,
+  buildSculptedKettleHelmGeo,
+  buildSculptedMitreHelmGeo,
+  buildSculptedPadlock,
   buildSculptedPauldron,
+  buildSculptedPlanter,
   buildSculptedPoleyn,
   buildSculptedPouch,
   buildSculptedReliquaryCross,
   buildSculptedSabaton,
+  buildSculptedStockGeo,
   buildSculptedSwordBladeGeo,
   buildSculptedTasset,
+  buildSculptedThrone,
 } from './sculpt';
 
 export interface AnimatedProp {
@@ -357,24 +380,17 @@ function createSculptedHairLock(
   startR: number,
   endR: number,
   mat: THREE.Material,
-  tubularSegs = 12,
+  tubularSegs = 14,
   flattenZ = 0.48,
 ): THREE.Mesh {
-  const curve = new THREE.CatmullRomCurve3(points);
-  const radialSegs = 9;
-  const geo = new THREE.TubeGeometry(curve, Math.max(16, tubularSegs), 1, radialSegs, false);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const seg = Math.floor(i / (radialSegs + 1));
-    const t = Math.min(1, seg / Math.max(16, tubularSegs));
-    const center = curve.getPoint(t);
-    const r = THREE.MathUtils.lerp(startR, endR, Math.pow(t, 0.85)) * (t < 0.14 ? 0.68 + t * 2.2 : 1);
-    const dx = pos.getX(i) - center.x;
-    const dy = pos.getY(i) - center.y;
-    const dz = pos.getZ(i) - center.z;
-    pos.setXYZ(i, center.x + dx * r * 1.35, center.y + dy * r, center.z + dz * r * flattenZ);
-  }
-  geo.computeVertexNormals();
+  const geo = buildSculptedHairLockGeo(
+    points,
+    startR * 1.28,
+    endR * 1.15,
+    Math.max(0.008, startR * flattenZ * 0.95),
+    Math.max(14, tubularSegs),
+    10,
+  );
   return new THREE.Mesh(geo, mat);
 }
 
@@ -471,41 +487,43 @@ function createRealisticHead(
   const headMesh = new THREE.Mesh(headGeo, skinMat);
   g.add(headMesh);
 
-  // Curved arched eyebrows & recessed wet-specular eyes seated accurately in orbital sockets
+  // Recessed wet-cornea glossy eyes & ultra-fine hugged eyelid lash margins
+  // (No thick floating worm tubes for brows or lips — brow & lip relief are sculpted directly into headGeo + painted skin albedo!)
   const browMat = new THREE.MeshStandardMaterial({
     color: opts.browColor ?? 0x100d14,
-    roughness: 0.72,
+    roughness: 0.78,
   });
   [-1, 1].forEach((side) => {
-    const browCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.018, 0.046, 0.132),
-      new THREE.Vector3(side * 0.048, 0.052, 0.128),
-      new THREE.Vector3(side * 0.076, 0.042, 0.106),
-    ]);
-    const brow = new THREE.Mesh(new THREE.TubeGeometry(browCurve, 10, 0.0065, 6, false), browMat);
+    // Low-profile crescent brow feather resting flush against the supraorbital ridge
+    const browPts = [
+      new THREE.Vector3(side * 0.02, 0.044, 0.132),
+      new THREE.Vector3(side * 0.048, 0.049, 0.126),
+      new THREE.Vector3(side * 0.075, 0.039, 0.104),
+    ];
+    const brow = createSculptedHairLock(browPts, 0.0046, 0.0022, browMat, 8, 0.35);
     g.add(brow);
 
-    // Curved upper eyelid & dark lash line
+    // Fine contoured upper lash margin hugging the corneal curve
     const lashCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.025, 0.022, 0.128),
-      new THREE.Vector3(side * 0.049, 0.028, 0.132),
-      new THREE.Vector3(side * 0.072, 0.02, 0.114),
+      new THREE.Vector3(side * 0.028, 0.022, 0.124),
+      new THREE.Vector3(side * 0.049, 0.027, 0.128),
+      new THREE.Vector3(side * 0.07, 0.019, 0.111),
     ]);
-    const lash = new THREE.Mesh(new THREE.TubeGeometry(lashCurve, 8, 0.0045, 5, false), darkMat);
+    const lash = new THREE.Mesh(new THREE.TubeGeometry(lashCurve, 10, 0.0024, 5, false), darkMat);
     g.add(lash);
 
     if (!opts.skull) {
       const sclera = new THREE.Mesh(
-        new THREE.SphereGeometry(0.021, 12, 10),
-        new THREE.MeshPhysicalMaterial({ color: 0xe8e1e6, roughness: 0.12, clearcoat: 1.0, clearcoatRoughness: 0.08 }),
+        new THREE.SphereGeometry(0.021, 16, 12),
+        new THREE.MeshPhysicalMaterial({ color: 0xe6dfe4, roughness: 0.08, clearcoat: 1.0, clearcoatRoughness: 0.04 }),
       );
-      sclera.scale.set(1.08, 0.74, 0.62);
-      sclera.position.set(side * 0.049, 0.018, 0.116);
+      sclera.scale.set(1.08, 0.72, 0.62);
+      sclera.position.set(side * 0.049, 0.017, 0.113);
       g.add(sclera);
     }
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(opts.skull ? 0.018 : 0.0125, 12, 10), eyeMat);
-    iris.scale.set(1.0, 0.94, 0.62);
-    iris.position.set(side * 0.049, 0.017, 0.126);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(opts.skull ? 0.018 : 0.012, 14, 12), eyeMat);
+    iris.scale.set(1.0, 0.94, 0.56);
+    iris.position.set(side * 0.049, 0.017, 0.122);
     g.add(iris);
 
     // Sculpted beveled ear helix shell (replaces cone)
@@ -516,7 +534,7 @@ function createRealisticHead(
     g.add(ear);
   });
 
-  // Sculpted teeth row for skull/thrall OR subtle lip tint ridge for living faces
+  // Sculpted teeth row for skull/thrall (living faces use sculpted headGeo lip volume + painted albedo!)
   if (opts.skull) {
     const teethMat = new THREE.MeshStandardMaterial({ color: 0xd0c4b0, roughness: 0.78 });
     for (let t = -2; t <= 2; t++) {
@@ -524,15 +542,6 @@ function createRealisticHead(
       tooth.position.set(t * 0.014, -0.072, 0.12);
       g.add(tooth);
     }
-  } else {
-    const lipMat = new THREE.MeshStandardMaterial({ color: 0x8f5662, roughness: 0.44, metalness: 0.05 });
-    const lipCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.026, -0.068, 0.126),
-      new THREE.Vector3(0, -0.064, 0.138),
-      new THREE.Vector3(0.026, -0.068, 0.126),
-    ]);
-    const lip = new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 10, 0.0065, 6, false), lipMat);
-    g.add(lip);
   }
 
   // Optional sculpted warrior/inquisitor beard using tapered curved tufts
@@ -575,128 +584,48 @@ export function buildWeaponMesh(
   const obsidianSteel = new THREE.MeshPhysicalMaterial({
     color: 0x201b27,
     map: metalTex.map,
+    normalMap: metalTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     roughnessMap: metalTex.roughnessMap,
     metalness: 0.94,
-    roughness: 0.18,
-    clearcoat: 0.62,
-    clearcoatRoughness: 0.2,
+    roughness: 0.2,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.18,
+    anisotropy: 0.55,
   });
-  const silverTrim = new THREE.MeshStandardMaterial({
-    color: 0xb6aec0,
+  const silverTrim = new THREE.MeshPhysicalMaterial({
+    color: 0xc2bacc,
+    normalMap: metalTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     roughnessMap: metalTex.roughnessMap,
-    metalness: 0.95,
-    roughness: 0.18,
+    metalness: 0.96,
+    roughness: 0.16,
+    anisotropy: 0.8,
   });
-  const brassTrim = new THREE.MeshStandardMaterial({
-    color: 0xc8a468,
+  const brassTrim = new THREE.MeshPhysicalMaterial({
+    color: 0xcfa96c,
+    normalMap: metalTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     roughnessMap: metalTex.roughnessMap,
-    metalness: 0.92,
-    roughness: 0.24,
+    metalness: 0.94,
+    roughness: 0.22,
+    anisotropy: 0.72,
   });
   const leatherMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1219,
+    color: 0x1e141a,
     metalness: 0.08,
-    roughness: 0.9,
+    roughness: 0.88,
   });
 
   if (weaponId === 'griefbringer') {
-    // Directly modeled after the barbed gothic filigree greatsword in the Forsaken Sovereign sheet
-    const gripWrap = createLeatherGripWrap(-0.34, 0.78, 0.044, 11, leatherMat, silverTrim);
-    const pommel = new THREE.Mesh(
-      new THREE.LatheGeometry([
-        new THREE.Vector2(0.008, -0.24),
-        new THREE.Vector2(0.058, -0.14),
-        new THREE.Vector2(0.098, -0.02),
-        new THREE.Vector2(0.072, 0.08),
-        new THREE.Vector2(0.01, 0.14),
-      ], 10),
-      silverTrim,
-    );
-    pommel.position.y = -0.44;
-    const pommelGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.046, 0), glowMat);
-    pommelGem.position.set(0, -0.48, 0.052);
-    // Tiny hanging chain tassel from pommel
+    // Principal AAA sculpted gothic greatsword: true double-beveled lofted blade with recessed fuller
+    g.add(buildSculptedGriefbringer(obsidianSteel, silverTrim, leatherMat, glowMat));
     const pommelChain = createLinkedChain([
-      new THREE.Vector3(0, -0.68, 0),
-      new THREE.Vector3(0.04, -0.84, 0),
-      new THREE.Vector3(-0.02, -0.96, 0),
+      new THREE.Vector3(0, -0.71, 0),
+      new THREE.Vector3(0.04, -0.86, 0),
+      new THREE.Vector3(-0.02, -0.99, 0),
     ], 5, 0.022, 0.007, silverTrim);
-
-    // Sweeping barbed wing crossguard with side quillon spikes & central ruby gem
-    const guardCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.68, 0.72, 0),
-      new THREE.Vector3(-0.32, 0.5, 0),
-      new THREE.Vector3(0, 0.42, 0),
-      new THREE.Vector3(0.32, 0.5, 0),
-      new THREE.Vector3(0.68, 0.72, 0),
-    ]);
-    const guard = new THREE.Mesh(new THREE.TubeGeometry(guardCurve, 18, 0.052, 8, false), silverTrim);
-    [-1, 1].forEach((side) => {
-      const qSpike = createCurvedHorn(side, 0.34, 0.24, 0.08, 0.028, silverTrim);
-      qSpike.position.set(side * 0.44, 0.58, 0);
-      g.add(qSpike);
-      const lowSpike = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.28, 4), obsidianSteel);
-      lowSpike.position.set(side * 0.22, 0.34, 0);
-      lowSpike.rotation.z = side * -2.6;
-      g.add(lowSpike);
-    });
-    const hiltGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), glowMat);
-    hiltGem.scale.set(0.82, 1.35, 0.78);
-    hiltGem.position.set(0, 0.46, 0.042);
-
-    // Jagged multi-barbed gothic greatsword blade matching reference art
-    const bladeShape = new THREE.Shape();
-    bladeShape.moveTo(-0.22, 0);
-    bladeShape.lineTo(0.22, 0);
-    bladeShape.lineTo(0.26, 0.34);
-    bladeShape.lineTo(0.16, 0.56);
-    bladeShape.lineTo(0.21, 0.88);
-    bladeShape.lineTo(0.14, 1.18);
-    bladeShape.lineTo(0.18, 1.56);
-    bladeShape.lineTo(0.11, 2.34);
-    bladeShape.lineTo(0, 3.04);
-    bladeShape.lineTo(-0.11, 2.34);
-    bladeShape.lineTo(-0.18, 1.56);
-    bladeShape.lineTo(-0.14, 1.18);
-    bladeShape.lineTo(-0.21, 0.88);
-    bladeShape.lineTo(-0.16, 0.56);
-    bladeShape.lineTo(-0.26, 0.34);
-    bladeShape.closePath();
-    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
-      depth: 0.046,
-      bevelEnabled: true,
-      bevelThickness: 0.034,
-      bevelSize: 0.02,
-      bevelSegments: 2,
-    });
-    bladeGeo.center();
-    const blade = new THREE.Mesh(bladeGeo, obsidianSteel);
-    blade.position.y = 1.94;
-
-    // Raised silver central spine filigree & glowing cracked rune core
-    const fuller = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 2.28, 4, 8), glowMat);
-    fuller.position.y = 1.78;
-    const runeRings = [0.95, 1.48, 2.02].map((ry) => {
-      const rr = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), silverTrim);
-      rr.scale.set(1.1, 1.4, 0.45);
-      rr.position.set(0, ry, 0.04);
-      return rr;
-    });
-
-    const edgeL = new THREE.Mesh(
-      new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-0.21, 0.36, 0),
-        new THREE.Vector3(-0.17, 1.42, 0),
-        new THREE.Vector3(-0.11, 2.34, 0),
-        new THREE.Vector3(0, 3.04, 0),
-      ]), 16, 0.018, 5, false),
-      glowMat,
-    );
-    edgeL.position.y = 0.42;
-    const edgeR = edgeL.clone();
-    edgeR.scale.x = -1;
-
-    g.add(gripWrap, pommel, pommelGem, pommelChain, guard, hiltGem, blade, fuller, edgeL, edgeR, ...runeRings);
+    g.add(pommelChain);
   } else if (weaponId === 'ashfangs') {
     const handle = createLeatherGripWrap(-0.24, 0.48, 0.038, 7, leatherMat, silverTrim);
     const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.056, 0), silverTrim);
@@ -905,7 +834,7 @@ export function buildWeaponMesh(
     g.add(riser, limbs, string, arrowShaft, arrowTip);
   } else if (weaponId === 'obsidian_arbalest') {
     // Heavy steel repeating siege crossbow with brass sights & glowing heavy quarrel
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 1.65), obsidianSteel);
+    const stock = new THREE.Mesh(buildSculptedStockGeo(1.65, 0.22, 0.14), obsidianSteel);
     stock.position.set(0, 0.18, 0.35);
     const grip = createLeatherGripWrap(-0.18, 0.36, 0.04, 6, leatherMat, brassTrim);
     grip.position.set(0, 0.0, 0.05);
@@ -1008,7 +937,7 @@ export function buildWeaponMesh(
   } else if (weaponId === 'cinder_cleaver') {
     // Brutal monolithic volcanic basalt great-cleaver with ember-veined blade edge
     const grip = createLeatherGripWrap(-0.34, 0.92, 0.052, 11, leatherMat, brassTrim);
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.16), brassTrim);
+    const guard = buildSculptedCrossguard(0.58, brassTrim, glowMat);
     guard.position.y = 0.56;
     const cleaverShape = new THREE.Shape();
     cleaverShape.moveTo(-0.14, 0);
@@ -1056,8 +985,10 @@ export function buildWeaponMesh(
     const barL = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.018, 6, 14, Math.PI), brassTrim);
     barL.position.set(0, 0.2, 0);
     barL.rotation.z = -Math.PI * 0.5;
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.056, 2.85, 4), silverTrim);
-    blade.position.y = 1.66;
+    const bGeo = buildSculptedSwordBladeGeo(2.85, 0.088, 0.042);
+    bGeo.rotateX(-Math.PI / 2);
+    const blade = new THREE.Mesh(bGeo, silverTrim);
+    blade.position.y = 0.24;
     const edgeGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.022, 2.38, 4), glowMat);
     edgeGlow.position.y = 1.48;
     const collarGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), glowMat);
@@ -1083,15 +1014,13 @@ export function buildWeaponMesh(
     g.add(outerRing, innerRing, gripCross, core);
   } else if (weaponId === 'ashen_handcannon') {
     // Ornate heavy bronze siege handcannon with flared muzzle, wood stock & ember furnace vent
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.34, 0.56), leatherMat);
+    const stock = new THREE.Mesh(buildSculptedStockGeo(0.68, 0.34, 0.13), leatherMat);
     stock.position.set(0, -0.02, -0.14);
     stock.rotation.x = 0.28;
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.148, 1.32, 10), obsidianSteel);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.22, 0.48);
-    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.13, 0.24, 10), brassTrim);
-    muzzle.rotation.x = Math.PI / 2;
-    muzzle.position.set(0, 0.22, 1.18);
+    const barrel = new THREE.Mesh(buildSculptedBarrelGeo(1.42, 0.15, 0.122), obsidianSteel);
+    barrel.position.set(0, 0.22, 0.54);
+    const muzzle = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.024, 8, 20), brassTrim);
+    muzzle.position.set(0, 0.22, 1.24);
     const bandA = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.024, 6, 14), brassTrim);
     bandA.position.set(0, 0.22, 0.24);
     const bandB = bandA.clone();
@@ -2148,19 +2077,38 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
   const obsidianMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: metalTex.map,
-    bumpMap: metalTex.bumpMap,
-    bumpScale: 0.035,
+    normalMap: metalTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: metalTex.roughnessMap,
     metalness: 0.92,
     roughness: 0.24,
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.22,
+    clearcoat: 0.62,
+    clearcoatRoughness: 0.2,
+    anisotropy: 0.45,
   });
-  const silverTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xb6aec0,
+  // Double-sided variant for open-shell anatomical armor plates (gorget bib, plackart, faulds)
+  const obsidianShellMat = obsidianMat.clone();
+  obsidianShellMat.side = THREE.DoubleSide;
+
+  const chainTex = createChainmailTexture(maxAnisotropy);
+  const chainmailMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3644,
+    map: chainTex.map,
+    normalMap: chainTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    roughnessMap: chainTex.roughnessMap,
+    metalness: 0.88,
+    roughness: 0.48,
+  });
+
+  const silverTrimMat = new THREE.MeshPhysicalMaterial({
+    color: 0xc2bacc,
+    normalMap: metalTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     roughnessMap: metalTex.roughnessMap,
-    metalness: 0.95,
-    roughness: 0.18,
+    metalness: 0.96,
+    roughness: 0.16,
+    anisotropy: 0.82,
   });
   const skinTex = createSkinFaceTexture(
     '#e2d6dc',
@@ -2169,40 +2117,53 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
     '#15111a',
     maxAnisotropy,
   );
-  const skinMat = new THREE.MeshStandardMaterial({
+  const skinMat = new THREE.MeshPhysicalMaterial({
     map: skinTex.map,
+    normalMap: skinTex.normalMap,
+    normalScale: new THREE.Vector2(0.42, 0.42),
     roughnessMap: skinTex.roughnessMap,
-    roughness: 0.56,
-    metalness: 0.04,
+    roughness: 0.54,
+    metalness: 0.02,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.52,
   });
   const hairTex = createHairStrandTexture('#0c0a11', '#48405a', maxAnisotropy);
-  const hairMat = new THREE.MeshStandardMaterial({
+  const hairMat = new THREE.MeshPhysicalMaterial({
     map: hairTex.map,
-    bumpMap: hairTex.bumpMap,
-    bumpScale: 0.028,
+    normalMap: hairTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.95, 0.95),
     roughnessMap: hairTex.roughnessMap,
-    roughness: 0.44,
-    metalness: 0.28,
+    roughness: 0.38,
+    metalness: 0.22,
+    anisotropy: 0.72,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.42,
     side: THREE.DoubleSide,
   });
   const cloakOuterTex = createClothWeaveTexture('#0d0a12', '#8f7d99', maxAnisotropy);
-  const cloakOuterMat = new THREE.MeshStandardMaterial({
+  const cloakOuterMat = new THREE.MeshPhysicalMaterial({
     map: cloakOuterTex.map,
-    bumpMap: cloakOuterTex.bumpMap,
-    bumpScale: 0.035,
+    normalMap: cloakOuterTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.05, 1.05),
     roughnessMap: cloakOuterTex.roughnessMap,
-    roughness: 0.92,
-    metalness: 0.08,
+    roughness: 0.88,
+    metalness: 0.06,
+    sheen: 0.85,
+    sheenRoughness: 0.55,
+    sheenColor: new THREE.Color(0x6e5a82),
     side: THREE.DoubleSide,
   });
   const cloakInnerTex = createClothWeaveTexture('#591022', '#c8a46b', maxAnisotropy);
-  const cloakInnerMat = new THREE.MeshStandardMaterial({
+  const cloakInnerMat = new THREE.MeshPhysicalMaterial({
     map: cloakInnerTex.map,
-    bumpMap: cloakInnerTex.bumpMap,
-    bumpScale: 0.032,
+    normalMap: cloakInnerTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.95, 0.95),
     roughnessMap: cloakInnerTex.roughnessMap,
-    roughness: 0.86,
-    metalness: 0.1,
+    roughness: 0.84,
+    metalness: 0.08,
+    sheen: 0.92,
+    sheenRoughness: 0.48,
+    sheenColor: new THREE.Color(0xb8384e),
     side: THREE.DoubleSide,
   });
   const eyeMat = new THREE.MeshStandardMaterial({
@@ -2226,7 +2187,7 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
     side: THREE.DoubleSide,
   });
 
-  // Anatomically sculpted armored legs with fluted gothic knee poleyns & articulated sabatons
+  // Anatomically sculpted armored legs with fluted gothic knee poleyns, contoured cuffs & chainmail gussets
   const buildLeg = (side: number) => {
     const leg = new THREE.Group();
     leg.position.set(side * 0.2, 0.98, 0);
@@ -2243,104 +2204,74 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
       ]), 12, 0.014, 7, false),
       silverTrimMat,
     );
-    const calfStrapUpper = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.013, 6, 18), silverTrimMat);
-    calfStrapUpper.rotation.x = Math.PI / 2;
-    calfStrapUpper.position.set(0, -0.56, 0.01);
-    const calfStrapLower = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.012, 6, 18), obsidianMat);
-    calfStrapLower.rotation.x = Math.PI / 2;
-    calfStrapLower.position.set(0, -0.76, 0.01);
+    const calfStrapUpper = buildSculptedArmorCollar(0.114, 0.124, 0.011, silverTrimMat);
+    calfStrapUpper.position.set(0, -0.56, 0.004);
+    const calfStrapLower = buildSculptedArmorCollar(0.09, 0.096, 0.01, obsidianMat);
+    calfStrapLower.position.set(0, -0.76, 0.006);
     const sabaton = buildSculptedSabaton(obsidianMat, silverTrimMat, side);
     sabaton.position.set(0, -0.92, 0.02);
-    // Articulated hip, knee & ankle overlap spheres so joints stay seamless in every pose
-    const hipBall = new THREE.Mesh(new THREE.SphereGeometry(0.142, 16, 12), obsidianMat);
-    const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.106, 14, 10), obsidianMat);
-    kneeJoint.position.set(0, -0.46, 0.01);
-    const ankleJoint = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), silverTrimMat);
-    ankleJoint.position.set(0, -0.88, 0.018);
+    // Chainmail-textured articulated gussets (replaces bare toy ball-bearings!)
+    const hipBall = new THREE.Mesh(new THREE.SphereGeometry(0.138, 16, 12), chainmailMat);
+    const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.102, 14, 10), chainmailMat);
+    kneeJoint.position.set(0, -0.46, 0.008);
+    const ankleJoint = new THREE.Mesh(new THREE.SphereGeometry(0.078, 12, 10), chainmailMat);
+    ankleJoint.position.set(0, -0.88, 0.015);
     leg.add(hipBall, kneeJoint, ankleJoint, cuisse, poleyn, greave, shinRidge, calfStrapUpper, calfStrapLower, sabaton);
     return leg;
   };
   const leftLeg = buildLeg(-1);
   const rightLeg = buildLeg(1);
 
-  // Lean sculpted obsidian cuirass with layered silver gothic filigree ribs & crimson ruby clasp
+  // Lean sculpted obsidian cuirass with layered plackart, articulated fauld hoops & bezel-set ruby
   const torso = createSculptedTorso(obsidianMat, 1.0, 0.68);
   torso.position.y = 1.06;
+  const cuirassLayers = buildSculptedCuirassLayers(obsidianShellMat, silverTrimMat, eyeMat);
+  bodyPivot.add(cuirassLayers);
 
   // Multi-tier sweeping silver ribcage filigree blades
   [-1, 1].forEach((side) => {
     const ribTop = new THREE.Mesh(
       new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.05, 1.38, 0.27),
+        new THREE.Vector3(side * 0.06, 1.39, 0.27),
         new THREE.Vector3(side * 0.19, 1.62, 0.27),
         new THREE.Vector3(side * 0.34, 1.78, 0.14),
-      ]), 12, 0.024, 6, false),
+      ]), 12, 0.022, 7, false),
       silverTrimMat,
     );
     const ribLow = new THREE.Mesh(
       new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.06, 1.24, 0.24),
+        new THREE.Vector3(side * 0.07, 1.24, 0.24),
         new THREE.Vector3(side * 0.18, 1.42, 0.24),
         new THREE.Vector3(side * 0.29, 1.54, 0.14),
-      ]), 10, 0.017, 5, false),
+      ]), 10, 0.016, 6, false),
       silverTrimMat,
     );
     bodyPivot.add(ribTop, ribLow);
   });
-  const gemFrame = new THREE.Mesh(new THREE.OctahedronGeometry(0.115, 0), silverTrimMat);
-  gemFrame.scale.set(0.9, 1.42, 0.45);
-  gemFrame.position.set(0, 1.62, 0.29);
-  bodyPivot.add(gemFrame);
-  const heartGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.082, 0), eyeMat);
-  heartGem.scale.set(0.84, 1.35, 0.72);
-  heartGem.position.set(0, 1.62, 0.32);
+  const heartGem = new THREE.Group(); // placeholder kept for fpHiddenNodes compatibility; actual bezel gem is inside cuirassLayers
+  bodyPivot.add(heartGem);
 
-  // Sculpted Blender-style layered neck gorget & flared hip tasset armor plates
-  const gorget = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.045, 10, 24, Math.PI * 1.4), silverTrimMat);
-  gorget.rotation.x = Math.PI * 0.44;
-  gorget.rotation.z = Math.PI * 0.8;
-  gorget.position.set(0, 1.84, 0.06);
+  // Anatomically sculpted multi-plate gothic gorget collar & multi-lame curved hip tassets
+  const gorget = buildSculptedGorget(obsidianShellMat, silverTrimMat);
+  gorget.position.set(0, 1.75, 0.0);
   [-1, 1].forEach((side) => {
-    const tassetShape = new THREE.Shape();
-    tassetShape.moveTo(0, 0);
-    tassetShape.lineTo(0.22, -0.02);
-    tassetShape.quadraticCurveTo(0.28, -0.26, 0.16, -0.44);
-    tassetShape.lineTo(-0.02, -0.34);
-    tassetShape.closePath();
-    const tGeo = new THREE.ExtrudeGeometry(tassetShape, {
-      depth: 0.028,
-      bevelEnabled: true,
-      bevelThickness: 0.012,
-      bevelSize: 0.01,
-      bevelSegments: 2,
-    });
-    const tasset = new THREE.Mesh(tGeo, obsidianMat);
-    tasset.position.set(side * 0.16, 1.07, 0.12);
-    tasset.scale.x = side;
-    tasset.rotation.y = side * -0.45;
-    tasset.rotation.z = side * 0.14;
-    const tTrim = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.008, 6, 12), silverTrimMat);
-    tTrim.position.set(side * 0.25, 0.94, 0.16);
-    bodyPivot.add(tasset, tTrim);
+    const tasset = buildSculptedTasset(obsidianMat, silverTrimMat, side, 0.24, 0.44);
+    tasset.position.set(side * 0.19, 1.04, 0.15);
+    tasset.rotation.y = side * 0.38;
+    bodyPivot.add(tasset);
   });
   bodyPivot.add(gorget);
 
-  // Sculpted Gothic Waist Belt, Silver Diamond Buckle, Armored Hip Faulds & Split Tabard
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.04, 8, 22), obsidianMat);
-  belt.rotation.x = Math.PI / 2;
-  belt.scale.set(1.04, 0.74, 1);
-  belt.position.y = 1.09;
-  const beltLower = new THREE.Mesh(new THREE.TorusGeometry(0.252, 0.018, 6, 22), silverTrimMat);
-  beltLower.rotation.x = Math.PI / 2;
-  beltLower.scale.set(1.05, 0.75, 1);
-  beltLower.position.y = 1.04;
-  const buckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.082, 0), silverTrimMat);
-  buckle.scale.set(0.92, 1.4, 0.48);
-  buckle.position.set(0, 1.09, 0.22);
-  // Subtle sovereign glowing chest sigil diamond + shoulder mantle cords
-  const chestSigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), bladeGlowMat);
-  chestSigil.scale.set(0.85, 1.65, 0.42);
-  chestSigil.position.set(0, 1.38, 0.265);
+  // Sculpted Gothic Waist Belt, Bezel-Set Buckle, Armored Hip Faulds & Split Tabard
+  const belt = buildSculptedArmorCollar(0.258, 0.196, 0.032, obsidianMat);
+  belt.position.y = 1.1;
+  const beltLower = buildSculptedArmorCollar(0.268, 0.205, 0.014, silverTrimMat);
+  beltLower.position.y = 1.05;
+  const buckle = buildSculptedBezelGem(silverTrimMat, obsidianMat, 0.11, 0.15, 0.044);
+  buckle.position.set(0, 1.09, 0.225);
+  // Subtle sovereign glowing chest sigil bezel + shoulder mantle cords
+  const chestSigil = buildSculptedBezelGem(silverTrimMat, bladeGlowMat, 0.068, 0.11, 0.034);
+  chestSigil.position.set(0, 1.38, 0.275);
   const mantleCord = createLinkedChain([
     new THREE.Vector3(-0.34, 1.74, 0.14),
     new THREE.Vector3(0, 1.56, 0.27),
@@ -2429,10 +2360,9 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
     new THREE.Vector3(-0.32, 0.78, 0.04),
     new THREE.Vector3(-0.28, 0.62, 0.06),
   ], 5, 0.018, 0.005, silverTrimMat);
-  const waistSeal = new THREE.Mesh(new THREE.OctahedronGeometry(0.056, 0), eyeMat);
-  waistSeal.scale.set(0.82, 1.4, 0.58);
+  const waistSeal = buildSculptedBezelGem(silverTrimMat, eyeMat, 0.072, 0.115, 0.04);
   waistSeal.position.set(-0.28, 0.55, 0.06);
-  const waistCage = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.012, 6, 12), silverTrimMat);
+  const waistCage = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.011, 8, 16), silverTrimMat);
   waistCage.position.set(-0.28, 0.55, 0.06);
   bodyPivot.add(waistChain, waistSeal, waistCage);
 
@@ -2456,7 +2386,7 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
     bodyPivot.add(tabard, trim);
   });
 
-  // High articulated upturned gothic gorget/collar framing his neck & jawline
+  // High articulated upturned gothic rear collar blade framing his neck & jawline
   const collarCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.24, 1.76, 0.08),
     new THREE.Vector3(-0.23, 2.0, -0.14),
@@ -2464,16 +2394,15 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
     new THREE.Vector3(0.23, 2.0, -0.14),
     new THREE.Vector3(0.24, 1.76, 0.08),
   ]);
-  const collar = new THREE.Mesh(new THREE.TubeGeometry(collarCurve, 16, 0.048, 7, false), obsidianMat);
-  const collarRim = new THREE.Mesh(new THREE.TubeGeometry(collarCurve, 16, 0.022, 5, false), silverTrimMat);
-  collarRim.position.y = 0.04;
+  const collar = new THREE.Mesh(new THREE.TubeGeometry(collarCurve, 18, 0.044, 8, false), obsidianMat);
+  const collarRim = new THREE.Mesh(new THREE.TubeGeometry(collarCurve, 18, 0.02, 6, false), silverTrimMat);
+  collarRim.position.y = 0.038;
 
-  // Ornate silver back-clasp + ICONIC multi-tier linked silver catenary back chains!
-  const backClasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.125, 0), silverTrimMat);
-  backClasp.scale.set(1.25, 1.55, 0.45);
-  backClasp.position.set(0, 1.68, -0.28);
-  const backGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), eyeMat);
-  backGem.position.set(0, 1.68, -0.325);
+  // Ornate silver bezel back-clasp + ICONIC multi-tier linked silver catenary back chains!
+  const backClasp = buildSculptedBezelGem(silverTrimMat, eyeMat, 0.16, 0.24, 0.062);
+  backClasp.position.set(0, 1.68, -0.29);
+  backClasp.rotation.y = Math.PI;
+  const backGem = new THREE.Group(); // placeholder kept for fpHiddenNodes compatibility
 
   const chainOuter = createLinkedChain([
     new THREE.Vector3(-0.46, 1.74, -0.17),
@@ -2523,68 +2452,61 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
   headGroup.add(hairCap);
 
   const hairStrands: THREE.Mesh[] = [];
-  // Long cascading back locks with silky wave
+  // Dense layered cascading back fluted hair ribbons (9 overlapping locks for full silhouette volume!)
   const backConfigs = [
-    { x: -0.12, len: 0.86, flare: -0.18 },
-    { x: -0.06, len: 1.02, flare: -0.08 },
-    { x: 0, len: 1.12, flare: 0 },
-    { x: 0.06, len: 1.02, flare: 0.08 },
-    { x: 0.12, len: 0.86, flare: 0.18 },
+    { x: -0.145, len: 0.78, flare: -0.21, z: -0.11 },
+    { x: -0.105, len: 0.9, flare: -0.14, z: -0.13 },
+    { x: -0.068, len: 1.0, flare: -0.08, z: -0.14 },
+    { x: -0.032, len: 1.08, flare: -0.04, z: -0.145 },
+    { x: 0, len: 1.14, flare: 0, z: -0.15 },
+    { x: 0.032, len: 1.08, flare: 0.04, z: -0.145 },
+    { x: 0.068, len: 1.0, flare: 0.08, z: -0.14 },
+    { x: 0.105, len: 0.9, flare: 0.14, z: -0.13 },
+    { x: 0.145, len: 0.78, flare: 0.21, z: -0.11 },
   ];
   backConfigs.forEach((cfg, idx) => {
     const lock = createSculptedHairLock([
-      new THREE.Vector3(cfg.x, 0.09, -0.13),
-      new THREE.Vector3(cfg.x + cfg.flare * 0.35, -cfg.len * 0.32, -0.24),
-      new THREE.Vector3(cfg.x + cfg.flare * 0.85, -cfg.len * 0.68, -0.28 - (idx === 2 ? 0.04 : 0)),
-      new THREE.Vector3(cfg.x + cfg.flare, -cfg.len, -0.24),
-    ], 0.062, 0.014, hairMat, 12, 0.44);
+      new THREE.Vector3(cfg.x, 0.1, cfg.z),
+      new THREE.Vector3(cfg.x + cfg.flare * 0.32, -cfg.len * 0.3, cfg.z - 0.1),
+      new THREE.Vector3(cfg.x + cfg.flare * 0.82, -cfg.len * 0.68, cfg.z - 0.14 - (idx === 4 ? 0.04 : 0)),
+      new THREE.Vector3(cfg.x + cfg.flare, -cfg.len, cfg.z - 0.1),
+    ], 0.048, 0.012, hairMat, 16, 0.42);
     headGroup.add(lock);
     hairStrands.push(lock);
   });
 
-  // Dramatic center-parted front locks & side-swept bangs framing both cheekbones
+  // Dramatic center-parted front locks & layered side-swept temple wisps framing both cheekbones
   [-1, 1].forEach((side) => {
     const frontBang = createSculptedHairLock([
-      new THREE.Vector3(side * 0.025, 0.17, 0.115),
-      new THREE.Vector3(side * 0.105, 0.1, 0.15),
-      new THREE.Vector3(side * 0.13, -0.04, 0.135),
-      new THREE.Vector3(side * 0.095, -0.16, 0.095),
-    ], 0.036, 0.008, hairMat, 10, 0.52);
+      new THREE.Vector3(side * 0.02, 0.175, 0.105),
+      new THREE.Vector3(side * 0.1, 0.1, 0.145),
+      new THREE.Vector3(side * 0.128, -0.04, 0.13),
+      new THREE.Vector3(side * 0.092, -0.17, 0.092),
+    ], 0.032, 0.008, hairMat, 14, 0.42);
     const cheekWisp = createSculptedHairLock([
-      new THREE.Vector3(side * 0.085, 0.13, 0.09),
-      new THREE.Vector3(side * 0.148, 0.02, 0.095),
-      new THREE.Vector3(side * 0.138, -0.18, 0.065),
-      new THREE.Vector3(side * 0.11, -0.34, 0.04),
-    ], 0.032, 0.007, hairMat, 10, 0.48);
+      new THREE.Vector3(side * 0.082, 0.13, 0.085),
+      new THREE.Vector3(side * 0.145, 0.02, 0.092),
+      new THREE.Vector3(side * 0.138, -0.18, 0.062),
+      new THREE.Vector3(side * 0.108, -0.35, 0.038),
+    ], 0.028, 0.006, hairMat, 14, 0.42);
     const shoulderLock = createSculptedHairLock([
-      new THREE.Vector3(side * 0.14, 0.06, -0.04),
-      new THREE.Vector3(side * 0.19, -0.16, 0.02),
-      new THREE.Vector3(side * 0.22, -0.44, 0.05),
-      new THREE.Vector3(side * 0.19, -0.66, 0.03),
-    ], 0.042, 0.01, hairMat, 10, 0.46);
-    headGroup.add(frontBang, cheekWisp, shoulderLock);
+      new THREE.Vector3(side * 0.136, 0.06, -0.035),
+      new THREE.Vector3(side * 0.186, -0.16, 0.018),
+      new THREE.Vector3(side * 0.214, -0.44, 0.045),
+      new THREE.Vector3(side * 0.184, -0.66, 0.028),
+    ], 0.038, 0.009, hairMat, 14, 0.4);
+    const crownSweep = createSculptedHairLock([
+      new THREE.Vector3(side * 0.012, 0.195, 0.05),
+      new THREE.Vector3(side * 0.095, 0.178, -0.02),
+      new THREE.Vector3(side * 0.15, 0.09, -0.11),
+      new THREE.Vector3(side * 0.138, -0.06, -0.15),
+    ], 0.034, 0.014, hairMat, 12, 0.36);
+    headGroup.add(frontBang, cheekWisp, shoulderLock, crownSweep);
   });
 
-  // Ornate Jagged Silver-Obsidian Gothic Crown of Thorns with curved spires & central ruby
-  const crownGroup = new THREE.Group();
-  crownGroup.position.set(0, 0.125, 0);
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.02, 8, 22), silverTrimMat);
-  band.rotation.x = Math.PI / 2;
-  const bandLower = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.012, 6, 20), obsidianMat);
-  bandLower.rotation.x = Math.PI / 2;
-  bandLower.position.y = -0.022;
-  const crownRuby = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), eyeMat);
-  crownRuby.scale.set(0.75, 1.3, 0.65);
-  crownRuby.position.set(0, 0.045, 0.172);
-  crownGroup.add(band, bandLower, crownRuby);
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    const h = i === 0 ? 0.42 : i === 1 || i === 9 ? 0.28 : i % 2 === 0 ? 0.24 : 0.16;
-    const spire = createCurvedHorn(Math.sin(a) >= 0 ? 1 : -1, h, 0.08, 0.04, i === 0 ? 0.028 : 0.02, i % 2 === 0 ? silverTrimMat : obsidianMat);
-    spire.position.set(Math.sin(a) * 0.16, 0.01, Math.cos(a) * 0.16);
-    spire.rotation.y = a;
-    crownGroup.add(spire);
-  }
+  // Sculpted Gothic Sovereign Crown (beveled circlet gallery, trefoil arches, fleur-de-lis spires & bezel ruby)
+  const crownGroup = buildSculptedCrown(silverTrimMat, obsidianMat, eyeMat);
+  crownGroup.position.set(0, 0.13, 0);
   headGroup.add(crownGroup);
 
   // Armored War-Mask that closes over his face during "The Mourning Apocalypse"
@@ -2598,27 +2520,26 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
   apocalypseMask.visible = false;
   headGroup.add(apocalypseMask);
 
-  // Floor-length Thickened 3D Sculpted Royal Mantle (pleated wool outer + crimson inner lining)
+  // Continuous Thickened 3D Sculpted Royal Mantle (outer obsidian velvet + inner crimson lining shell)
   const cloakPanels: THREE.Mesh[] = [];
-  const cloakSpecs = [
-    { x: -0.35, w: 0.5, h: 1.9, z: -0.22, mat: cloakOuterMat },
-    { x: 0, w: 0.72, h: 2.06, z: -0.25, mat: cloakOuterMat },
-    { x: 0.35, w: 0.5, h: 1.9, z: -0.22, mat: cloakOuterMat },
-    { x: -0.46, w: 0.38, h: 1.84, z: -0.16, mat: cloakInnerMat },
-    { x: 0.46, w: 0.38, h: 1.84, z: -0.16, mat: cloakInnerMat },
-  ];
-  cloakSpecs.forEach((spec, idx) => {
-    const geo = buildSculptedCloakGeo(spec.w, spec.h, idx);
-    const m = new THREE.Mesh(geo, spec.mat);
-    m.position.set(spec.x, 1.82, spec.z);
-    m.rotation.x = 0.22;
-    m.castShadow = true;
-    m.receiveShadow = true;
-    bodyPivot.add(m);
-    cloakPanels.push(m);
-  });
+  const outerMantleGeo = buildSculptedContinuousMantleGeo(1.48, 2.02);
+  const outerMantle = new THREE.Mesh(outerMantleGeo, cloakOuterMat);
+  outerMantle.position.set(0, 1.82, -0.24);
+  outerMantle.rotation.x = 0.2;
+  outerMantle.castShadow = true;
+  outerMantle.receiveShadow = true;
 
-  // Anatomically sculpted Gothic Arms with Fluted Couters & Multi-Phalanx Articulated Gauntlets
+  const innerMantleGeo = buildSculptedContinuousMantleGeo(1.44, 1.98);
+  const innerMantle = new THREE.Mesh(innerMantleGeo, cloakInnerMat);
+  innerMantle.position.set(0, 1.81, -0.214);
+  innerMantle.rotation.x = 0.2;
+  innerMantle.castShadow = true;
+  innerMantle.receiveShadow = true;
+
+  bodyPivot.add(outerMantle, innerMantle);
+  cloakPanels.push(outerMantle, innerMantle);
+
+  // Anatomically sculpted Gothic Arms with Fluted Couters, Contoured Cuffs, Chainmail Gussets & Gauntlets
   const buildArm = (side: number) => {
     const arm = new THREE.Group();
     arm.position.set(side * 0.48, 1.64, 0);
@@ -2629,17 +2550,17 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
     fore.position.y = -0.38;
     const vambraceFin = createCurvedHorn(side, 0.28, 0.11, -0.05, 0.02, silverTrimMat);
     vambraceFin.position.set(side * 0.082, -0.52, -0.02);
-    const vambraceStud = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), bladeGlowMat);
-    vambraceStud.position.set(side * 0.08, -0.54, 0.05);
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.02, 8, 18), silverTrimMat);
-    cuff.rotation.x = Math.PI / 2;
+    const vambraceStud = buildSculptedBezelGem(silverTrimMat, bladeGlowMat, 0.036, 0.056, 0.02);
+    vambraceStud.position.set(side * 0.082, -0.54, 0.048);
+    vambraceStud.rotation.y = side * Math.PI * 0.35;
+    const cuff = buildSculptedArmorCollar(0.078, 0.072, 0.015, silverTrimMat);
     cuff.position.y = -0.68;
     const gauntlet = createDetailedGauntlet(obsidianMat, silverTrimMat, side, 1.0);
     gauntlet.position.y = -0.7;
-    const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(0.122, 16, 12), obsidianMat);
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.086, 14, 10), obsidianMat);
+    const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(0.118, 16, 12), chainmailMat);
+    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.084, 14, 10), chainmailMat);
     elbowJoint.position.set(0, -0.38, 0);
-    const wristJoint = new THREE.Mesh(new THREE.SphereGeometry(0.066, 12, 10), silverTrimMat);
+    const wristJoint = new THREE.Mesh(new THREE.SphereGeometry(0.064, 12, 10), chainmailMat);
     wristJoint.position.set(0, -0.7, 0);
     arm.add(shoulderJoint, elbowJoint, wristJoint, upper, couter, fore, vambraceFin, vambraceStud, cuff, gauntlet);
     return arm;
@@ -2859,7 +2780,7 @@ export function buildSovereignRig(initialWeapon: WeaponId, maxAnisotropy: number
 // 9 UPGRADED ORGANIC ENEMY & BOSS ARCHETYPES
 // ============================================================
 
-let cachedEnemyMetalTex: { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; bumpMap?: THREE.CanvasTexture } | null = null;
+let cachedEnemyMetalTex: { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; bumpMap?: THREE.CanvasTexture; normalMap?: THREE.CanvasTexture } | null = null;
 function getSharedEnemyMetalTex() {
   if (!cachedEnemyMetalTex) {
     cachedEnemyMetalTex = createForgedMetalTexture(4);
@@ -3133,33 +3054,42 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
     kind === 'imperial_cantor' ||
     kind === 'iron_arbiter';
 
+  const sharedMetal = getSharedEnemyMetalTex();
   const bodyMat = new THREE.MeshStandardMaterial({
     color: isArmoredPlate ? new THREE.Color(baseColor).lerp(new THREE.Color(0xffffff), 0.14) : baseColor,
-    map: isArmoredPlate ? bank.engraved.map : isOrganicCloth ? bank.cloth.map : getSharedEnemyMetalTex().map,
-    bumpMap: isArmoredPlate ? bank.engraved.bumpMap : isOrganicCloth ? bank.cloth.bumpMap : null,
+    map: isArmoredPlate ? bank.engraved.map : isOrganicCloth ? bank.cloth.map : sharedMetal.map,
+    normalMap: isArmoredPlate ? bank.engraved.normalMap : isOrganicCloth ? bank.cloth.normalMap : sharedMetal.normalMap,
+    normalScale: new THREE.Vector2(isArmoredPlate ? 0.92 : 0.72, isArmoredPlate ? 0.92 : 0.72),
+    bumpMap: isArmoredPlate ? bank.engraved.bumpMap : isOrganicCloth ? bank.cloth.bumpMap : sharedMetal.bumpMap,
     bumpScale: isArmoredPlate ? 0.048 : 0.032,
-    roughnessMap: isArmoredPlate ? bank.engraved.roughnessMap : isOrganicCloth ? bank.cloth.roughnessMap : getSharedEnemyMetalTex().roughnessMap,
-    metalness: isOrganicCloth ? 0.18 : 0.66,
-    roughness: isOrganicCloth ? 0.86 : 0.54,
+    roughnessMap: isArmoredPlate ? bank.engraved.roughnessMap : isOrganicCloth ? bank.cloth.roughnessMap : sharedMetal.roughnessMap,
+    metalness: isOrganicCloth ? 0.18 : 0.72,
+    roughness: isOrganicCloth ? 0.86 : 0.48,
   });
   const chainMat = new THREE.MeshStandardMaterial({
     map: bank.chainmail.map,
+    normalMap: bank.chainmail.normalMap,
+    normalScale: new THREE.Vector2(1.05, 1.05),
     bumpMap: bank.chainmail.bumpMap,
     bumpScale: 0.055,
     roughnessMap: bank.chainmail.roughnessMap,
     metalness: 0.86,
-    roughness: 0.38,
+    roughness: 0.36,
   });
   const boneMat = new THREE.MeshStandardMaterial({
     map: bank.bone.map,
+    normalMap: bank.bone.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     bumpMap: bank.bone.bumpMap,
     bumpScale: 0.04,
     roughnessMap: bank.bone.roughnessMap,
-    roughness: 0.78,
+    roughness: 0.76,
     metalness: 0.04,
   });
   const furMat = new THREE.MeshStandardMaterial({
     map: bank.fur.map,
+    normalMap: bank.fur.normalMap,
+    normalScale: new THREE.Vector2(1.1, 1.1),
     bumpMap: bank.fur.bumpMap,
     bumpScale: 0.06,
     roughnessMap: bank.fur.roughnessMap,
@@ -3168,48 +3098,62 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
   });
   const leatherMat = new THREE.MeshStandardMaterial({
     color: 0x261a16,
-    roughness: 0.88,
+    normalMap: bank.cloth.normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughness: 0.86,
     metalness: 0.08,
   });
   const humanSkinMat = new THREE.MeshStandardMaterial({
     map: bank.skinHuman.map,
+    normalMap: bank.skinHuman.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     roughnessMap: bank.skinHuman.roughnessMap,
-    roughness: 0.7,
+    roughness: 0.68,
     metalness: 0.02,
   });
   const scarredSkinMat = new THREE.MeshStandardMaterial({
     map: bank.skinScarred.map,
+    normalMap: bank.skinScarred.normalMap,
+    normalScale: new THREE.Vector2(0.68, 0.68),
     roughnessMap: bank.skinScarred.roughnessMap,
-    roughness: 0.74,
+    roughness: 0.72,
     metalness: 0.02,
   });
   const gauntSkinMat = new THREE.MeshStandardMaterial({
     map: bank.skinGaunt.map,
+    normalMap: bank.skinGaunt.normalMap,
+    normalScale: new THREE.Vector2(0.62, 0.62),
     roughnessMap: bank.skinGaunt.roughnessMap,
-    roughness: 0.78,
+    roughness: 0.76,
     metalness: 0.04,
   });
   const silverTrim = new THREE.MeshStandardMaterial({
     color: kTheme.trim,
-    roughnessMap: getSharedEnemyMetalTex().roughnessMap,
-    metalness: 0.72,
-    roughness: 0.44,
+    normalMap: sharedMetal.normalMap,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughnessMap: sharedMetal.roughnessMap,
+    metalness: 0.82,
+    roughness: 0.36,
   });
   const brassTrim = new THREE.MeshStandardMaterial({
     color: kind === 'boss' ? 0xb5914a : kTheme.trim,
-    roughnessMap: getSharedEnemyMetalTex().roughnessMap,
-    metalness: 0.72,
-    roughness: 0.44,
+    normalMap: sharedMetal.normalMap,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughnessMap: sharedMetal.roughnessMap,
+    metalness: 0.84,
+    roughness: 0.34,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentHex,
     emissive: accentHex,
     emissiveIntensity: kind === 'boss' ? 0.58 : 0.46,
-    roughness: 0.44,
+    roughness: 0.42,
   });
   const clothMat = new THREE.MeshStandardMaterial({
     color: kind === 'boss' ? kTheme.cloth : new THREE.Color(kTheme.cloth).multiplyScalar(0.85).getHex(),
     map: bank.cloth.map,
+    normalMap: bank.cloth.normalMap,
+    normalScale: new THREE.Vector2(0.82, 0.82),
     bumpMap: bank.cloth.bumpMap,
     bumpScale: 0.032,
     roughnessMap: bank.cloth.roughnessMap,
@@ -3492,14 +3436,21 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
     chestPlate.position.set(0, 1.1, 0.62);
     const mane = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.14, 8, 14), brassTrim);
     mane.position.set(0, 1.22, 0.74);
-    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.26, 0.42), bodyMat);
-    snout.position.set(0, 1.18, 1.08);
+    const snout = new THREE.Mesh(buildSculptedBeastHeadGeo('manticore'), bodyMat);
+    snout.position.set(0, 1.2, 0.96);
+    const mJaw = new THREE.Mesh(buildSculptedBeastJawGeo(0.28, 0.18), boneMat);
+    mJaw.position.set(0, 1.07, 0.98);
+    mJaw.rotation.x = 0.22;
     [-1, 1].forEach((side) => {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.058, 6, 6), accentMat);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), accentMat);
       eye.position.set(side * 0.14, 1.28, 1.12);
+      const ear = new THREE.Mesh(buildSculptedEarGeo(side, true), furMat);
+      ear.scale.setScalar(1.3);
+      ear.position.set(side * 0.19, 1.38, 0.88);
+      ear.rotation.set(-0.2, 0, side * -0.45);
       const horn = createCurvedHorn(side, 0.42, 0.18, 0.2, 0.042, brassTrim);
       horn.position.set(side * 0.18, 1.42, 0.9);
-      bodyPivot.add(eye, horn);
+      bodyPivot.add(eye, ear, horn);
     });
     // Segmented arched scorpion tail
     const tailCurve = new THREE.CatmullRomCurve3([
@@ -3508,15 +3459,15 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
       new THREE.Vector3(0, 2.28, -0.78),
       new THREE.Vector3(0, 2.38, 0.02),
     ]);
-    tail = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 16, 0.095, 7, false), bodyMat);
-    const stinger = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.44, 5), accentMat);
-    stinger.position.set(0, 2.34, 0.22);
-    stinger.rotation.x = Math.PI * 0.65;
+    tail = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 18, 0.095, 10, false), bodyMat);
+    const stinger = new THREE.Mesh(buildSculptedSwordBladeGeo(0.46, 0.14, 0.048), accentMat);
+    stinger.position.set(0, 2.34, 0.08);
+    stinger.rotation.x = Math.PI * 0.16;
     tail.add(stinger);
     wings = [createDemonWing(-1, bodyMat, wingMemMat, 0.85), createDemonWing(1, bodyMat, wingMemMat, 0.85)];
     wings[0].position.set(-0.28, 1.38, 0.22);
     wings[1].position.set(0.28, 1.38, 0.22);
-    bodyPivot.add(wings[0], wings[1], lionBody, chestPlate, mane, snout, tail);
+    bodyPivot.add(wings[0], wings[1], lionBody, chestPlate, mane, snout, mJaw, tail);
     leftArm.position.set(-0.34, 0.94, 0.58);
     leftArm.add(createSculptedLimb(0.14, 0.11, 0.08, 0.94, bodyMat));
     rightArm.position.set(0.34, 0.94, 0.58);
@@ -3533,58 +3484,56 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
       new THREE.Vector3(0, 0.98, 0.38),
       new THREE.Vector3(0, 1.08, 0.92),
     ]);
-    const body = new THREE.Mesh(new THREE.TubeGeometry(spineCurve, 14, 0.3, 10, false), furMat);
+    const body = new THREE.Mesh(new THREE.TubeGeometry(spineCurve, 16, 0.3, 12, false), furMat);
     body.scale.set(0.88, 1.0, 1.0);
     bodyPivot.add(body);
 
     // Exposed bone ribcage plates & dorsal ember spines
     for (let r = 0; r < 4; r++) {
       const rp = spineCurve.getPoint(0.28 + r * 0.14);
-      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.025, 5, 12, Math.PI * 1.4), boneMat);
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.025, 6, 14, Math.PI * 1.4), boneMat);
       rib.position.set(0, rp.y - 0.02, rp.z);
       rib.rotation.z = -Math.PI * 0.7;
       bodyPivot.add(rib);
     }
     for (let s = 0; s < 5; s++) {
       const p = spineCurve.getPoint(0.15 + s * 0.16);
-      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.34, 4), accentMat);
-      sp.position.set(0, p.y + 0.34, p.z);
-      sp.rotation.x = -0.35;
+      const sp = new THREE.Mesh(buildSculptedSwordBladeGeo(0.32, 0.08, 0.028), accentMat);
+      sp.position.set(0, p.y + 0.18, p.z);
+      sp.rotation.x = -Math.PI * 0.62;
       bodyPivot.add(sp);
     }
 
-    // Sculpted wolf-demon snout, hinged lower jaw, sharp bone fangs & spiked iron collar
-    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), bodyMat);
-    cranium.scale.set(0.92, 0.85, 1.15);
-    cranium.position.set(0, 1.12, 0.94);
-    const upperSnout = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.42), bodyMat);
-    upperSnout.position.set(0, 1.06, 1.24);
-    const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.36), boneMat);
-    lowerJaw.position.set(0, 0.94, 1.2);
+    // Anatomically sculpted wolf-demon skull/muzzle, hinged mandible, fangs & spiked iron collar
+    const houndHead = new THREE.Mesh(buildSculptedBeastHeadGeo('hound'), bodyMat);
+    houndHead.position.set(0, 1.1, 1.0);
+    const lowerJaw = new THREE.Mesh(buildSculptedBeastJawGeo(0.38, 0.16), boneMat);
+    lowerJaw.position.set(0, 1.0, 1.04);
     lowerJaw.rotation.x = 0.24;
-    const muzzleBand = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.022, 6, 10), silverTrim);
-    muzzleBand.position.set(0, 1.04, 1.2);
+    const muzzleBand = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.02, 8, 16), silverTrim);
+    muzzleBand.position.set(0, 1.04, 1.24);
     [-1, 1].forEach((side) => {
-      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.12, 4), boneMat);
-      fang.rotation.x = Math.PI;
-      fang.position.set(side * 0.072, 0.97, 1.36);
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.044, 6, 6), accentMat);
-      eye.position.set(side * 0.11, 1.17, 1.08);
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.24, 4), bodyMat);
-      ear.position.set(side * 0.14, 1.28, 0.84);
+      const fang = new THREE.Mesh(buildSculptedSwordBladeGeo(0.11, 0.032, 0.018), boneMat);
+      fang.rotation.x = Math.PI * 0.5;
+      fang.position.set(side * 0.068, 1.02, 1.36);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), accentMat);
+      eye.position.set(side * 0.115, 1.16, 1.08);
+      const ear = new THREE.Mesh(buildSculptedEarGeo(side, true), furMat);
+      ear.scale.set(1.25, 1.65, 1.2);
+      ear.position.set(side * 0.135, 1.27, 0.85);
       ear.rotation.set(-0.35, 0, side * -0.35);
       const h = createCurvedHorn(side, 0.36, 0.2, 0.22, 0.032, silverTrim);
       h.position.set(side * 0.14, 1.18, 0.88);
       bodyPivot.add(fang, eye, ear, h);
     });
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.042, 6, 14), silverTrim);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.042, 8, 18), silverTrim);
     collar.position.set(0, 1.04, 0.72);
     const danglingChain = createLinkedChain([
       new THREE.Vector3(0, 0.8, 0.74),
       new THREE.Vector3(0, 0.56, 0.82),
       new THREE.Vector3(0.04, 0.36, 0.86),
     ], 6, 0.032, 0.01, silverTrim);
-    bodyPivot.add(cranium, upperSnout, lowerJaw, muzzleBand, collar, danglingChain);
+    bodyPivot.add(houndHead, lowerJaw, muzzleBand, collar, danglingChain);
 
     const tailCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0.78, -0.78),
@@ -3959,8 +3908,8 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
     // Winged aerial spear-maiden with radiant crest halo & sleek diving glaive
     const torso = createSculptedTorso(bodyMat, 0.92, 0.66);
     torso.position.y = 1.18;
-    const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.92, 10, 1, true), clothMat);
-    skirt.position.y = 0.88;
+    const skirt = new THREE.Mesh(buildSculptedArmorSkirtGeo(0.25, 0.48, 0.9, 8), clothMat);
+    skirt.position.y = 1.22;
     const face = createRealisticHead(humanSkinMat, accentMat, darkHairMat, { jawScale: 0.82, cheekWidth: 0.88 });
     face.position.set(0, 2.16, 0.04);
     const valkHelm = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.025, 6, 16), brassTrim);
@@ -4054,11 +4003,9 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
         ], 18),
         bodyMat,
       );
-      const sashCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, 0.04), brassTrim);
-      sashCrossV.position.set(0, 1.46, 0.32);
-      const sashCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.04), brassTrim);
-      sashCrossH.position.set(0, 1.56, 0.32);
-      bodyPivot.add(robe, sashCrossV, sashCrossH);
+      const sashCross = buildSculptedReliquaryCross(brassTrim, accentMat, 1.15);
+      sashCross.position.set(0, 1.5, 0.32);
+      bodyPivot.add(robe, sashCross);
     } else {
       const torsoScale = kind === 'berserker' || kind === 'warden' || kind === 'boss' ? 1.28 : kind === 'thrall' ? 0.88 : 1.02;
       const torsoMat = kind === 'infantry' || kind === 'archer' ? chainMat : bodyMat;
@@ -4089,13 +4036,12 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
       soldierFace.position.set(0, 1.98, 0.02);
       const coif = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 0.16, 12), chainMat);
       coif.position.set(0, 1.84, 0);
-      const kettleBrim = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.14, 14), bodyMat);
-      kettleBrim.position.set(0, 2.13, 0.01);
-      const kettleDome = new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), bodyMat);
-      kettleDome.position.set(0, 2.04, 0.01);
-      const tabard = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.85), clothMat);
-      tabard.position.set(0, 0.72, 0.26);
-      bodyPivot.add(soldierFace, coif, kettleBrim, kettleDome, tabard);
+      const kettleHelm = new THREE.Mesh(buildSculptedKettleHelmGeo(), bodyMat);
+      kettleHelm.position.set(0, 2.04, 0.01);
+      const tabard = new THREE.Mesh(buildSculptedCloakGeo(0.38, 0.86, 1), clothMat);
+      tabard.position.set(0, 1.15, 0.25);
+      tabard.rotation.y = Math.PI;
+      bodyPivot.add(soldierFace, coif, kettleHelm, tabard);
     } else if (kind === 'archer') {
       const archerFace = createRealisticHead(humanSkinMat, accentMat, darkHairMat, { browColor: 0x261e18 });
       archerFace.position.set(0, 1.98, 0.04);
@@ -4103,7 +4049,7 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
       hood.position.set(0, 1.86, 0.02);
       // Diagonal leather bolt bandolier with individual steel-tipped bolts
       for (let b = 0; b < 5; b++) {
-        const boltShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.28, 4), leatherMat);
+        const boltShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.28, 6), leatherMat);
         boltShaft.position.set(-0.14 + b * 0.07, 1.48 + b * 0.05, 0.28);
         boltShaft.rotation.z = 0.65;
         bodyPivot.add(boltShaft);
@@ -4112,15 +4058,10 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
     } else if (kind === 'exorcist') {
       const inquisitorFace = createRealisticHead(scarredSkinMat, accentMat, darkHairMat, { beard: true, beardColor: 0x2e2926, gaunt: true });
       inquisitorFace.position.set(0, 1.98, 0.03);
-      // Wide-brimmed gothic witch-hunter / inquisitor hat with silver band
-      const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.03, 18), leatherMat);
-      hatBrim.position.set(0, 2.13, 0.02);
-      const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.165, 0.28, 12), leatherMat);
-      hatCrown.position.set(0, 2.27, 0.02);
-      const hatBand = new THREE.Mesh(new THREE.TorusGeometry(0.162, 0.02, 6, 16), brassTrim);
-      hatBand.rotation.x = Math.PI / 2;
-      hatBand.position.set(0, 2.16, 0.02);
-      bodyPivot.add(inquisitorFace, hatBrim, hatCrown, hatBand);
+      // Contoured wide-brimmed gothic witch-hunter / inquisitor hat with brass buckle band
+      const inqHat = buildSculptedInquisitorHat(leatherMat, brassTrim);
+      inqHat.position.set(0, 2.12, 0.02);
+      bodyPivot.add(inquisitorFace, inqHat);
     } else if (kind === 'berserker') {
       const berserkFace = createRealisticHead(scarredSkinMat, accentMat, darkHairMat, {
         beard: true,
@@ -4148,9 +4089,9 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
       bodyPivot.add(bossFace);
 
       if (effectiveBossKey === 'korrath') {
-        // Korrath — Lantern Warden: tall weeping stag antlers + hooded shroud
-        const hood = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.68, 8), clothMat);
-        hood.position.set(0, 2.26, -0.06);
+        // Korrath — Lantern Warden: tall weeping stag antlers + sculpted hooded shroud
+        const hood = createSculptedHelm(clothMat, 0.26, 0.56, true);
+        hood.position.set(0, 1.98, -0.02);
         bodyPivot.add(hood);
         [-1, 1].forEach((side) => {
           const antler = createCurvedHorn(side, 1.18, 0.72, -0.1, 0.055, boneMat);
@@ -4161,17 +4102,17 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
           bodyPivot.add(tine);
         });
       } else if (effectiveBossKey === 'vyra') {
-        // Vyra the Blighted: pestilent mitre veil + curving thorny plague-horns & hanging spore vials
-        const veil = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.88, 10), clothMat);
-        veil.position.set(0, 2.38, -0.04);
-        const browBand = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.028, 6, 18), brassTrim);
+        // Vyra the Blighted: sculpted pestilent mitre veil + curving thorny plague-horns & hanging spore vials
+        const veil = new THREE.Mesh(buildSculptedMitreHelmGeo(0.76, 0.24), clothMat);
+        veil.position.set(0, 2.34, -0.02);
+        const browBand = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.028, 8, 22), brassTrim);
         browBand.rotation.x = Math.PI / 2;
         browBand.position.set(0, 2.14, 0.04);
         bodyPivot.add(veil, browBand);
         [-1, 1].forEach((side) => {
           const thornHorn = createCurvedHorn(side, 0.92, 0.45, 0.24, 0.048, boneMat);
           thornHorn.position.set(side * 0.18, 2.2, 0.02);
-          const vial = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), accentMat);
+          const vial = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 1), accentMat);
           vial.position.set(side * 0.44, 2.52, 0.05);
           bodyPivot.add(thornHorn, vial);
         });
@@ -4187,30 +4128,31 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
           bodyPivot.add(horn);
         });
       } else if (effectiveBossKey === 'aurex') {
-        // Aurex — Gilded Tyrant: blindfolded golden mitre crown
-        const mitre = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 0.78, 6), brassTrim);
-        mitre.position.set(0, 2.48, 0.02);
-        const blindfold = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.032, 6, 16), brassTrim);
+        // Aurex — Gilded Tyrant: sculpted beveled golden mitre crown
+        const mitre = new THREE.Mesh(buildSculptedMitreHelmGeo(0.84, 0.25), brassTrim);
+        mitre.position.set(0, 2.4, 0.02);
+        const blindfold = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.032, 8, 20), brassTrim);
         blindfold.rotation.x = Math.PI / 2;
         blindfold.position.set(0, 2.06, 0.04);
         bodyPivot.add(mitre, blindfold);
       } else if (effectiveBossKey === 'seraphine') {
-        // Seraphine — Arch-Inquisitor: white-gold seraphic tiara & sunlit rays
-        const tiara = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 8, 22), accentMat);
+        // Seraphine — Arch-Inquisitor: white-gold seraphic tiara & forged sunlit rays
+        const tiara = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 10, 26), accentMat);
         tiara.rotation.x = Math.PI / 2;
         tiara.position.set(0, 2.24, 0.04);
         bodyPivot.add(tiara);
         for (let i = -3; i <= 3; i++) {
-          const ray = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.44 - Math.abs(i) * 0.04, 4), accentMat);
-          ray.position.set(i * 0.075, 2.46 - Math.abs(i) * 0.05, 0.02);
+          const ray = new THREE.Mesh(buildSculptedSwordBladeGeo(0.42 - Math.abs(i) * 0.04, 0.055, 0.022), accentMat);
+          ray.position.set(i * 0.075, 2.24 - Math.abs(i) * 0.02, 0.02);
           ray.rotation.z = -i * 0.16;
+          ray.rotation.x = -Math.PI * 0.5;
           bodyPivot.add(ray);
         }
       } else if (effectiveBossKey === 'morvath') {
         // Morvath the Entropic — Ruin cowl with broken bronze diadem & ash-cracked mask
-        const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.56, 8), clothMat);
-        cowl.position.set(0, 2.18, -0.04);
-        const ruinMask = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.035, 6, 16), brassTrim);
+        const cowl = createSculptedHelm(clothMat, 0.24, 0.52, false);
+        cowl.position.set(0, 1.98, -0.02);
+        const ruinMask = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.035, 8, 20), brassTrim);
         ruinMask.rotation.x = Math.PI / 2;
         ruinMask.position.set(0, 2.08, 0.04);
         bodyPivot.add(cowl, ruinMask);
@@ -4230,18 +4172,10 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
           bodyPivot.add(crystal);
         }
       } else {
-        // Ashen Throne (Vaelor) & Imperial Citadel (Demon Emperor): jagged sovereign crown
-        const bossCrown = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.028, 8, 22), brassTrim);
-        bossCrown.rotation.x = Math.PI / 2;
+        // Ashen Throne (Vaelor) & Imperial Citadel (Demon Emperor): sculpted multi-spire sovereign crown
+        const bossCrown = buildSculptedCrown(brassTrim, bodyMat, accentMat);
         bossCrown.position.set(0, 2.18, 0.04);
-        const count = effectiveBossKey === 'vaelor' ? 6 : 8;
-        for (let i = 0; i < count; i++) {
-          const a = (i / count) * Math.PI * 2;
-          const h = effectiveBossKey === 'vaelor' && i === 3 ? 0.14 : i === 0 ? 0.58 : i % 2 === 0 ? 0.36 : 0.24;
-          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.034, h, 4), i === 0 ? accentMat : brassTrim);
-          sp.position.set(Math.sin(a) * 0.18, 2.18 + h / 2, 0.04 + Math.cos(a) * 0.18);
-          bodyPivot.add(sp);
-        }
+        bossCrown.scale.setScalar(effectiveBossKey === 'emperor' ? 1.18 : 1.05);
         bodyPivot.add(bossCrown);
       }
     } else {
@@ -4378,9 +4312,9 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
         new THREE.Vector3(0, 1.38, 0.44),
         new THREE.Vector3(0.36, 1.72, 0.18),
       ], 12, 0.045, 0.013, silverTrim);
-      const padlock = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.12), brassTrim);
+      const padlock = buildSculptedPadlock(brassTrim, bodyMat, 1.15);
       padlock.position.set(0, 1.32, 0.46);
-      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), accentMat);
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 1), accentMat);
       core.position.set(0, 1.48, 0.36);
       bodyPivot.add(chain, padlock, core);
       const gAxe = buildWeaponMesh('ruinbreaker', accentMat);
@@ -4388,9 +4322,9 @@ export function buildEnemyRig(kind: EnemyKind, region: RegionDef, bossKeyOverrid
       gAxe.position.set(0, -0.72, 0.22);
       gAxe.rotation.x = Math.PI * 0.45;
       rightArm.add(gAxe);
-      const cape = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 1.92), clothMat);
-      cape.position.set(0, 1.15, -0.32);
-      cape.rotation.x = 0.2;
+      const cape = new THREE.Mesh(buildSculptedCloakGeo(1.12, 1.9, 1), clothMat);
+      cape.position.set(0, 1.88, -0.28);
+      cape.rotation.x = 0.16;
       bodyPivot.add(cape);
     } else if (kind === 'boss') {
       [-1, 1].forEach((side) => {
@@ -5247,22 +5181,12 @@ export function buildSingleZoneEnvironment(
 
   const addBrazier = (x: number, z: number, withLight: boolean) => {
     if (isSegZone && !isInsideSeg(x, z, 0.5)) return;
-    const stand = new THREE.Mesh(
-      new THREE.LatheGeometry([
-        new THREE.Vector2(0.46, 0),
-        new THREE.Vector2(0.28, 0.35),
-        new THREE.Vector2(0.18, 1.35),
-        new THREE.Vector2(0.76, 1.85),
-        new THREE.Vector2(0.62, 1.98),
-      ], 12),
-      ironMat,
-    );
+    const stand = buildSculptedBrazier(ironMat, stoneMat, flameCoreMat, 1.18);
     stand.position.set(x, 0, z);
-    stand.castShadow = true;
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.45, 7), flameMat);
-    flame.position.set(x, 2.6, z);
-    const core = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.85, 6), flameCoreMat);
-    core.position.set(x, 2.38, z);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.35, 9), flameMat);
+    flame.position.set(x, 2.55, z);
+    const core = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.8, 8), flameCoreMat);
+    core.position.set(x, 2.34, z);
     group.add(stand, flame, core);
     flames.push(flame);
     if (withLight) {
@@ -5794,27 +5718,13 @@ export function buildSingleZoneEnvironment(
     const dais = new THREE.Group();
     const arch = createPointedGothicArch(13.5, 21.0, 0.92, stoneMat);
     arch.position.set(0, 0, -2.2);
-    const throneBack = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(
-        new THREE.Shape([
-          new THREE.Vector2(-1.6, 0),
-          new THREE.Vector2(1.6, 0),
-          new THREE.Vector2(1.25, 5.2),
-          new THREE.Vector2(0, 7.2),
-          new THREE.Vector2(-1.25, 5.2),
-        ]),
-        { depth: 0.55, bevelEnabled: true, bevelThickness: 0.1, bevelSize: 0.08 },
-      ),
-      ironMat,
-    );
-    throneBack.position.set(0, 1.2, -1.5);
-    const throneSeat = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.95, 1.8), brassMat);
-    throneSeat.position.set(0, 1.58, -0.75);
-    const step = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.8, 1.1, 10), stoneMat);
+    const bossThrone = buildSculptedThrone(ironMat, brassMat, bannerMat, 1.38);
+    bossThrone.position.set(0, 1.1, -1.1);
+    const step = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.8, 1.1, 16), stoneMat);
     step.position.y = 0.55;
-    const step2 = new THREE.Mesh(new THREE.CylinderGeometry(9.0, 10.2, 0.5, 10), stoneMat);
+    const step2 = new THREE.Mesh(new THREE.CylinderGeometry(9.0, 10.2, 0.5, 16), stoneMat);
     step2.position.y = 0.25;
-    dais.add(arch, throneBack, throneSeat, step, step2);
+    dais.add(arch, bossThrone, step, step2);
     addCandelabra(-5.6, -(r - 1.2));
     addCandelabra(5.6, -(r - 1.2));
     for (let b = 0; b < Math.min(conqueredCount + 2, 4); b++) {
@@ -6458,7 +6368,7 @@ export function buildSingleZoneEnvironment(
       }
 
       // Mossy roadside boulders & wild fern clusters (strictly inside walkable segment borders)
-      const rockInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.95, 1), boulderMat, 22);
+      const rockInst = new THREE.InstancedMesh(buildSculptedBoulderGeo(0.95, 2.3), boulderMat, 22);
       const d = new THREE.Object3D();
       for (let i = 0; i < 22; i++) {
         const side = i % 2 === 0 ? -1 : 1;
@@ -6553,7 +6463,7 @@ export function buildSingleZoneEnvironment(
         const campY = sampleTerrainBaseY(zone, campX, campZ);
         for (let st = 0; st < 7; st++) {
           const a = (st / 7) * Math.PI * 2;
-          const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), boulderMat);
+          const stone = new THREE.Mesh(buildSculptedBoulderGeo(0.24, 4.1), boulderMat);
           stone.position.set(campX + Math.cos(a) * 0.85, campY + 0.14, campZ + Math.sin(a) * 0.85);
           group.add(stone);
         }
@@ -6650,7 +6560,7 @@ export function buildSingleZoneEnvironment(
       }
 
       // Instanced mossy border boulders along the real segment flanks
-      const fRock = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.45, 0), stoneMat, 28);
+      const fRock = new THREE.InstancedMesh(buildSculptedBoulderGeo(0.45, 7.4), stoneMat, 28);
       for (let i = 0; i < 28; i++) {
         const side = i % 2 === 0 ? -1 : 1;
         const seg = segs ? segs[i % segs.length] : null;
@@ -10518,9 +10428,32 @@ export function buildZoneChestVisuals(
   openedIds: string[],
 ): ChestVisual[] {
   const out: ChestVisual[] = [];
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.86 });
-  const ironMat = new THREE.MeshStandardMaterial({ color: 0x262933, metalness: 0.8, roughness: 0.35 });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4aa52, metalness: 0.86, roughness: 0.26 });
+  const woodTex = createDarkOakTexture(4);
+  const metalTex = getSharedEnemyMetalTex();
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x5c3e2a,
+    map: woodTex.map,
+    normalMap: woodTex.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: woodTex.roughnessMap,
+    roughness: 0.84,
+  });
+  const ironMat = new THREE.MeshStandardMaterial({
+    color: 0x363b48,
+    normalMap: metalTex.normalMap,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughnessMap: metalTex.roughnessMap,
+    metalness: 0.84,
+    roughness: 0.34,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xd4aa52,
+    normalMap: metalTex.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: metalTex.roughnessMap,
+    metalness: 0.88,
+    roughness: 0.24,
+  });
 
   for (const spec of chests) {
     const opened = openedIds.includes(spec.id);
@@ -10529,38 +10462,19 @@ export function buildZoneChestVisuals(
     g.position.set(spec.x, gy, spec.z);
 
     const trimMat = spec.tier === 'iron' ? ironMat : goldMat;
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.62, 0.88), woodMat);
-    base.position.y = 0.31;
-    base.castShadow = true;
-    const bandL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.66, 0.94), trimMat);
-    bandL.position.set(-0.46, 0.32, 0);
-    const bandR = bandL.clone();
-    bandR.position.x = 0.46;
-    const lock = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.12), trimMat);
-    lock.position.set(0, 0.56, 0.45);
-    g.add(base, bandL, bandR, lock);
-
-    const lidPivot = new THREE.Group();
-    lidPivot.position.set(0, 0.62, -0.44);
-    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 1.4, 10, 1, false, 0, Math.PI), woodMat);
-    lid.rotation.z = Math.PI / 2;
-    lid.rotation.y = Math.PI / 2;
-    lid.position.set(0, 0, 0.44);
-    const lidTrim = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 0.92), trimMat);
-    lidTrim.position.set(0, 0.06, 0.44);
-    lidPivot.add(lid, lidTrim);
+    const { baseGroup, lidPivot } = buildSculptedChest(woodMat, trimMat);
     lidPivot.rotation.x = opened ? -1.15 : 0;
-    g.add(lidPivot);
+    g.add(baseGroup);
 
     const col = spec.tier === 'reliquary' ? 0xe06458 : spec.tier === 'gilded' ? 0xf2c66d : 0x7ac7d6;
     const glowMesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.22, 0),
+      new THREE.OctahedronGeometry(0.22, 1),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: opened ? 0 : 0.85 }),
     );
-    glowMesh.position.y = 1.25;
+    glowMesh.position.y = 1.32;
     glowMesh.visible = !opened;
     const light = new THREE.PointLight(col, opened ? 0 : 2.6, 8);
-    light.position.y = 1.4;
+    light.position.y = 1.48;
     g.add(glowMesh, light);
 
     out.push({ spec, group: g, lidPivot, glowMesh, light, opened });
@@ -11502,13 +11416,18 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     group.add(wg);
   };
 
-  // Helper: Wall banner with horizontal iron bar
+  // Helper: Wall banner with horizontal iron bar & sculpted swallowtail draped cloth
   const addBanner = (x: number, y: number, z: number, rotY: number, w = 1.6, h = 4.2, mat: THREE.Material = indigoBannerMat) => {
     const bg = new THREE.Group();
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, w + 0.45, 8), brassMat);
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, w + 0.48, 12), brassMat);
     rod.rotation.z = Math.PI / 2;
     rod.position.y = h / 2;
-    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    [-1, 1].forEach((side) => {
+      const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 1), brassMat);
+      cap.position.set(side * (w / 2 + 0.24), h / 2, 0);
+      bg.add(cap);
+    });
+    const cloth = new THREE.Mesh(buildSculptedBannerClothGeo(w, h), mat);
     bg.add(rod, cloth);
     bg.position.set(x, y, z);
     bg.rotation.y = rotY;
@@ -11516,51 +11435,30 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     animatedProps.push({ obj: cloth, kind: 'banner', phase: x * 0.13 + z * 0.09 });
   };
 
-  // Helper: Standing Candelabra / Brazier (solid collision!)
+  // Helper: Standing Sculpted Tripod Brazier (solid collision!)
   const addBrazier = (x: number, z: number, flameColor = 0xffa64a, lightDist = 18, intensity = 2.6, y = 0) => {
-    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, 1.35, 8), ironMat);
-    stand.position.set(x, y + 0.68, z);
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.2, 0.24, 8), brassMat);
-    bowl.position.set(x, y + 1.4, z);
+    const emberMat = new THREE.MeshBasicMaterial({ color: flameColor });
+    const brazier = buildSculptedBrazier(ironMat, brassMat, emberMat, 1.0);
+    brazier.position.set(x, y, z);
     const fl = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.24, 0),
-      new THREE.MeshBasicMaterial({ color: flameColor }),
+      new THREE.OctahedronGeometry(0.24, 1),
+      emberMat,
     );
-    fl.position.set(x, y + 1.72, z);
-    group.add(stand, bowl, fl);
+    fl.scale.set(0.85, 1.35, 0.85);
+    fl.position.set(x, y + 1.78, z);
+    group.add(brazier, fl);
     flames.push(fl);
-    wallColliders.push({ xMin: x - 0.45, xMax: x + 0.45, zMin: z - 0.45, zMax: z + 0.45 });
+    wallColliders.push({ xMin: x - 0.52, xMax: x + 0.52, zMin: z - 0.52, zMax: z + 0.52 });
     if (intensity > 0) {
       const pt = new THREE.PointLight(flameColor, intensity, lightDist);
-      pt.position.set(x, y + 2.35, z);
+      pt.position.set(x, y + 2.38, z);
       group.add(pt);
     }
   };
 
-  // Helper: Potted Bastion Cypress / Lush Indoor Planter (with swaying fronds + solid urn collider)
+  // Helper: Sculpted Fluted Stone Planter Urn with arched botanical fronds
   const addPlanter = (x: number, z: number, scale = 1.0) => {
-    const pg = new THREE.Group();
-    const urn = new THREE.Mesh(new THREE.CylinderGeometry(0.56 * scale, 0.38 * scale, 0.85 * scale, 8), darkStoneMat);
-    urn.position.y = 0.42 * scale;
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.55 * scale, 0.06 * scale, 6, 12), brassMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.84 * scale;
-    const fronds = new THREE.Group();
-    fronds.position.y = 0.85 * scale;
-    for (let f = 0; f < 6; f++) {
-      const a = (f / 6) * Math.PI * 2 + x * 0.2;
-      const leaf = new THREE.Mesh(
-        new THREE.ConeGeometry(0.22 * scale, (1.1 + (f % 2) * 0.35) * scale, 5),
-        pineMat,
-      );
-      leaf.position.set(Math.cos(a) * 0.24 * scale, 0.48 * scale, Math.sin(a) * 0.24 * scale);
-      leaf.rotation.set(Math.sin(a) * 0.34, 0, -Math.cos(a) * 0.34);
-      fronds.add(leaf);
-    }
-    const centerSpire = new THREE.Mesh(new THREE.ConeGeometry(0.26 * scale, 1.45 * scale, 6), pineMat);
-    centerSpire.position.y = 0.72 * scale;
-    fronds.add(centerSpire);
-    pg.add(urn, rim, fronds);
+    const { group: pg, fronds } = buildSculptedPlanter(darkStoneMat, brassMat, pineMat, scale);
     pg.position.set(x, 0, z);
     group.add(pg);
     animatedProps.push({ obj: fronds, kind: 'sway', phase: x * 0.37 + z * 0.29 });
@@ -11599,27 +11497,41 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     wallColliders.push({ xMin: x - extX, xMax: x + extX, zMin: z - extZ, zMax: z + extZ });
   };
 
-  // Helper: Weapon Rack with gleaming blades (solid collider!)
+  // Helper: Weapon Rack with sculpted double-beveled blades & crossguards (solid collider!)
   const addWeaponRack = (x: number, z: number, rotY: number) => {
     const rg = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.25, 0.65), oakMat);
-    base.position.y = 0.125;
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.18, 0.18), oakMat);
-    bar.position.y = 1.65;
-    [-1.2, 1.2].forEach((px) => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.9, 0.18), oakMat);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.24, 0.68), oakMat);
+    base.position.y = 0.12;
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.16, 0.18), oakMat);
+    bar.position.y = 1.56;
+    [-1.22, 1.22].forEach((px) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 1.9, 10), oakMat);
       post.position.set(px, 0.95, 0);
-      rg.add(post);
+      const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 1), brassMat);
+      finial.position.set(px, 1.98, 0);
+      rg.add(post, finial);
+    });
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0xbac2cf,
+      normalMap: getSharedEnemyMetalTex().normalMap,
+      roughnessMap: getSharedEnemyMetalTex().roughnessMap,
+      metalness: 0.9,
+      roughness: 0.22,
     });
     for (let i = -2; i <= 2; i++) {
-      const blade = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 1.55, 0.04),
-        new THREE.MeshStandardMaterial({ color: 0xadb4bf, metalness: 0.85, roughness: 0.25 }),
-      );
-      blade.position.set(i * 0.48, 1.25, 0.14);
-      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.08), brassMat);
-      guard.position.set(i * 0.48, 0.68, 0.14);
-      rg.add(blade, guard);
+      const sx = i * 0.48;
+      const blade = new THREE.Mesh(buildSculptedSwordBladeGeo(1.48, 0.11, 0.036), steelMat);
+      blade.rotation.x = -Math.PI * 0.5;
+      blade.position.set(sx, 0.72, 0.16);
+      blade.castShadow = true;
+      const guard = buildSculptedCrossguard(0.36, brassMat, steelMat);
+      guard.rotation.x = -Math.PI * 0.5;
+      guard.position.set(sx, 0.72, 0.16);
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.34, 8), darkWoodMat);
+      grip.position.set(sx, 0.54, 0.16);
+      const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 6), brassMat);
+      pommel.position.set(sx, 0.36, 0.16);
+      rg.add(blade, guard, grip, pommel);
     }
     rg.add(base, bar);
     rg.position.set(x, 0, z);
@@ -11660,7 +11572,7 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     group.add(pg);
   };
 
-  // Helper: Standing Armor Display Mannequin on Stone Plinth (with greatsword/halberd/shield)
+  // Helper: Sculpted Standing Armor Display Mannequin on Beveled Octagonal Plinth
   const addArmorDisplay = (
     x: number,
     z: number,
@@ -11671,54 +11583,84 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     weaponMode: 'sword' | 'halberd' | 'shield' = 'sword',
   ) => {
     const ag = new THREE.Group();
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.42, 1.5), darkStoneMat);
-    plinth.position.y = 0.21;
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.1, 1.58), brassMat);
-    rim.position.y = 0.42;
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.9, 6), oakMat);
-    post.position.y = 1.35;
-    const pMat = new THREE.MeshStandardMaterial({ color: plateHex, metalness: 0.82, roughness: 0.28 });
-    const tMat = new THREE.MeshStandardMaterial({ color: trimHex, metalness: 0.88, roughness: 0.22 });
-    const cuirass = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.3, 0.92, 8), pMat);
-    cuirass.scale.set(1.15, 1, 0.78);
-    cuirass.position.y = 1.85;
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.56), tMat);
-    belt.position.y = 1.42;
-    [-0.5, 0.5].forEach((sx) => {
-      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.65), pMat);
-      pauldron.position.set(sx, 2.22, 0);
-      ag.add(pauldron);
-    });
-    const helm = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.23, 0.44, 8), pMat);
-    helm.position.y = 2.58;
-    const helmCrest = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 5), tMat);
-    helmCrest.position.y = 2.9;
-    const cape = new THREE.Mesh(
-      new THREE.BoxGeometry(0.84, 1.45, 0.08),
-      new THREE.MeshStandardMaterial({ color: capeHex, roughness: 0.88 }),
+    const plinth = new THREE.Mesh(
+      new THREE.LatheGeometry([
+        new THREE.Vector2(0.84, 0),
+        new THREE.Vector2(0.84, 0.18),
+        new THREE.Vector2(0.76, 0.28),
+        new THREE.Vector2(0.78, 0.42),
+        new THREE.Vector2(0.68, 0.48),
+      ], 8),
+      darkStoneMat,
     );
-    cape.position.set(0, 1.55, -0.3);
-    cape.rotation.x = 0.08;
-    ag.add(plinth, rim, post, cuirass, belt, helm, helmCrest, cape);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.04, 8, 16), brassMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.42;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.09, 1.9, 10), oakMat);
+    post.position.y = 1.38;
+    const metalTex = getSharedEnemyMetalTex();
+    const pMat = new THREE.MeshStandardMaterial({
+      color: plateHex,
+      normalMap: metalTex.normalMap,
+      roughnessMap: metalTex.roughnessMap,
+      metalness: 0.86,
+      roughness: 0.26,
+    });
+    const tMat = new THREE.MeshStandardMaterial({
+      color: trimHex,
+      normalMap: metalTex.normalMap,
+      roughnessMap: metalTex.roughnessMap,
+      metalness: 0.9,
+      roughness: 0.22,
+    });
+    const cuirass = new THREE.Mesh(buildAnatomicalTorsoGeo(1.02, 0.72), pMat);
+    cuirass.position.y = 1.34;
+    cuirass.castShadow = true;
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 18), tMat);
+    belt.rotation.x = Math.PI / 2;
+    belt.scale.set(1.12, 0.8, 1);
+    belt.position.y = 1.44;
+    [-1, 1].forEach((side) => {
+      const pauldron = buildSculptedPauldron(pMat, tMat, side, 0.94, true);
+      pauldron.position.set(side * 0.46, 2.08, 0);
+      const tasset = buildSculptedTasset(pMat, tMat, side, 0.19, 0.36);
+      tasset.position.set(side * 0.24, 1.38, 0.08);
+      tasset.rotation.y = side * -0.45;
+      ag.add(pauldron, tasset);
+    });
+    const helm = new THREE.Mesh(buildSculptedHelmGeo(0.21, 0.44, true), pMat);
+    helm.position.y = 2.34;
+    const cape = new THREE.Mesh(
+      buildSculptedCloakGeo(0.84, 1.48, 2),
+      new THREE.MeshStandardMaterial({ color: capeHex, roughness: 0.88, side: THREE.DoubleSide }),
+    );
+    cape.position.set(0, 2.22, -0.26);
+    cape.rotation.x = 0.12;
+    ag.add(plinth, rim, post, cuirass, belt, helm, cape);
     if (weaponMode === 'sword') {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 2.1, 0.04), pMat);
-      blade.position.set(0.56, 1.52, 0.36);
-      const hilt = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.09), tMat);
-      hilt.position.set(0.56, 2.1, 0.36);
-      ag.add(blade, hilt);
+      const blade = new THREE.Mesh(buildSculptedSwordBladeGeo(1.88, 0.14, 0.046), pMat);
+      blade.rotation.x = -Math.PI * 0.5;
+      blade.position.set(0.56, 0.52, 0.36);
+      const hilt = buildSculptedCrossguard(0.46, tMat, pMat);
+      hilt.rotation.x = -Math.PI * 0.5;
+      hilt.position.set(0.56, 2.2, 0.36);
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.38, 8), oakMat);
+      grip.position.set(0.56, 2.4, 0.36);
+      ag.add(blade, hilt, grip);
     } else if (weaponMode === 'halberd') {
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.9, 6), oakMat);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 2.95, 10), oakMat);
       shaft.position.set(0.58, 1.9, 0.3);
-      const axeHead = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.05), pMat);
-      axeHead.position.set(0.72, 2.95, 0.3);
+      const axeHead = new THREE.Mesh(buildSculptedHalberdAxeGeo(), pMat);
+      axeHead.position.set(0.68, 2.95, 0.3);
+      axeHead.scale.setScalar(1.22);
       ag.add(shaft, axeHead);
     } else {
-      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.74, 1.05, 0.08), pMat);
-      shield.position.set(-0.56, 1.58, 0.34);
+      const shield = buildSculptedHeaterShield(pMat, tMat, 1.05);
+      shield.position.set(-0.56, 1.56, 0.34);
       shield.rotation.y = 0.25;
-      const boss = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), tMat);
-      boss.position.set(-0.56, 1.58, 0.41);
-      ag.add(shield, boss);
+      ag.add(shield);
     }
     ag.position.set(x, 0, z);
     ag.rotation.y = rotY;
@@ -11726,25 +11668,36 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     wallColliders.push({ xMin: x - 0.82, xMax: x + 0.82, zMin: z - 0.82, zMax: z + 0.82 });
   };
 
-  // Helper: Wall-Mounted Crossed Swords & Heraldic Shield Plaque
+  // Helper: Wall-Mounted Crossed Sculpted Swords & Curved Heater Shield Plaque
   const addWallWeaponPlaque = (x: number, y: number, z: number, rotY: number) => {
     const wg = new THREE.Group();
-    const back = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.85, 0.14), darkWoodMat);
-    const shield = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.12, 0.12), ironMat);
+    const back = buildSculptedHeaterShield(darkWoodMat, brassMat, 1.65);
+    back.scale.set(1.05, 1.08, 0.72);
+    const shield = buildSculptedHeaterShield(ironMat, brassMat, 1.15);
     shield.position.z = 0.14;
-    const boss = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), brassMat);
-    boss.position.z = 0.24;
-    const steelBladeMat = new THREE.MeshStandardMaterial({ color: 0x9aa2b2, metalness: 0.88, roughness: 0.24 });
-    [-0.65, 0.65].forEach((rot) => {
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.1, 0.05), steelBladeMat);
-      sw.rotation.z = rot;
-      sw.position.z = 0.09;
-      const gd = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.07, 0.08), brassMat);
-      gd.rotation.z = rot;
-      gd.position.set(Math.sin(rot) * 0.55, -Math.cos(rot) * 0.55, 0.1);
-      wg.add(sw, gd);
+    const steelBladeMat = new THREE.MeshStandardMaterial({
+      color: 0xaab4c4,
+      normalMap: getSharedEnemyMetalTex().normalMap,
+      roughnessMap: getSharedEnemyMetalTex().roughnessMap,
+      metalness: 0.9,
+      roughness: 0.22,
     });
-    wg.add(back, shield, boss);
+    [-0.65, 0.65].forEach((rot) => {
+      const bladeWrap = new THREE.Group();
+      const sw = new THREE.Mesh(buildSculptedSwordBladeGeo(1.9, 0.12, 0.04), steelBladeMat);
+      sw.rotation.x = -Math.PI * 0.5;
+      sw.position.y = -0.35;
+      const gd = buildSculptedCrossguard(0.42, brassMat, ironMat);
+      gd.rotation.x = -Math.PI * 0.5;
+      gd.position.y = -0.35;
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.36, 8), darkWoodMat);
+      grip.position.y = -0.55;
+      bladeWrap.add(sw, gd, grip);
+      bladeWrap.rotation.z = rot;
+      bladeWrap.position.z = 0.08;
+      wg.add(bladeWrap);
+    });
+    wg.add(back, shield);
     wg.position.set(x, y, z);
     wg.rotation.y = rotY;
     group.add(wg);
@@ -11998,21 +11951,10 @@ export function buildFortressEnvironment(maxAnisotropy: number): {
     group.add(step);
   }
   const tY = 0.84;
-  // Ornate Iron & Gold Sovereign Throne
-  const throneSeat = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.56, 1.5), crimsonCarpetMat);
-  throneSeat.position.set(0, tY + 0.48, -29.4);
-  const throneBase = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.36, 1.7), ironMat);
-  throneBase.position.set(0, tY + 0.18, -29.4);
-  const throneBack = new THREE.Mesh(new THREE.BoxGeometry(2.3, 4.2, 0.42), ironMat);
-  throneBack.position.set(0, tY + 2.25, -30.0);
-  const throneSpire = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.8, 4), brassMat);
-  throneSpire.position.set(0, tY + 5.1, -30.0);
-  [-1.08, 1.08].forEach((ax) => {
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.05, 1.45), brassMat);
-    arm.position.set(ax, tY + 0.82, -29.4);
-    group.add(arm);
-  });
-  group.add(throneSeat, throneBase, throneBack, throneSpire);
+  // Ornate Sculpted Gothic Sovereign Throne (iron frame, velvet cushion, brass finials & scrolled arms)
+  const bastionThrone = buildSculptedThrone(ironMat, brassMat, crimsonCarpetMat, 1.0);
+  bastionThrone.position.set(0, tY, -29.4);
+  group.add(bastionThrone);
   wallColliders.push({ xMin: -2.0, xMax: 2.0, zMin: -31.2, zMax: -27.8 });
 
   // Tall Gothic stained-glass lancet windows flanking throne on north wall
